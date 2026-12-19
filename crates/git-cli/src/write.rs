@@ -311,6 +311,7 @@ impl Git {
                 );
                 self.write(&["update-ref", "--no-deref", "-d", &r, expected], None)
             }
+            Undo(plan) => self.undo(plan),
             Rewrite { plan, edit } => self.rewrite(plan, edit),
             Resolve {
                 conflict, choice, ..

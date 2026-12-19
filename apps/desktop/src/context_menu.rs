@@ -418,9 +418,8 @@ impl Desktop {
                     });
                 }
             }
-            (Target::Branch(b), key @ ("undo-local" | "organize")) if b == &s.status.branch => {
-                s.begin_history_edit(key == "undo-local", cx)
-            }
+            (Target::Branch(b), "undo-local") if b == &s.status.branch => s.preview_undo(cx),
+            (Target::Branch(b), "organize") if b == &s.status.branch => s.begin_history_edit(cx),
             (Target::Branch(b), "untrack") => {
                 let expected = s.status.upstream.clone();
                 if b != &s.status.branch || expected.is_empty() {

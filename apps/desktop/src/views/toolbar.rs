@@ -30,7 +30,7 @@ impl Desktop {
         } else {
             &[
                 "commit", "|", "pull", "push", "fetch", "|", "branch", "merge", "|", "stash",
-                "discard", "tag", "~", "remote", "terminal", "explorer", "settings",
+                "discard", "tag", "~", "remote", "explorer", "settings",
             ]
         }
     }
@@ -112,7 +112,7 @@ impl Desktop {
             let view = col()
                 .id(("tool", id_index(&self.commands, id)))
                 .h(px(54.))
-                .w(px(if matches!(id, "explorer" | "terminal") {
+                .w(px(if id == "explorer" {
                     if compact { 68. } else { 75. }
                 } else if compact {
                     48.
@@ -127,7 +127,7 @@ impl Desktop {
                 .child(icon(
                     c.icon,
                     20.,
-                    if matches!(id, "terminal" | "explorer" | "settings" | "remote") {
+                    if matches!(id, "explorer" | "settings" | "remote") {
                         palette().muted
                     } else {
                         palette().link

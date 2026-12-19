@@ -1,0 +1,7 @@
+Verified cancel
+Verified undo 1, index, branch and backup
+Verified undo 2, index, branch and backup
+Verified undo 3, index, branch and backup
+Verified draft restoration, manual edit, disabled button and new root commit
+Verified remote update during confirmation
+Verified merge undo to first parent, backup and untouched topic

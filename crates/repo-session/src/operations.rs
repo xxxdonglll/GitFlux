@@ -1,6 +1,6 @@
 use super::{Cancel, Repository};
 use anyhow::{Context, Result, ensure};
-use git_model::{Action, LocalHistory};
+use git_model::{Action, LocalHistory, UndoPlan};
 
 impl Repository {
     fn clean_branch(&self, c: &Cancel) -> Result<git_model::Status> {
@@ -22,6 +22,12 @@ impl Repository {
         let status = self.clean_branch(c)?;
         self.git
             .plan_rebase(status.branch, status.head.unwrap(), target, c)
+    }
+    pub fn unpublished(&self, head: &str, c: &Cancel) -> Result<bool> {
+        self.git.unpublished(head, c)
+    }
+    pub fn plan_undo(&self, c: &Cancel) -> Result<UndoPlan> {
+        self.git.plan_undo(c)
     }
     pub fn local_history(&self, c: &Cancel) -> Result<LocalHistory> {
         let s = git_read::tracked_status(&self.git, c)?;

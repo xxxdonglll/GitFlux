@@ -21,6 +21,7 @@ mod rewrite;
 mod selection;
 mod sync;
 mod transport;
+mod undo;
 mod workflows;
 mod write;
 pub use sync::{Divergence, SyncOutcome, SyncPlan};

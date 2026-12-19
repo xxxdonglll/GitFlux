@@ -1,5 +1,4 @@
 use super::*;
-use git_model::HistoryEdit;
 use refs::Move;
 
 pub(super) fn rebase_prompt(plan: &git_model::RebasePlan) -> String {
@@ -55,7 +54,7 @@ impl Desktop {
         );
         cx.notify();
     }
-    pub fn begin_history_edit(&mut self, undo: bool, cx: &mut Context<Self>) {
+    pub fn begin_history_edit(&mut self, cx: &mut Context<Self>) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
@@ -72,27 +71,7 @@ impl Desktop {
                 match result {
                     Ok(history) => {
                         s.info("已按本地远端跟踪引用核对，请先确认已抓取最新远端");
-                        if undo {
-                            let Some(tip) = history.commits.last() else {
-                                return;
-                            };
-                            let prompt = format!(
-                                "分支 {}   ·   {}  {}\n\n将分支退回 {}。文件和暂存区内容保持原样，撤销的改动会出现在暂存区。依据本地 {} 判断，请确认已抓取最新远端。\n\n可从侧栏「历史备份」恢复原提交。",
-                                history.branch,
-                                &tip.id[..8],
-                                tip.subject().chars().take(75).collect::<String>(),
-                                &tip.parent[..8],
-                                history.upstream.trim_start_matches("refs/remotes/")
-                            );
-                            s.ask(
-                                "撤销最后一次未推送提交",
-                                prompt,
-                                Op::Rewrite {
-                                    plan: history.into(),
-                                    edit: HistoryEdit::Undo,
-                                },
-                            );
-                        } else if history.commits.len() < 2 {
+                        if history.commits.len() < 2 {
                             s.fail("压缩或重排至少需要两个连续的未推送提交");
                         } else {
                             s.organizer_scroll = Default::default();

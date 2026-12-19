@@ -49,6 +49,14 @@ impl LocalCommit {
         self.message.lines().next().unwrap_or_default()
     }
 }
+/// A single confirmed branch tip. A root has no parent, a merge has several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UndoPlan {
+    pub branch: String,
+    pub head: String,
+    pub parents: Vec<String>,
+    pub message: String,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalHistory {
     pub branch: String,

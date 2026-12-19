@@ -1571,7 +1571,7 @@ dependencies = [
 
 [[package]]
 name = "extension-api"
-version = "0.14.2"
+version = "0.14.3"
 
 [[package]]
 name = "faster-hex"
@@ -1957,7 +1957,7 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "git-cli"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "anyhow",
  "git-model",
@@ -1970,18 +1970,18 @@ dependencies = [
 
 [[package]]
 name = "git-history"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "git-model",
 ]
 
 [[package]]
 name = "git-model"
-version = "0.14.2"
+version = "0.14.3"
 
 [[package]]
 name = "git-read"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "anyhow",
  "git-cli",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "gitflux"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "gitflux-bench"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "anyhow",
  "git-cli",
@@ -3417,7 +3417,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "history"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
  "git-history",
@@ -5442,7 +5442,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "anyhow",
  "serde",
@@ -5972,7 +5972,7 @@ dependencies = [
 
 [[package]]
 name = "refs"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
  "git-model",
@@ -6009,7 +6009,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remotes"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
  "git-model",
@@ -6023,7 +6023,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repo-session"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6037,7 +6037,7 @@ dependencies = [
 
 [[package]]
 name = "repositories"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
 ]
@@ -6554,7 +6554,7 @@ dependencies = [
 
 [[package]]
 name = "settings"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
 ]
@@ -6768,7 +6768,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stats"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
 ]
@@ -7415,7 +7415,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "gpui-kit",
 ]
@@ -8590,7 +8590,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workflows"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
  "git-model",
@@ -8598,7 +8598,7 @@ dependencies = [
 
 [[package]]
 name = "workspace"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "extension-api",
  "git-model",

@@ -31,8 +31,12 @@ impl Desktop {
             default_ref = default_ref[11..].to_string()
         }
         match id {
-            "undo-local" | "organize" => {
-                self.begin_history_edit(id == "undo-local", cx);
+            "undo-local" => {
+                self.preview_undo(cx);
+                return;
+            }
+            "organize" => {
+                self.begin_history_edit(cx);
                 return;
             }
             "criteria" => {
@@ -663,6 +667,7 @@ impl Desktop {
             })
             .when(form.id != "sync-diverged", |r| {
                 let label = match form.id {
+                    "confirm" if matches!(form.action, Some(Op::Undo(_))) => "确认撤销",
                     "workflow" => "确认更新",
                     "external" => "启动工具",
                     "repo-user" => "保存到仓库",
@@ -715,11 +720,12 @@ impl Desktop {
             "diff-external" => self.selected.as_ref().is_some_and(|f| f.code != 'U'),
             "verify-push" => self.sync.last_push.is_some(),
             "push-lease" => !status.upstream.is_empty() && status.head.is_some(),
-            "undo-local" | "organize" => {
+            "undo-local" => self.can_undo(),
+            "organize" => {
                 status.operation.is_none()
                     && status.conflicts == 0
                     && status.behind == 0
-                    && status.ahead >= if id == "undo-local" { 1 } else { 2 }
+                    && status.ahead >= 2
                     && !status.upstream.is_empty()
                     && self.refs.branch_info.contains_key(&status.branch)
             }

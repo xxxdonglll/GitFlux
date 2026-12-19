@@ -53,6 +53,7 @@ impl Desktop {
         self.error = true;
     }
     fn stop(&mut self) {
+        self.undo.cancel();
         self.schedule = None;
         self.author_query.clear();
         self.author_line = None;
@@ -350,7 +351,11 @@ impl Desktop {
                         if recover {
                             timings::mark("conflict_recovery_ready")
                         }
+                        let check_undo = full || s.status.head != result.head;
                         s.status = Arc::new(result);
+                        if check_undo {
+                            s.check_undo(cx);
+                        }
                         s.browser.checked.reconcile(&s.status);
                         if recover && s.page == Page::History {
                             s.cancel_history();
@@ -888,6 +893,10 @@ impl Desktop {
                 | Op::Skip(_)
         );
         let is_commit = matches!(action, Op::Commit { .. });
+        let undo = match &action {
+            Op::Undo(plan) => Some(plan.clone()),
+            _ => None,
+        };
         worker(
             cx,
             move || repo.execute(&action),
@@ -906,9 +915,13 @@ impl Desktop {
                         });
                         if is_commit {
                             s.amend = None;
+                            s.undo.inserted = None;
                             if let Some(g) = &s.repo {
                                 s.drafts.remove(g.path());
                             }
+                        }
+                        if let Some(plan) = undo {
+                            s.after_undo(plan, cx);
                         }
                     }
                     Err(e) => s.fail(format!("{e:#}")),

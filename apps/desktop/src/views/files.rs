@@ -723,6 +723,14 @@ impl Desktop {
                                 })),
                         )
                         .child(
+                            button("undo-local", "撤销上次提交", false)
+                                .h(px(25.))
+                                .when(!self.command_enabled("undo-local"), |d| d.opacity(0.5))
+                                .on_click(
+                                    cx.listener(|s, _, w, cx| s.trigger("undo-local", w, cx)),
+                                ),
+                        )
+                        .child(
                             button("commit-button", "提交", true)
                                 .w(px(70.))
                                 .h(px(25.))

@@ -20,6 +20,7 @@ mod navigation;
 mod options;
 mod sync;
 mod timings;
+mod undo;
 mod views;
 use ::platform as native;
 use extension_api::Registry;
@@ -149,6 +150,7 @@ struct Desktop {
     timeline_scroll: UniformListScrollHandle,
     focus: FocusHandle,
     amend: Option<commit::Amend>,
+    undo: undo::UndoState,
     sidebar_scroll: UniformListScrollHandle,
     file_scroll: [UniformListScrollHandle; 3],
     splitter: Option<u8>,
@@ -356,6 +358,7 @@ impl Desktop {
             timeline_scroll: UniformListScrollHandle::new(),
             focus,
             amend: None,
+            undo: Default::default(),
             splitter: None,
             sidebar: sidebar.clamp(145., 340.),
             list_width: list_width.clamp(228., 1000.),

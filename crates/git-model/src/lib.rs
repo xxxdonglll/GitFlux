@@ -253,6 +253,7 @@ pub enum Action {
         operation: Option<String>,
         head: Option<String>,
     },
+    Undo(Arc<UndoPlan>),
     Rewrite {
         plan: Arc<LocalHistory>,
         edit: HistoryEdit,

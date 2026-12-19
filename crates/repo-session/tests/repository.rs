@@ -3,6 +3,9 @@ use repo_session::{Cancel, Repository};
 use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
+#[path = "repository/undo.rs"]
+mod undo;
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
         .current_dir(dir)

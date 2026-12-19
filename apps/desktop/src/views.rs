@@ -889,6 +889,7 @@ impl Render for Desktop {
                 .or_insert_with(|| new_draft(w, cx))
                 .clone();
         }
+        self.restore_undo_draft(w, cx);
         let active = self
             .repo
             .as_ref()

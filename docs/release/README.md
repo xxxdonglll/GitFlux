@@ -4,6 +4,18 @@
 
 当前只提供本地便携预览。在项目根目录用 PowerShell 7 运行 `./tools/verify.ps1` 和 `./packaging/windows/portable.ps1`。已缓存依赖时，两者均可加 `-Offline`。压缩包位于 `dist/`，含可执行程序、说明、构建信息和第三方清单。打包脚本不上传文件。每次修改后需要重新解压，核对 SHA-256 并实际启动程序。预览使用系统 Git，尚未签名。
 
+## 0.14.3 逐次撤销本地提交
+
+2026-12-20，基于 `74ab658` 加本次变更构建。Windows x64 MSVC，Rust 1.100.1、Git for Windows 2.54.0，未签名。已移除顶部「命令行模式」按钮。从「文件状态」底部可逐次撤销本地提交，支持首次提交、合并提交和无上游分支。
+
+工作区 129 项测试、格式检查和 Clippy 通过。已重新解压并核对摘要，使用包内程序完成深浅主题下的[撤销与重新提交验证](../parity/v0143.md)、模拟缩放及合并与变基冲突重开测试。仍需在真实混合 DPI 显示器上验证跨屏体验。远端判断依赖本地跟踪记录。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| GitFlux-0.14.3-preview-win-x64.zip | `1AB019C5BB16F725154F0FBC539097CCED79D11BBC35CF7AC47642C12FB911BB` |
+| GitFlux.exe | `611C509A5C80146BBAE3C4B752D1FDEFE13DCB803876E0411C2ED91F98A7C4C0` |
+| Cargo.lock | `1ED9C651A8B59EADD8EF60AB96717C9551F62DDC739E3734C3E0F6946B6FD91B` |
+
 ## 0.14.2 应用图标预览
 
 2026-12-20，基于 `808b59e2` 的本地重建。Windows x64 MSVC，Rust 1.100.1、Git for Windows 2.54.0，未签名。已核对程序和窗口图标一致，验证深浅主题及 100% 到 200% 模拟缩放。修改 [PNG 原图](../../apps/desktop/assets/gitflux.png) 后，运行 [export-icon.ps1](../../tools/export-icon.ps1) 重新导出包含 13 种尺寸的 ICO 和标题栏 PNG。常规构建直接嵌入这两份资源。
