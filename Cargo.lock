@@ -2000,6 +2000,7 @@ version = "0.14.2"
 dependencies = [
  "anyhow",
  "async-channel",
+ "embed-resource",
  "extension-api",
  "git-history",
  "git-model",

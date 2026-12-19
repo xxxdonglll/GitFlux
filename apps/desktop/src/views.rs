@@ -1,8 +1,17 @@
 use super::*;
+use std::sync::LazyLock;
+
 mod files;
 mod log;
 mod stash;
 pub(super) mod toolbar;
+static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../assets/gitflux-48.png").to_vec(),
+    ))
+});
+
 pub(super) const MENUS: [&str; 7] = ["文件", "编辑", "查看", "仓库", "操作", "工具", "帮助"];
 const KEYS: [&str; 7] = ["F", "E", "V", "R", "A", "T", "H"];
 pub(super) fn menu_key(key: &str) -> Option<&'static str> {
@@ -17,11 +26,12 @@ impl Desktop {
             .flex_shrink_0()
             .text_color(rgb(palette().on_fill))
             .text_size(px(12.))
-            .child(row().w(px(layout::MENU_START)).justify_center().child(icon(
-                "git-fork",
-                17.,
-                palette().on_fill,
-            )));
+            .child(
+                row()
+                    .w(px(layout::MENU_START))
+                    .justify_center()
+                    .child(img(Arc::clone(&APP_ICON)).size(px(24.))),
+            );
         let blocked = self.form.is_some() || self.organizer.is_some();
         for (index, menu) in MENUS.into_iter().enumerate() {
             line = line.child(

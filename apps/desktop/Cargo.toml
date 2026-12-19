@@ -7,6 +7,9 @@ publish.workspace = true
 [features]
 diagnostics = ["dep:stats"]
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 stats = { path = "../../features/stats", optional = true }
 gpui-kit.workspace = true

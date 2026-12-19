@@ -1,0 +1,2 @@
+// GPUI loads the icon group with resource ID 1 for the native window class.
+1 ICON "gitflux.ico"
