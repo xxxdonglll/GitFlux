@@ -1,6 +1,6 @@
-use super::{Git, Transfer, validate_ref, validate_url};
+use super::{Cancel, Git, Transfer, validate_ref, validate_url};
 use anyhow::{Context, Result, bail, ensure};
-use git_model::{Integration, SyncRequest};
+use git_model::{Integration, RebasePlan, SyncRequest};
 
 /// Immutable confirmation. Callers cannot replace a validated endpoint or object.
 #[derive(Clone, PartialEq, Eq)]
@@ -40,10 +40,19 @@ impl SyncPlan {
 }
 #[derive(Clone)]
 pub struct Divergence {
-    plan: SyncPlan,
+    plan: Box<SyncPlan>,
     fetched: String,
+    ahead: usize,
+    behind: usize,
+    preview: Option<Box<RebasePlan>>,
 }
 impl Divergence {
+    pub fn counts(&self) -> (usize, usize) {
+        (self.ahead, self.behind)
+    }
+    pub fn preview(&self) -> Option<&RebasePlan> {
+        self.preview.as_deref()
+    }
     pub fn plan(&self) -> &SyncPlan {
         &self.plan
     }
@@ -284,8 +293,11 @@ impl Git {
                 }
                 if ahead > 0 {
                     return Ok(SyncOutcome::Diverged(Divergence {
-                        plan: p.clone(),
+                        plan: Box::new(p.clone()),
                         fetched,
+                        ahead,
+                        behind,
+                        preview: None,
                     }));
                 }
                 self.write(
@@ -326,15 +338,31 @@ impl Git {
         };
         Ok(SyncOutcome::Complete(message))
     }
-    pub fn integrate(&self, d: &Divergence, mode: Integration) -> Result<String> {
-        let SyncRequest::Pull { upstream, .. } = &d.plan.op else {
+    fn verify_divergence(&self, d: &Divergence) -> Result<(String, String)> {
+        let SyncRequest::Pull { branch, upstream } = &d.plan.op else {
             bail!("缺少拉取预览")
         };
         self.verify_sync(&d.plan)?;
+        let target = format!("refs/remotes/{upstream}");
         ensure!(
-            self.sync_oid(&format!("refs/remotes/{upstream}"))? == d.fetched,
+            self.sync_oid(&target)? == d.fetched,
             "上游已再次变化，请重新拉取"
         );
+        Ok((branch.clone(), target))
+    }
+    // Bind the reviewed range to the exact endpoint and commits from fetch.
+    pub fn preview_pull_rebase(&self, mut d: Divergence, c: &Cancel) -> Result<Divergence> {
+        let (branch, target) = self.verify_divergence(&d)?;
+        let plan = self.plan_rebase(branch, d.plan.source.clone(), &target, c)?;
+        ensure!(
+            plan.target_tip == d.fetched,
+            "上游在预览时已变化，请重新拉取"
+        );
+        d.preview = Some(Box::new(plan));
+        Ok(d)
+    }
+    pub fn integrate(&self, d: &Divergence, mode: Integration) -> Result<String> {
+        let (_, tracking) = self.verify_divergence(d)?;
         match mode {
             Integration::Merge => self.write(
                 &[
@@ -346,10 +374,10 @@ impl Git {
                 ],
                 None,
             )?,
-            Integration::Rebase => self.write(
-                &["rebase", "--no-autostash", "--no-fork-point", &d.fetched],
-                None,
-            )?,
+            Integration::Rebase => {
+                let plan = d.preview().context("请先预览拉取变基范围")?;
+                return self.rebase_checked(plan, Some(&tracking));
+            }
         };
         Ok("已整合上游提交".into())
     }

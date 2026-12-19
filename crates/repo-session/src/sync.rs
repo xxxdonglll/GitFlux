@@ -46,6 +46,10 @@ impl Repository {
         self.clear_previews();
         out
     }
+    pub fn preview_pull_rebase(&self, d: Divergence, c: &Cancel) -> Result<Divergence> {
+        self.can_integrate()?;
+        self.git.preview_pull_rebase(d, c)
+    }
     pub fn integrate(&self, d: &Divergence, mode: Integration) -> Result<String> {
         let _guard = self
             .lock

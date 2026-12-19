@@ -44,4 +44,4 @@
 | 后台刷新文件列表时用中文输入提交说明 | 候选框跟随光标，回车确认选词不会意外提交，焦点和草稿保持不变 |
 | 在不同 Windows 缩放比例下查看同一仓库 | 对照参照截图核对菜单、分栏、表格、文字与分隔线，键盘导航和选区位置正确 |
 
-在 165 Hz 下，每次屏幕刷新间隔约 6.06 毫秒，需要在目标机器上测实际呈现效果。GPUI [尚未到 1.0](https://gpui.rs/docs/reference/versioning/)，建议固定兼容版本。优先验证 GPUI，只有解决不了关键限制时才评估 [egui](https://docs.rs/egui_extras/latest/egui_extras/struct.TableBody.html)。
+在目标机器上连续滚动 30 秒，按[滚动验收标准](../performance/README.md)核对实际显示帧率与停顿。GPUI [尚未到 1.0](https://gpui.rs/docs/reference/versioning/)，建议固定兼容版本。优先验证 GPUI，只有解决不了关键限制时才评估 [egui](https://docs.rs/egui_extras/latest/egui_extras/struct.TableBody.html)。

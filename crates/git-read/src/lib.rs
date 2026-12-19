@@ -23,7 +23,9 @@ pub fn details(g: &Git, id: &str, c: &Cancel) -> Result<Details> {
             "--find-renames",
             "--no-ext-diff",
             "--no-textconv",
-            "--format=%B%x00",
+            "--no-show-signature",
+            "--no-notes",
+            "--format=%cn%x00%B%x00",
             "--name-status",
             "-z",
             id,
@@ -33,10 +35,12 @@ pub fn details(g: &Git, id: &str, c: &Cancel) -> Result<Details> {
         32 * MB,
     )?;
     let mut chunks = data.split(|b| *b == 0);
-    let message = String::from_utf8_lossy(chunks.next().unwrap_or_default())
+    let committer =
+        String::from_utf8_lossy(chunks.next().context("提交中缺少提交者")?).into_owned();
+    let message = String::from_utf8_lossy(chunks.next().context("提交中缺少说明")?)
         .trim_end()
         .to_string();
-    changes(message, chunks)
+    changes(message, committer, chunks)
 }
 
 pub fn compare(g: &Git, base: &str, head: &str, c: &Cancel) -> Result<Details> {
@@ -64,10 +68,15 @@ pub fn compare(g: &Git, base: &str, head: &str, c: &Cancel) -> Result<Details> {
     )?;
     changes(
         format!("比较提交    {} → {}", &base[..8], &head[..8]),
+        String::new(),
         data.split(|b| *b == 0),
     )
 }
-fn changes<'a>(message: String, mut chunks: impl Iterator<Item = &'a [u8]>) -> Result<Details> {
+fn changes<'a>(
+    message: String,
+    committer: String,
+    mut chunks: impl Iterator<Item = &'a [u8]>,
+) -> Result<Details> {
     let mut files = vec![];
     while let Some(code) = chunks.find(|f| !f.is_empty()) {
         let code = std::str::from_utf8(code)?
@@ -92,7 +101,11 @@ fn changes<'a>(message: String, mut chunks: impl Iterator<Item = &'a [u8]>) -> R
             side: Side::Commit,
         });
     }
-    Ok(Details { message, files })
+    Ok(Details {
+        message,
+        committer,
+        files,
+    })
 }
 
 #[cfg(windows)]

@@ -1,12 +1,12 @@
 # GitFlux
 
-用 Rust、GPUI 0.3.0 和 GPUI Kit 1.0.0 开发的 Git 桌面客户端。首版面向 Windows x64。界面以 Sourcetree for Windows 3.4.33 简体中文版为参照，当前为 **0.12.0 本地开发预览**。
+用 Rust、GPUI 0.3.0 和 GPUI Kit 1.0.0 开发的 Git 桌面客户端。首版面向 Windows x64。界面以 Sourcetree for Windows 3.4.33 简体中文版为参照，当前为 **0.13.0 本地开发预览**。
 
-本轮调整工具栏、历史详情和文件状态布局，支持在差异区块旁直接操作、单独筛选提交文件，并完善中文组合输入、键盘导航和窗口缩放。详见[功能与验证记录](docs/parity/v0120.md)、[操作说明](packaging/windows/START.md)和[性能对照](docs/performance/v0120/README.md)。
+拉取遇到分叉时可以先预览本地独有提交，再备份并变基。历史详情区分作者和提交者，中文输入在缩放切换时保留组合文本。本机七项性能目标通过，滚动按平均实际显示至少 60 FPS 和帧间停顿验收。详见[功能与验证记录](docs/parity/v0130.md)、[操作说明](packaging/windows/START.md)和[性能对照](docs/performance/v0130/README.md)。
 
 ## 启动
 
-本机可直接运行 `dist\GitFlux\GitFlux.exe`，也可以解压 `dist\GitFlux-0.12.0-preview-win-x64.zip` 后启动。预览包未签名，使用已安装的 Git for Windows。首次打开可以选择「添加」「创建」或「克隆」。应用会恢复标签顺序，启动时只加载上次活动仓库。打开仓库前请确认其来源可信，Git 操作可能触发本机配置、过滤器、钩子与凭据助手。
+本机可直接运行 `dist\GitFlux\GitFlux.exe`，也可以解压 `dist\GitFlux-0.13.0-preview-win-x64.zip` 后启动。预览包未签名，使用已安装的 Git for Windows。首次打开可以选择「添加」「创建」或「克隆」。应用会恢复标签顺序，启动时只加载上次活动仓库。打开仓库前请确认其来源可信，Git 操作可能触发本机配置、过滤器、钩子与凭据助手。
 
 下面的命令在项目根目录执行。示例仓库位于忽略目录，包含合并历史、已暂存文件、两处未暂存的文本修改和两个未跟踪文件。它可以用于练习真实 Git 操作。
 
@@ -37,7 +37,7 @@ if (-not (Test-Path .\target\examples\Aurora)) {
 
 - 本地与远程分支可以按路径前缀折叠。输入筛选文字时保留完整分支名，清空后恢复原折叠状态。
 - 右键未跟踪文件，可按路径、目录、扩展名或包含固定文字的文件名通配符忽略。先核对匹配范围和写入内容，确认后仅追加到根目录 `.gitignore`。
-- 普通变基会显示源与目标提交、当前分支独有的提交和恢复方式。预览最多列出最近 200 条，执行仍覆盖完整范围。确认后创建历史备份，操作遇到冲突时可中止。避免改写共享历史。
+- 普通变基和拉取分叉后的变基都会显示源与目标提交、当前分支独有的提交和恢复方式。预览最多列出最近 200 条，执行仍覆盖完整范围。确认后创建历史备份，操作遇到冲突时可中止。可在「历史备份」下从原提交新建恢复分支。请避免改写共享历史。
 
 ## 安全整理本地提交
 
@@ -75,8 +75,8 @@ cargo run --release --locked -p gitflux --features diagnostics -- .
 
 ## 实现与限制
 
-- [开发手册](docs/README.md) 和 [后续开发计划](docs/milestones.md) 记录按 GitHub Desktop 日常流程精简后的范围和版本顺序。[预览版覆盖清单](docs/parity/v0120.md) 记录 0.12.0 的验证结果。
+- [开发手册](docs/README.md) 和 [后续开发计划](docs/milestones.md) 记录按 GitHub Desktop 日常流程精简后的范围和版本顺序。[预览版覆盖清单](docs/parity/v0130.md) 记录 0.13.0 的验证结果。
 - [工程结构](docs/architecture/README.md) 和 [扩展示例](docs/extensions/README.md) 说明 18 个 Cargo 包的职责和内置模块接入方法。Git 引擎和扩展接口不依赖 GPUI。
-- [性能基准](docs/performance/v0120/README.md) 提供测试命令、原始数据和计时边界。本版处在 M11 回归阶段，完整验收仍有待办项。
+- [性能基准](docs/performance/v0130/README.md) 提供测试命令、原始数据和计时边界。本版处在 M11 回归阶段，完整验收仍有待办项。
 - 当前只支持 Git 工作树。普通文本按 UTF-8 预览，单文件补丁限 2 MiB 和 3 万行。支持处理末行无换行符的差异。按行或区块处理已暂存重命名和可执行权限变化时只改变文本内容。纯改名、纯权限变化及特殊文件请按整个文件操作。区块栏按每页六项显示。
 - GitHub.com、GitHub Enterprise 和其他远端均按 URL 克隆，通过系统 Git 使用 HTTPS 或 SSH 同步。GitFlux 不管理托管平台账户。后续计划包括保留功能回归、性能验收、安装签名与升级验证。简体中文布局尚未逐屏完成高 DPI 对照。

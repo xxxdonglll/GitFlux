@@ -79,6 +79,13 @@ impl Git {
     }
 
     pub(super) fn rebase(&self, plan: &RebasePlan) -> Result<String> {
+        self.rebase_checked(plan, None)
+    }
+    pub(super) fn rebase_checked(
+        &self,
+        plan: &RebasePlan,
+        tracking: Option<&str>,
+    ) -> Result<String> {
         let branch = format!("refs/heads/{}", plan.branch);
         let old = &plan.head;
         ensure!(
@@ -95,7 +102,16 @@ impl Git {
             ensure!(existing.trim_end() == old, "同名历史备份不一致，已停止变基");
             "verify"
         };
-        let txn = format!("start\nverify {branch} {old}\n{verb} {backup} {old}\nprepare\ncommit\n");
+        // Check the tracking ref and create the backup in one transaction.
+        let check = if let Some(reference) = tracking {
+            ensure!(reference == plan.target, "上游目标不一致");
+            format!("verify {reference} {}\n", plan.target_tip)
+        } else {
+            String::new()
+        };
+        let txn = format!(
+            "start\nverify {branch} {old}\n{check}{verb} {backup} {old}\nprepare\ncommit\n"
+        );
         self.write(
             &["update-ref", "--no-deref", "--stdin"],
             Some(txn.as_bytes()),

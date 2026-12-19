@@ -65,7 +65,7 @@ foreach($case in 'ime','files','history','select-file','search','options','displ
             }
         }
         $events=(Import-Csv $trace).event
-        if($case -eq 'ime' -and ('ime_composition_verified' -notin $events -or 'ime_filter_verified' -notin $events -or 'keyboard_verified' -notin $events)){
+        if($case -eq 'ime' -and ('ime_composition_verified' -notin $events -or 'ime_filter_verified' -notin $events -or 'keyboard_verified' -notin $events -or 'ime_dpi_verified' -notin $events -or @($events -eq 'ime_dpi_preedit_kept').Count -ne 5)){
             throw "IME or keyboard regression, inspect $trace"
         }
         if($case -eq 'small' -and !($events -like 'viewport_820x480_*')){throw "Wrong compact bounds"}

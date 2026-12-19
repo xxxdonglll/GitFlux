@@ -105,6 +105,7 @@ impl Desktop {
                     action: None,
                 });
                 s.sync.plan = Some(plan);
+                timings::mark("sync_confirmation_ready");
                 s.info("请核对远端地址和操作范围");
                 cx.notify()
             },
@@ -118,6 +119,7 @@ impl Desktop {
             return;
         }
         let task = self.start_transfer(cx);
+        self.sync.divergence = None;
         let push = plan.is_push();
         if push {
             self.sync.last_push = Some(plan.clone())
@@ -132,11 +134,13 @@ impl Desktop {
                     Ok(SyncOutcome::Complete(msg)) => s.info(msg),
                     Ok(SyncOutcome::Diverged(d)) => {
                         let p = d.plan();
+                        let (ahead, behind) = d.counts();
+                        s.keys_state.integration = None;
                         s.form = Some(Form {
                             id: "sync-diverged",
                             title: "本地与上游已分叉".into(),
                             prompt: format!(
-                                "{} · {}\n本地  {}\n上游  {}\n\n合并会保留双方提交并创建合并提交。变基会重放本地提交并改变提交 ID。取消将保留已获取的远端引用和当前本地分支。",
+                                "{} · {}\n本地  {}（独有 {ahead} 条）\n上游  {}（独有 {behind} 条）\n\n合并会保留双方提交并创建合并提交。选择「预览变基…」检查将重放的提交和恢复方式。取消将保留已获取的远端引用和当前本地分支。",
                                 p.remote(),
                                 p.target(),
                                 p.source(),
@@ -146,6 +150,7 @@ impl Desktop {
                             fields: vec![],
                         });
                         s.info("已获取上游提交，请选择整合方式");
+                        timings::mark("pull_diverged");
                         s.sync.divergence = Some(d);
                     }
                     Err(e) if push => {
@@ -202,6 +207,60 @@ impl Desktop {
             },
         )
     }
+    pub(super) fn cancel_sync_dialog(&mut self) {
+        self.sync.divergence = None;
+        self.sync.plan = None;
+        self.keys_state.integration = None;
+    }
+    pub(super) fn preview_pull(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let (Some(repo), Some(d)) = (self.repo.clone(), self.sync.divergence.take()) else {
+            return;
+        };
+        self.form = None;
+        self.focus.focus(w, cx);
+        self.busy = true;
+        self.info("正在读取本地独有提交…");
+        let generation = self.epoch.repo;
+        worker(
+            cx,
+            move || repo.preview_pull_rebase(d, &Cancel::default()),
+            move |s, result, cx| {
+                if generation != s.epoch.repo {
+                    return;
+                }
+                s.busy = false;
+                match result {
+                    Ok(d) => {
+                        let Some(plan) = d.preview() else {
+                            return s.fail("未生成变基预览，请重新拉取");
+                        };
+                        let (ahead, behind) = d.counts();
+                        let prompt = format!(
+                            "本地独有 {ahead} 条，上游独有 {behind} 条。\n{}",
+                            history_edit::rebase_prompt(plan)
+                        );
+                        s.sync.divergence = Some(d);
+                        s.keys_state.confirm = false;
+                        s.form = Some(Form {
+                            id: "pull-rebase",
+                            title: "确认拉取并变基".into(),
+                            prompt,
+                            fields: vec![],
+                            action: None,
+                        });
+                        s.info("请核对提交范围与恢复方式");
+                        timings::mark("pull_rebase_preview");
+                    }
+                    Err(e) => s.fail(format!("{e:#}")),
+                }
+                cx.notify()
+            },
+        );
+        cx.notify();
+    }
     pub(super) fn integrate_pull(
         &mut self,
         mode: Integration,
@@ -224,7 +283,10 @@ impl Desktop {
             |s, result, cx| {
                 s.busy = false;
                 match result {
-                    Ok(v) => s.info(v),
+                    Ok(v) => {
+                        timings::mark("pull_integrated");
+                        s.info(v)
+                    }
                     Err(e) => {
                         s.fail(format!("{e:#}"));
                         s.enter_files(cx)

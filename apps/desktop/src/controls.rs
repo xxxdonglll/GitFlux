@@ -439,6 +439,7 @@ impl Desktop {
                 self.verify_push(cx);
                 return;
             }
+            "pull-rebase" => return self.integrate_pull(Integration::Rebase, w, cx),
             "sync-diverged" => {
                 self.form = Some(f);
                 return;
@@ -628,21 +629,37 @@ impl Desktop {
             .justify_end()
             .when(form.id != "about", |r| {
                 r.child(
-                    button("cancel", "取消", false).on_click(cx.listener(|s, _, w, cx| {
-                        s.form = None;
-                        s.active_panel = None;
-                        s.focus.focus(w, cx);
-                        cx.notify()
-                    })),
+                    button("cancel", "取消", false)
+                        .when(
+                            form.id == "sync-diverged" && self.keys_state.integration == Some(2),
+                            |b| b.border_2().border_color(rgb(INK)),
+                        )
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.cancel_sync_dialog();
+                            s.form = None;
+                            s.active_panel = None;
+                            s.focus.focus(w, cx);
+                            cx.notify()
+                        })),
                 )
             })
             .when(form.id == "sync-diverged", |r| {
-                r.child(button("merge-upstream", "合并", true).on_click(
-                    cx.listener(|s, _, w, cx| s.integrate_pull(Integration::Merge, w, cx)),
-                ))
-                .child(button("rebase-upstream", "变基", false).on_click(
-                    cx.listener(|s, _, w, cx| s.integrate_pull(Integration::Rebase, w, cx)),
-                ))
+                r.child(
+                    button("merge-upstream", "合并", false)
+                        .when(self.keys_state.integration == Some(0), |b| {
+                            b.border_2().border_color(rgb(INK))
+                        })
+                        .on_click(
+                            cx.listener(|s, _, w, cx| s.integrate_pull(Integration::Merge, w, cx)),
+                        ),
+                )
+                .child(
+                    button("rebase-upstream", "预览变基…", false)
+                        .when(self.keys_state.integration == Some(1), |b| {
+                            b.border_2().border_color(rgb(INK))
+                        })
+                        .on_click(cx.listener(|s, _, w, cx| s.preview_pull(w, cx))),
+                )
             })
             .when(form.id != "sync-diverged", |r| {
                 let label = match form.id {
@@ -651,6 +668,7 @@ impl Desktop {
                     "repo-user" => "保存到仓库",
                     "global-user" => "保存到全局",
                     "sync-verify" => "核实远端",
+                    "pull-rebase" => "备份并变基",
                     "sync-confirm" => self
                         .sync
                         .plan

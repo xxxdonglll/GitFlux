@@ -103,7 +103,30 @@ fn divergent_pull_requires_a_choice_then_preserves_both_sides() {
         let f = fixture();
         let d = diverge(&f);
         let p = f.repo.path();
+        assert_eq!(d.counts(), (1, 1));
+        let backup = format!("refs/gitflux/undo/{}", d.plan().source());
+        let d = if mode == Integration::Rebase {
+            assert!(f.repo.integrate(&d, mode).is_err());
+            let d = f.repo.preview_pull_rebase(d, &Cancel::default()).unwrap();
+            let plan = d.preview().unwrap();
+            assert_eq!(
+                plan.commits,
+                [(d.plan().source().to_string(), "local".to_string())]
+            );
+            assert_eq!(plan.target_tip, d.fetched());
+            assert_eq!(plan.target, "refs/remotes/team/main");
+            assert_eq!(git(p, &["rev-parse", "HEAD"]), plan.head);
+            d
+        } else {
+            d
+        };
+        assert!(git(p, &["for-each-ref", &backup]).is_empty());
         f.repo.integrate(&d, mode).unwrap();
+        if mode == Integration::Rebase {
+            assert_eq!(git(p, &["rev-parse", &backup]), d.plan().source());
+        } else {
+            assert!(git(p, &["for-each-ref", &backup]).is_empty());
+        }
         assert!(p.join("local").exists() && p.join("remote").exists());
         let parents = git(p, &["show", "-s", "--format=%P"]);
         if mode == Integration::Merge {
@@ -236,14 +259,108 @@ fn refuses_multiple_push_urls_mirror_and_changed_source() {
 fn dirty_merge_stale_tracking_and_changed_branch_are_not_applied() {
     let f = fixture();
     let p = f.repo.path();
-    let d = diverge(&f);
+    let d = f
+        .repo
+        .preview_pull_rebase(diverge(&f), &Cancel::default())
+        .unwrap();
     fs::write(p.join("base"), "dirty").unwrap();
     assert!(f.repo.integrate(&d, Integration::Merge).is_err());
+    assert!(f.repo.integrate(&d, Integration::Rebase).is_err());
     assert_eq!(fs::read_to_string(p.join("base")).unwrap(), "dirty");
     fs::write(p.join("base"), "base").unwrap();
     git(p, &["update-ref", "refs/remotes/team/main", "HEAD"]);
     assert!(f.repo.integrate(&d, Integration::Rebase).is_err());
     assert_eq!(git(p, &["rev-parse", "HEAD"]), d.plan().source());
+}
+#[test]
+fn pull_rebase_rechecks_endpoint_and_head_before_backup() {
+    let f = fixture();
+    let p = f.repo.path();
+    let d = f
+        .repo
+        .preview_pull_rebase(diverge(&f), &Cancel::default())
+        .unwrap();
+    let backup = format!("refs/gitflux/undo/{}", d.plan().source());
+    git(p, &["remote", "set-url", "team", f.peer.to_str().unwrap()]);
+    assert!(f.repo.integrate(&d, Integration::Rebase).is_err());
+    git(p, &["remote", "set-url", "team", f.bare.to_str().unwrap()]);
+    commit(p, "extra");
+    let updated = git(p, &["rev-parse", "HEAD"]);
+    assert!(f.repo.integrate(&d, Integration::Rebase).is_err());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), updated);
+    assert!(git(p, &["for-each-ref", &backup]).is_empty());
+}
+fn conflicted_pull() -> (Fixture, String, String) {
+    let f = fixture();
+    let p = f.repo.path();
+    for (path, value) in [(p, "local"), (f.peer.as_path(), "upstream")] {
+        fs::write(path.join("base"), value).unwrap();
+        git(path, &["commit", "-am", value]);
+    }
+    git(&f.peer, &["push", "origin", "main"]);
+    let SyncOutcome::Diverged(d) = run(&f.repo, pull()).unwrap() else {
+        panic!("expected divergence")
+    };
+    let d = f.repo.preview_pull_rebase(d, &Cancel::default()).unwrap();
+    assert!(f.repo.integrate(&d, Integration::Rebase).is_err());
+    let old = d.plan().source();
+    assert_eq!(
+        git(p, &["rev-parse", &format!("refs/gitflux/undo/{old}")]),
+        old
+    );
+    assert!(!git(p, &["ls-files", "-u"]).is_empty());
+    (f, old.to_owned(), d.fetched().to_owned())
+}
+#[test]
+fn pull_rebase_conflict_keeps_backup_and_can_continue_after_reopen() {
+    use git_model::{Action, Resolution};
+    let (f, old, upstream) = conflicted_pull();
+    let p = f.repo.path();
+    let reopened = Repository::open(p, Path::new("git")).unwrap();
+    let mut status = reopened.status(&Cancel::default()).unwrap();
+    fs::write(p.join("base"), "resolved").unwrap();
+    reopened
+        .execute(&Action::Resolve {
+            conflict: status.unmerged.remove(0),
+            choice: Resolution::Mark,
+            operation: status.operation,
+            head: status.head,
+        })
+        .unwrap();
+    reopened
+        .execute(&Action::Continue("rebase".into()))
+        .unwrap();
+    let applied = git(p, &["rev-parse", "HEAD"]);
+    assert_eq!(git(p, &["show", "HEAD:base"]), "resolved");
+    assert_eq!(git(p, &["rev-parse", "HEAD~1"]), upstream);
+    assert!(
+        reopened
+            .refs(&Cancel::default())
+            .unwrap()
+            .backups
+            .contains(&old)
+    );
+    reopened
+        .execute(&Action::BranchAt {
+            name: "recovered".into(),
+            revision: old.clone(),
+        })
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", "recovered"]), old);
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), applied);
+    assert_eq!(git(p, &["show", "recovered:base"]), "local");
+    assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+#[test]
+fn pull_rebase_conflict_keeps_backup_and_can_abort_after_reopen() {
+    let (f, old, _) = conflicted_pull();
+    let p = f.repo.path();
+    let reopened = Repository::open(p, Path::new("git")).unwrap();
+    reopened
+        .execute(&git_model::Action::Abort("rebase".into()))
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), old);
+    assert_eq!(fs::read_to_string(p.join("base")).unwrap(), "local");
 }
 #[test]
 fn clone_cancelled_before_start_and_ssh_auth_failure_do_not_expose_secrets() {

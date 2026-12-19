@@ -11,6 +11,16 @@ fn focused_field(s: &Desktop, i: usize, w: &Window, cx: &App) -> bool {
 }
 impl Desktop {
     pub(super) fn input_probe(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // Let each real scale-change event wake the probe, without spinning.
+        if let Some(&expected) = self
+            .diagnostics
+            .iteration
+            .checked_sub(21)
+            .and_then(|i| [125, 150, 175, 200, 100].get(i))
+            && (w.scale_factor() * 100.).round() as i32 != expected
+        {
+            return;
+        }
         self.diagnostics.pending = true;
         let weak = cx.weak_entity();
         w.on_next_frame(move |w, cx| {
@@ -85,6 +95,33 @@ impl Desktop {
                     19 if focused_field(s, 0, w, cx) => Some("escape"),
                     20 if s.form.is_none() && text == "中文提交 🚀" => {
                         timings::mark("keyboard_verified");
+                        if std::env::var_os("GITFLUX_DPI_TEST").is_some() {
+                            let end = text.encode_utf16().count();
+                            s.draft.update(cx, |d, c| {
+                                d.focus(w, c);
+                                d.replace_and_mark_text_in_range(
+                                    Some(end..end),
+                                    "ceshi",
+                                    Some(5..5),
+                                    w,
+                                    c,
+                                );
+                            });
+                        } else {
+                            s.diagnostics.done = true;
+                        }
+                        None
+                    }
+                    21..=25 if in_draft && preedit && text == "中文提交 🚀ceshi" => {
+                        timings::mark("ime_dpi_preedit_kept");
+                        if step == 25 {
+                            s.draft
+                                .update(cx, |d, c| d.replace_text_in_range(None, "测试", w, c));
+                        }
+                        None
+                    }
+                    26 if in_draft && !preedit && text == "中文提交 🚀测试" => {
+                        timings::mark("ime_dpi_verified");
                         s.diagnostics.done = true;
                         None
                     }

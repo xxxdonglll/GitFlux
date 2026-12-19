@@ -194,7 +194,7 @@ impl Desktop {
                     .child(Input::new(&self.repo_filter).cleanable(true)),
             )
             .child(div().h(px(16.)));
-        let query = self.repo_filter.read(cx).value().trim().to_lowercase();
+        let query = self.repo_query.as_str();
         let mut n = 0usize;
         for (pinned, label, paths) in [
             (true, "书签", &self.prefs.bookmarks),
@@ -203,8 +203,7 @@ impl Desktop {
             let mut header = false;
             for path in paths {
                 if (!pinned && self.prefs.bookmarks.contains(path))
-                    || (!query.is_empty()
-                        && !path.to_string_lossy().to_lowercase().contains(&query))
+                    || (!query.is_empty() && !path.to_string_lossy().to_lowercase().contains(query))
                 {
                     continue;
                 }

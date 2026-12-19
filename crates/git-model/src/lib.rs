@@ -154,6 +154,7 @@ pub struct Refs {
 #[derive(Default, Clone, Debug)]
 pub struct Details {
     pub message: String,
+    pub committer: String,
     pub files: Vec<Change>,
 }
 #[derive(Debug, Clone)]

@@ -31,6 +31,29 @@ fn sample() -> (TempDir, Repository) {
     }
     (tmp, g)
 }
+#[test]
+fn details_keep_author_and_committer_distinct_without_an_extra_query() {
+    let (_temp, g) = sample();
+    let p = g.path();
+    fs::write(p.join("说明.txt"), "test").unwrap();
+    git(p, &["add", "--", "说明.txt"]);
+    git(
+        p,
+        &[
+            "commit",
+            "--author=作者 <author@example.invalid>",
+            "-m",
+            "提交主题",
+            "-m",
+            "第二段",
+        ],
+    );
+    let id = git(p, &["rev-parse", "HEAD"]);
+    let d = g.details(id.trim(), &Cancel::default()).unwrap();
+    assert_eq!(d.committer, "GitFlux Test");
+    assert_eq!(d.message, "提交主题\n\n第二段");
+    assert_eq!(d.files[0].path, "说明.txt");
+}
 fn commit(g: &Repository, message: &str) {
     g.execute(&Commit {
         message: message.into(),

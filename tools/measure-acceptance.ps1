@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [ValidateRange(1,120)][int]$Rounds=30,
     [string]$PresentMon,
+    [switch]$RepeatViews,
     [ValidateSet('latency','diff','scroll','memory','all')][string]$Test='all'
 )
 $ErrorActionPreference='Stop'
@@ -24,6 +25,33 @@ foreach($name in $fixtures.Keys){
     $path=Join-Path $root "target\examples\$name"
     if((git -C $path rev-parse HEAD) -ne $fixtures[$name]){throw "Unexpected $name"}
     if($name -like 'million*' -and ((Test-Path "$path\.git\objects\info\commit-graph") -ne ($name -eq 'million'))){throw "Unexpected index $name"}
+}
+. "$PSScriptRoot/probe-input.ps1"
+function Add-MemorySample {
+    $totals=[FluxMetrics]::Tree($process.Id)
+    $memory.Add([pscustomobject]@{ms=[math]::Round($timer.Elapsed.TotalMilliseconds,1);processes=$totals[0];private_ws=$totals[1];total_ws=$totals[2]})
+}
+function Measure-ViewSwitches {
+    if('viewport_1200x800_100pct' -notin $events.event){throw 'View switching requires 100% DPI'}
+    $p=$process
+    $switches=foreach($i in 1..$Rounds){
+        foreach($page in 'history','files'){
+            $marker=if($page -eq 'history'){'history_rows_next_frame'}else{'file_rows_next_frame'}
+            $y=if($page -eq 'history'){187}else{162}
+            $start=$timer.Elapsed.TotalMilliseconds
+            $before=@(Import-Csv $trace).Count
+            Invoke-ProbeClick 70 $y
+            do{
+                Add-MemorySample
+                Start-Sleep -Milliseconds 12
+                $elapsed=$timer.Elapsed.TotalMilliseconds-$start
+                if($elapsed -gt 4000){throw "Missing view or diff on $page, round $i"}
+                $new=@(Import-Csv $trace|Select-Object -Skip $before)
+            }while($elapsed -lt 200 -or $marker -notin $new.event -or 'diff_next_frame' -notin $new.event)
+            [pscustomobject]@{run=$i;page=$page;ms=$memory[-1].ms;private_ws=$memory[-1].private_ws}
+        }
+    }
+    $switches|Export-Csv "$qa/switches.csv"
 }
 function Invoke-DesktopProbe([string]$Scenario,[int]$Run){
     $sample=switch($Scenario){'diff'{'daily'} 'memory'{'large'} 'scroll'{'million'} default{$Scenario}}
@@ -64,8 +92,7 @@ function Invoke-DesktopProbe([string]$Scenario,[int]$Run){
         do{
             if($process.HasExited){throw "Exited $Scenario $Run"}
             if($Scenario -eq 'memory'){
-                $totals=[FluxMetrics]::Tree($process.Id)
-                $memory.Add([pscustomobject]@{ms=[math]::Round($timer.Elapsed.TotalMilliseconds,1);processes=$totals[0];private_ws=$totals[1];total_ws=$totals[2]})
+                Add-MemorySample
             }
             if(!$responded){
                 $process.Refresh()
@@ -104,6 +131,7 @@ function Invoke-DesktopProbe([string]$Scenario,[int]$Run){
             $rows|Export-Csv "$qa/diff.csv"
         }elseif($Scenario -eq 'memory'){
             if('memory_history' -notin $events.event){throw 'History not exercised'}
+            if($RepeatViews){Measure-ViewSwitches}
             $memory|Export-Csv "$qa/memory.csv"
             try{
                 $c=Get-Counter '\GPU Process Memory(*)\Dedicated Usage','\GPU Process Memory(*)\Shared Usage' -ErrorAction SilentlyContinue

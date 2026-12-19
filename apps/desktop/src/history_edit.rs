@@ -2,6 +2,28 @@ use super::*;
 use git_model::HistoryEdit;
 use refs::Move;
 
+pub(super) fn rebase_prompt(plan: &git_model::RebasePlan) -> String {
+    let mut prompt = format!(
+        "{} ({})  →  {} ({})\n\n变基可能改写已推送的历史。确认后先备份原提交，可从侧栏「历史备份」新建恢复分支。遇到冲突可解决后继续或中止。\n\n",
+        plan.branch,
+        &plan.head[..8],
+        plan.target,
+        &plan.target_tip[..8]
+    );
+    if plan.commits.is_empty() {
+        prompt.push_str("当前分支没有独有提交，可能快进或保持不变。");
+    } else {
+        prompt.push_str("当前分支独有的提交（从新到旧）。Git 可能跳过等价改动或展开合并提交。\n");
+        if plan.more {
+            prompt.push_str("仅显示最近 200 条，变基仍作用于完整范围。\n");
+        }
+        for (id, title) in &plan.commits {
+            prompt.push_str(&format!("\n{}   {title}", &id[..8]));
+        }
+    }
+    prompt
+}
+
 impl Desktop {
     pub fn preview_rebase(&mut self, target: String, cx: &mut Context<Self>) {
         let Some(repo) = self.repo.clone() else {
@@ -23,24 +45,7 @@ impl Desktop {
                 s.busy = false;
                 match result {
                     Ok(plan) => {
-                        let mut prompt = format!(
-                            "{} ({})  →  {} ({})\n\n变基可能改写已推送的历史。确认后先备份原提交，可从侧栏「历史备份」新建恢复分支。遇到冲突可解决后继续或中止。\n\n",
-                            plan.branch,
-                            &plan.head[..8],
-                            plan.target,
-                            &plan.target_tip[..8]
-                        );
-                        if plan.commits.is_empty() {
-                            prompt.push_str("当前分支没有独有提交，可能快进或保持不变。");
-                        } else {
-                            prompt.push_str("当前分支独有的提交（从新到旧）。Git 可能跳过等价改动或展开合并提交。\n");
-                            if plan.more {
-                                prompt.push_str("仅显示最近 200 条，变基仍作用于完整范围。\n");
-                            }
-                            for (id, title) in &plan.commits {
-                                prompt.push_str(&format!("\n{}   {title}", &id[..8]));
-                            }
-                        }
+                        let prompt = rebase_prompt(&plan);
                         s.info("请核对变基范围");
                         s.ask("确认变基", prompt, Op::Rebase(plan.into()));
                     }

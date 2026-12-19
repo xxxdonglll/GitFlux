@@ -42,6 +42,7 @@ impl Size for String {
 impl Size for Details {
     fn bytes(&self) -> usize {
         self.message.capacity()
+            + self.committer.capacity()
             + self.files.capacity() * size_of::<git_model::Change>()
             + self
                 .files

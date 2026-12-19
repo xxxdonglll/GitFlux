@@ -56,6 +56,7 @@ impl Desktop {
         self.schedule = None;
         self.author_query.clear();
         self.author_line = None;
+        self.history_labels = Default::default();
         self.branch_trees = Default::default();
         self.ref_matches = Default::default();
         self.external = None;

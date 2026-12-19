@@ -1,0 +1,3 @@
+"seconds","hz","callbacks","captured","presented","samples","unobstructed","foreground","minimized","hz_matches","max_probe_gap_ms","trace_covered","motion_verified","eligible","required","average_fps","frame_gap_p95_ms","longest_gap_ms","cadence_ok","pass","displayed","cycles","percent"
+"30","165","4950","4954","4950","59","59","0","0","59","529","True","True","False","1800","84.57","24.276","30.379","True","False","2537","4950","51.25"
+"30","165","4951","4955","4950","59","59","0","0","59","525","True","True","False","1800","85.4","24.245","24.423","True","False","2562","4950","51.76"

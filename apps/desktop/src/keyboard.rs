@@ -6,6 +6,7 @@ pub(super) struct KeyState {
     pub cursor: Option<usize>,
     pub menu_scroll: ScrollHandle,
     pub confirm: bool,
+    pub integration: Option<usize>,
     pub file_row: Option<usize>,
 }
 impl KeyState {
@@ -136,12 +137,34 @@ impl Desktop {
         }
         if let Some(form) = &self.form {
             if key == "escape" {
+                self.cancel_sync_dialog();
                 self.form = None;
                 self.active_panel = None;
                 self.keys_state.confirm = false;
                 self.focus.focus(w, cx);
                 cx.notify();
                 return true;
+            }
+            if form.id == "sync-diverged" && !m.control {
+                if key == "tab" {
+                    self.keys_state.integration = cycle(3, self.keys_state.integration, m.shift);
+                    cx.notify();
+                    return true;
+                }
+                if key == "enter" && !self.busy {
+                    match self.keys_state.integration {
+                        Some(0) => self.integrate_pull(git_model::Integration::Merge, w, cx),
+                        Some(1) => self.preview_pull(w, cx),
+                        Some(2) => {
+                            self.cancel_sync_dialog();
+                            self.form = None;
+                            self.focus.focus(w, cx);
+                            cx.notify()
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
             }
             if key == "tab" && m.control && form.id == "settings" {
                 let tabs = ::settings::TABS;

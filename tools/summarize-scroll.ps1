@@ -1,6 +1,7 @@
 # PresentMon CLI, CPUStartQPCTime in milliseconds (--qpc_time_ms).
-param([Parameter(Mandatory)][string]$Directory,[int]$Hz=165)
+param([Parameter(Mandatory)][string]$Directory,[ValidateRange(0,1000)][int]$Hz=0)
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/scroll-cadence.ps1"
 $events=Import-Csv "$Directory/scroll.csv"
 $start=[double]$events[0].unix_ms
 $clock=Import-Csv "$Directory/clock.csv"
@@ -28,7 +29,11 @@ $rows=foreach($f in $frames){
     }
 }
 if(!$rows){throw 'No matching displayed frames'}
+$rows=@($rows | Sort-Object display_ms)
 $rows|Export-Csv "$Directory/display.csv"
+# Include the two boundary gaps in the longest-stall check. Only consecutive
+# displayed frames count towards P95. Window visibility probes run much slower.
+$cadence=Get-ScrollCadence -Times $rows.display_ms
 # Latency distributions describe frames submitted in the window. Display
 # counts instead use display timestamps, so boundary counts may differ.
 $stats=foreach($metric in 'FrameTime','CPUBusy','GPUTime','GPULatency','GPUBusy','DisplayLatency','DisplayedTime'){
@@ -46,6 +51,13 @@ $stats|Export-Csv "$Directory/latency.csv"
 $probes=@()
 if(Test-Path "$Directory/composition.csv"){
     $probes=@(Import-Csv "$Directory/composition.csv" | Where-Object {[double]$_.unix_ms -ge $start -and [double]$_.unix_ms -lt $start+30000})
+}
+# The refresh rate describes the measurement setup. An explicit -Hz
+# optionally checks for a particular monitor, e.g. during like-for-like runs.
+if($Hz -eq 0){
+    if(!$probes.Count -or [double]$probes[0].hz_den -le 0){throw 'Missing refresh rate samples'}
+    $Hz=[math]::Round([double]$probes[0].hz_num/[double]$probes[0].hz_den)
+    if($Hz -le 0){throw 'Invalid refresh rate'}
 }
 $last=$start
 $maxGap=0.0
@@ -74,8 +86,7 @@ if($events[0].PSObject.Properties.Name -contains 'scroll_y'){
     }
     foreach($r in $ranges){if($r.hi-$r.lo -lt 2200){$motion=$false}}
 }else{$motion=$false}
-$valid=$motion -and $covered -and $maxGap -le 1000 -and $inView -eq $probes.Count -and $correctRate -eq $probes.Count
-$threshold=[math]::Ceiling(0.95*30*$Hz)
+$valid=$motion -and $covered -and $maxGap -le 1000 -and $inView -eq $probes.Count -and $focus -eq $probes.Count -and $correctRate -eq $probes.Count
 [pscustomobject]@{
     seconds=30
     hz=$Hz
@@ -87,12 +98,16 @@ $threshold=[math]::Ceiling(0.95*30*$Hz)
     foreground=$focus
     minimized=$minimized
     hz_matches=$correctRate
-    max_gap_ms=[math]::Round($maxGap,1)
+    max_probe_gap_ms=[math]::Round($maxGap,1)
     trace_covered=$covered
     motion_verified=$motion
     eligible=$valid
-    required=$threshold
-    pass=($valid -and $rows.Count -ge $threshold)
+    required=1800
+    average_fps=$cadence.fps
+    frame_gap_p95_ms=$cadence.p95
+    longest_gap_ms=$cadence.longest
+    cadence_ok=$cadence.smooth
+    pass=($valid -and $cadence.smooth)
     displayed=$rows.Count
     cycles=30*$Hz
     percent=[Math]::Round(100*$rows.Count/(30*$Hz),2)

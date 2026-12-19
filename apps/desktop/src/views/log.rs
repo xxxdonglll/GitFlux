@@ -87,7 +87,7 @@ impl Columns {
     }
 }
 impl Desktop {
-    fn commit_row(&self, i: usize, cols: Columns, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn commit_row(&mut self, i: usize, cols: Columns, cx: &mut Context<Self>) -> Stateful<Div> {
         let width = cols.graph;
         if i >= self.timeline.rows.len() {
             return row()
@@ -188,54 +188,38 @@ impl Desktop {
         } else if badged {
             msg = msg.child(labels.max_w(px(126.)))
         }
-        let title = if let Some(p) = &c.matched_path {
-            format!("{}    ·    {p}", c.subject)
-        } else {
-            c.subject.clone()
-        };
-        line = line.child(msg.child(ellipsis(title).flex_1()));
-        line.child(cell(
-            if cols.date < 120. {
-                c.date.get(..10).unwrap_or(&c.date)
-            } else {
-                &c.date
-            },
-            cols.date,
-        ))
-        .child(owned_cell(
-            if cols.author >= 200. && !c.email.is_empty() {
-                format!("{} <{}>", c.author, c.email)
-            } else {
-                c.author.clone()
-            },
-            cols.author,
-        ))
-        .child(cell(&c.id[..8], 82.).font_family("Consolas"))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                let Some((commit, _)) = s.timeline.rows.get(i) else {
-                    return;
-                };
-                let oid = commit.id.clone();
-                if s.timeline.selected != Some(i) {
-                    s.select_commit(i, cx);
+        let text = self
+            .history_labels
+            .labels(i, layout, c, cols.date < 120., cols.author >= 200.);
+        line.child(msg.child(ellipsis(text.title).flex_1()))
+            .child(owned_cell(text.date, cols.date))
+            .child(owned_cell(text.author, cols.author))
+            .child(owned_cell(text.short_id, 82.).font_family("Consolas"))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    let Some((commit, _)) = s.timeline.rows.get(i) else {
+                        return;
+                    };
+                    let oid = commit.id.clone();
+                    if s.timeline.selected != Some(i) {
+                        s.select_commit(i, cx);
+                    }
+                    s.popup(context_menu::Target::Commit(oid), e.position, cx)
+                }),
+            )
+            .on_click(cx.listener(move |s, event: &ClickEvent, w, cx| {
+                s.focus.focus(w, cx);
+                if event.modifiers().control {
+                    let base = s
+                        .compare_base
+                        .clone()
+                        .or_else(|| s.timeline.selected().map(|c| c.id.clone()));
+                    s.load_commit(i, base, cx)
+                } else {
+                    s.select_commit(i, cx)
                 }
-                s.popup(context_menu::Target::Commit(oid), e.position, cx)
-            }),
-        )
-        .on_click(cx.listener(move |s, event: &ClickEvent, w, cx| {
-            s.focus.focus(w, cx);
-            if event.modifiers().control {
-                let base = s
-                    .compare_base
-                    .clone()
-                    .or_else(|| s.timeline.selected().map(|c| c.id.clone()));
-                s.load_commit(i, base, cx)
-            } else {
-                s.select_commit(i, cx)
-            }
-        }))
+            }))
     }
     pub(super) fn log_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let px_height = self
@@ -690,6 +674,9 @@ impl Desktop {
                         })
                         .child(ellipsis(format!("作者  {} <{}>", c.author, c.email)))
                         .child(ellipsis(format!("日期  {}", c.date)))
+                        .when(!self.details.committer.is_empty(), |d| {
+                            d.child(ellipsis(format!("提交者  {}", self.details.committer)))
+                        })
                         .when(!c.refs.is_empty(), |d| {
                             d.child(ellipsis(format!("引用  {}", c.refs)).text_color(rgb(BLUE)))
                         })

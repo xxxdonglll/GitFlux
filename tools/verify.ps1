@@ -4,6 +4,7 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     $flags = @('--locked','--release','--workspace')
     if ($Offline) { $flags += '--offline' }
+    & "$PSScriptRoot/check-cadence.ps1"
     cargo fmt --all -- --check
     if ($LASTEXITCODE) { throw 'Formatting failed' }
     cargo clippy @flags --all-targets --all-features -- -D warnings

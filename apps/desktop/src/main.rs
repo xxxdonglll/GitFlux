@@ -10,6 +10,7 @@ mod engine;
 mod external;
 mod file_browser;
 mod history_edit;
+mod history_labels;
 mod ignore;
 mod keyboard;
 mod layout;
@@ -92,6 +93,7 @@ struct Desktop {
     commands: Registry,
     active_panel: Option<Box<dyn extension_api::ReadPanel>>,
     repo_filter: Entity<InputState>,
+    repo_query: String,
     ref_filter: Entity<InputState>,
     branch_trees: refs::BranchTrees,
     ref_matches: Arc<HashMap<&'static str, Vec<usize>>>,
@@ -109,6 +111,7 @@ struct Desktop {
     search: String,
     query: Entity<InputState>,
     timeline: Timeline,
+    history_labels: history_labels::Cache,
     status: Arc<Status>,
     refs: Refs,
     stash: Option<git_model::StashEntry>,
@@ -248,8 +251,13 @@ impl Desktop {
         .detach();
         let initial = path.or_else(|| prefs.last.clone());
         let repo_filter = cx.new(|c| InputState::new(window, c).placeholder("搜索本地仓库"));
-        cx.subscribe(&repo_filter, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&repo_filter, |s, input, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) && !input.read(cx).is_composing() {
+                s.repo_query = input.read(cx).value().trim().to_lowercase();
+                cx.notify()
+            }
+        })
+        .detach();
         let flags = std::env::args_os()
             .skip(2)
             .map(|v| v.to_string_lossy().into_owned())
@@ -288,6 +296,7 @@ impl Desktop {
             commands,
             active_panel: None,
             repo_filter,
+            repo_query: String::new(),
             ref_filter,
             branch_trees: Default::default(),
             ref_matches: Default::default(),
@@ -305,6 +314,7 @@ impl Desktop {
             search: String::new(),
             query,
             timeline: Timeline::default(),
+            history_labels: Default::default(),
             status: Default::default(),
             refs: Refs::default(),
             stash: None,
