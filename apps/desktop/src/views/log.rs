@@ -706,7 +706,7 @@ impl Desktop {
                         ),
                 )
                 .child(divider())
-                .child(self.file_list(Side::Commit, cx));
+                .child(self.file_list(cx));
         } else {
             meta = meta.child(empty("选择一条提交以查看详情"))
         }

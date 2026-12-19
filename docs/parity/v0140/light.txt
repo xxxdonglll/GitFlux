@@ -1,0 +1,7 @@
+Verified unstage hunk from index tab
+Verified partial folder completion and unstaging
+Verified collapsed children and untracked paths
+Verified only matching paths changed; hidden index entries preserved
+Verified flat list checkbox and preview separation
+Verified commit contains only staged hunk; worktree unchanged
+Verified select-all, cancel with hidden files and clear-all

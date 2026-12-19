@@ -1,0 +1,158 @@
+# Exercise only a disposable repository and a private copy of the packaged application.
+param([Parameter(Mandatory)][string]$Executable,[ValidateSet('dark','light')][string]$Theme='dark')
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+foreach($key in 'GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY'){
+    if(Test-Path "Env:$key"){throw 'Use a clean shell for the test repository'}
+}
+$qa=(New-Item -ItemType Directory -Path (Join-Path $root ("target\pending-"+[guid]::NewGuid()))).FullName
+$qa
+$exe=Join-Path $qa 'GitFlux.exe'
+Copy-Item -LiteralPath $Executable -Destination $exe
+$sample=Join-Path $qa 'Aurora'
+. "$PSScriptRoot/probe-input.ps1"
+$prior=@{}
+foreach($key in 'GITFLUX_HOME','GITFLUX_TIMINGS','GITFLUX_DPI_TEST','GITFLUX_CASE','GIT_CONFIG_GLOBAL','GIT_CONFIG_NOSYSTEM'){
+    $prior[$key]=[Environment]::GetEnvironmentVariable($key)
+}
+function Get-IndexPaths {
+    $names=git --no-optional-locks -C $sample diff --cached --name-only
+    if($LASTEXITCODE){throw 'Cannot check the test index'}
+    $names -join ','
+}
+function Assert-IndexPaths([string]$Paths) {
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    do{
+        Start-Sleep -Milliseconds 100
+        $result=Get-IndexPaths
+        if($result -ceq $Paths){
+            # Git can finish writing before the new rows reach the window.
+            $expected=if($Paths){$Paths.Split(',').Length}else{0}
+            $events=Import-Csv -LiteralPath "$qa/timings-$($p.Id).csv"
+            $last=@($events|Where-Object event -eq 'status_loaded')[-1]
+            $frame=@($events|Where-Object event -eq 'file_rows_next_frame')[-1]
+            if($last -and $frame -and [int]$last.staged -eq $expected -and [double]$frame.from_main_ms -ge [double]$last.from_main_ms){
+                Start-Sleep -Milliseconds 250
+                return
+            }
+        }
+    }while($timer.Elapsed.TotalSeconds -lt 8)
+    Save-ProbeWindow 'unexpected'
+    throw "Expected [$Paths], actual [$result]"
+}
+function Assert-Partial {
+    $cached=git --no-optional-locks -C $sample diff --cached -U0 -- src/config.rs
+    $work=git --no-optional-locks -C $sample diff -U0 -- src/config.rs
+    if(!($cached -match '^\+.*BUILD') -or ($cached -match '^\+.*CACHE') -or !($work -match '^\+.*CACHE') -or ($work -match '^\+.*BUILD')){throw 'Partial change mismatch'}
+}
+try {
+    $env:GITFLUX_HOME=$qa
+    $env:GITFLUX_TIMINGS='1'
+    $env:GITFLUX_DPI_TEST=$null
+    $env:GITFLUX_CASE=$null
+    $env:GIT_CONFIG_GLOBAL='NUL'
+    $env:GIT_CONFIG_NOSYSTEM='1'
+    @{theme=$Theme}|ConvertTo-Json|Set-Content -LiteralPath "$qa/settings.json"
+    & "$root\target\release\gitflux-bench.exe" sample $sample|Out-Null
+    if($LASTEXITCODE){throw 'Sample generation failed'}
+    $asset='assets/0000/item_000001.txt'
+    $src='src/config.rs'
+    $initial=(Get-FileHash -LiteralPath "$sample/$src").Hash
+    & $exe $sample --files
+    Start-Sleep -Seconds 2
+    $p=Get-Process -Name GitFlux -ErrorAction SilentlyContinue|Where-Object Path -eq $exe|Select-Object -First 1
+    if(!$p -or 'viewport_1200x800_100pct' -notin (Import-Csv "$qa/timings-$($p.Id).csv").event){throw 'Requires a 1200x800 window at 100% scale'}
+    Save-ProbeWindow 'flat'
+    Select-ProbeInput 1083 332 ''
+    Save-ProbeWindow 'partial'
+    Assert-IndexPaths "$asset,$src"
+    Assert-Partial
+    Select-ProbeInput 800 194 ''
+    Save-ProbeWindow 'index-tab'
+    Assert-Partial
+    Select-ProbeInput 1142 368 ''
+    Assert-IndexPaths $asset
+    'Verified unstage hunk from index tab'
+    Select-ProbeInput 1083 332 ''
+    Assert-IndexPaths "$asset,$src"
+    Assert-Partial
+    Select-ProbeInput 482 136 ''
+    Save-ProbeWindow 'tree'
+    Assert-Partial
+    Select-ProbeInput 230 336 ''
+    Assert-IndexPaths "$asset,$src"
+    if(git --no-optional-locks -C $sample diff --name-only -- $src){throw 'Partial folder not completed'}
+    Save-ProbeWindow 'completed'
+    Select-ProbeInput 230 336 ''
+    Assert-IndexPaths $asset
+    if((Get-FileHash -LiteralPath "$sample/$src").Hash -ne $initial){throw 'Working copy changed'}
+    'Verified partial folder completion and unstaging'
+    Select-ProbeInput 279 264 ''
+    Save-ProbeWindow 'folded'
+    Select-ProbeInput 230 264 ''
+    $first='new/resource_00000.txt'
+    $second='new/resource_00001.txt'
+    Assert-IndexPaths "$asset,$first,$second"
+    Save-ProbeWindow 'folded-checked'
+    Select-ProbeInput 230 264 ''
+    Assert-IndexPaths $asset
+    'Verified collapsed children and untracked paths'
+    Select-ProbeInput 1049 132 '00000.txt'
+    Save-ProbeWindow 'filtered'
+    Select-ProbeInput 230 192 ''
+    Assert-IndexPaths "$asset,$first"
+    Save-ProbeWindow 'filtered-checked'
+    Select-ProbeInput 230 192 ''
+    Assert-IndexPaths $asset
+    'Verified only matching paths changed; hidden index entries preserved'
+    Select-ProbeInput 1174 135 ''
+    Select-ProbeInput 370 134 ''
+    Save-ProbeWindow 'return'
+    Select-ProbeInput 336 216 ''
+    Assert-IndexPaths $asset
+    Select-ProbeInput 230 216 ''
+    Assert-IndexPaths "$asset,$src"
+    Select-ProbeInput 230 216 ''
+    Assert-IndexPaths $asset
+    'Verified flat list checkbox and preview separation'
+    Select-ProbeInput 230 192 ''
+    Assert-IndexPaths ''
+    Select-ProbeInput 355 216 ''
+    Select-ProbeInput 1083 332 ''
+    Assert-IndexPaths $src
+    Assert-Partial
+    Select-ProbeInput 456 730 'Only the build number'
+    Select-ProbeInput 1157 778 ''
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    do{
+        Start-Sleep -Milliseconds 150
+        $subject=git -C $sample log -1 --format=%s
+    }while($subject -cne 'Only the build number' -and $timer.Elapsed.TotalSeconds -lt 6)
+    if($subject -cne 'Only the build number'){Save-ProbeWindow 'commit-error';throw 'Commit did not finish'}
+    $paths=git -C $sample diff-tree --no-commit-id --name-only -r HEAD
+    $result=git -C $sample show "HEAD:$src"
+    if(($paths -join ',') -cne $src -or !($result -match 'BUILD: u32 = 97') -or !($result -match 'CACHE: bool = true') -or
+        (Get-FileHash -LiteralPath "$sample/$src").Hash -ne $initial){throw 'Wrong partial commit contents'}
+    Assert-IndexPaths ''
+    Save-ProbeWindow 'committed'
+    'Verified commit contains only staged hunk; worktree unchanged'
+    Select-ProbeInput 230 165 ''
+    Assert-IndexPaths "$asset,$first,$second,$src"
+    Save-ProbeWindow 'all'
+    $before=git -C $sample rev-parse HEAD
+    Select-ProbeInput 1014 134 'config.rs'
+    Select-ProbeInput 456 730 'Hidden changes require confirmation'
+    Select-ProbeInput 1157 778 ''
+    Save-ProbeWindow 'hidden-confirm'
+    Send-ProbeMessage 256 27 0x00010001
+    Send-ProbeMessage 257 27 0xc0010001
+    Start-Sleep -Milliseconds 400
+    if((git -C $sample rev-parse HEAD) -cne $before){throw 'Hidden changes committed without confirmation'}
+    Select-ProbeInput 1174 135 ''
+    Select-ProbeInput 230 165 ''
+    Assert-IndexPaths ''
+    'Verified select-all, cancel with hidden files and clear-all'
+}finally{
+    Get-Process -Name GitFlux -ErrorAction SilentlyContinue|Where-Object Path -eq $exe|ForEach-Object {$_.Kill();$_.WaitForExit()}
+    foreach($key in $prior.Keys){[Environment]::SetEnvironmentVariable($key,$prior[$key])}
+}

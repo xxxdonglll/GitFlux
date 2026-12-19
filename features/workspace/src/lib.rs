@@ -1,6 +1,8 @@
 mod browser;
 mod selection;
-pub use browser::{FileLayout, FileRow, FileView, Filter, Listing, Order, leaf};
+pub use browser::{
+    Check, Counts, Entry, FileLayout, FileRow, FileView, Filter, Listing, Order, PendingList, leaf,
+};
 use extension_api::{Command, Module};
 pub use selection::Selection;
 pub fn module() -> Module {
@@ -87,6 +89,3 @@ pub fn status_color(c: char) -> u32 {
 }
 mod patch;
 pub use patch::PatchInfo;
-pub fn file_key(change: &git_model::Change) -> (&str, git_model::Side) {
-    (&change.path, change.side)
-}

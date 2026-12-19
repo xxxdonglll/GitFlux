@@ -105,10 +105,9 @@ impl Desktop {
                     .detach();
                     return;
                 }
-                let side = Side::Worktree;
-                let list = &self.browser.lists[side as usize];
-                let Some(row) = (0..list.count).find(|&i| {
-                    list.file(&self.status.unstaged, i)
+                let list = &self.browser.list;
+                let Some(row) = (0..list.rows.len()).find(|&i| {
+                    list.file(&self.status, i)
                         .is_some_and(|f| f.path == "src/config.rs")
                 }) else {
                     return;
@@ -120,7 +119,7 @@ impl Desktop {
                         s.diagnostics.pending = false;
                         s.diagnostics.iteration += 1;
                         timings::mark("file_selected");
-                        s.select_file(side, row, false, false, cx);
+                        s.select_file(row, false, false, cx);
                     });
                 })
             }
@@ -130,13 +129,11 @@ impl Desktop {
                     self.enter_files(cx);
                 } else if self.page == Page::Files && self.diagnostics.iteration == 0 {
                     self.diagnostics.iteration = 1;
-                    let side = Side::Worktree;
-                    let list = &self.browser.lists[side as usize];
-                    if let Some(row) = (0..list.count).find(|&i| {
-                        list.file(&self.status.unstaged, i)
-                            .is_some_and(|f| f.code == 'M')
-                    }) {
-                        self.select_file(side, row, false, false, cx)
+                    let list = &self.browser.list;
+                    if let Some(row) = (0..list.rows.len())
+                        .find(|&i| list.file(&self.status, i).is_some_and(|f| f.code == 'M'))
+                    {
+                        self.select_file(row, false, false, cx)
                     }
                 } else {
                     self.diagnostics.done = true;

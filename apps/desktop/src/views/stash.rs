@@ -100,7 +100,7 @@ impl Desktop {
                     .child(format!("{} 个文件", self.details.files.len())),
             )
             .child(divider())
-            .child(self.file_list(Side::Commit, cx));
+            .child(self.file_list(cx));
         col().flex_1().h_full().child(tools).child(divider()).child(
             row()
                 .flex_1()

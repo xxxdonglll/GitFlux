@@ -153,7 +153,7 @@ impl Desktop {
             strip = strip.child(
                 button("view-conflicts", "查看冲突", false).on_click(cx.listener(|s, _, w, cx| {
                     s.browser.view.filter = workspace::Filter::Conflicted;
-                    s.browser.view.collapsed[1].clear();
+                    s.browser.view.collapsed.clear();
                     s.browser.view.needle.clear();
                     s.browser.input.update(cx, |i, c| i.set_value("", w, c));
                     s.change_view(cx)

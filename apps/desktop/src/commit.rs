@@ -106,7 +106,7 @@ impl Desktop {
             ));
         }
         let total = self.status.staged.len();
-        let hidden = total.saturating_sub(self.browser.lists[0].count);
+        let hidden = total.saturating_sub(self.browser.list.visible.staged);
         if hidden > 0 {
             warnings.push(format!(
                 "有 {hidden} 个已暂存文件未显示。将提交全部 {total} 个已暂存文件。"

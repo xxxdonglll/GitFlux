@@ -849,7 +849,9 @@ impl Render for Desktop {
             && self.page == Page::Files
             && !self.browser.pending
         {
-            let (staged, unstaged) = (self.browser.lists[0].count, self.browser.lists[1].count);
+            let counts = self.browser.list.visible;
+            let staged = counts.staged;
+            let unstaged = counts.files - staged + counts.partial;
             w.on_next_frame(move |_, _| timings::frame(staged, unstaged));
         }
         if std::mem::take(&mut self.reset_inputs) {

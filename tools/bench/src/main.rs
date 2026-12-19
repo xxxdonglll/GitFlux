@@ -260,10 +260,11 @@ fn browse(dir: &Path, n: usize) -> Result<()> {
         let tree = view.build(&s);
         let end = Instant::now();
         ensure!(
-            flat[1].count == s.unstaged.len()
-                && tree[1].count == 10000
-                && tree[1]
-                    .visible(&s.unstaged)
+            flat.visible.files == s.unstaged.len()
+                && tree.visible.files == 10000
+                && tree
+                    .visible()
+                    .map(|entry| entry.primary(&s))
                     .enumerate()
                     .all(|(j, f)| f.path == format!("new/resource_{j:05}.txt")),
             "文件列表与 large 样本不一致"
@@ -272,7 +273,7 @@ fn browse(dir: &Path, n: usize) -> Result<()> {
             "{i},{:.4},{:.4},{}",
             (b - a).as_secs_f64() * 1000.,
             (end - b).as_secs_f64() * 1000.,
-            tree[1].count
+            tree.visible.files
         );
     }
     Ok(())

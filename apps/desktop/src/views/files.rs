@@ -1,4 +1,5 @@
 use super::*;
+mod pending;
 use gpui_kit::component::diff::{DiffAnnotation, DiffHunkSeparator, DiffLinePosition, DiffSide};
 
 fn badge(code: char) -> Div {
@@ -18,215 +19,80 @@ fn badge(code: char) -> Div {
     }
 }
 impl Desktop {
-    fn entries(&self, side: Side) -> &[Change] {
-        match side {
-            Side::Index => &self.status.staged,
-            Side::Worktree => &self.status.unstaged,
-            Side::Commit => &self.details.files,
-        }
-    }
-    pub(super) fn file_list(&self, side: Side, cx: &mut Context<Self>) -> Div {
-        let n = if side == Side::Commit {
-            if self.page == Page::Stash {
-                self.entries(side).len()
-            } else {
-                self.detail_files.list.count
-            }
+    pub(super) fn file_list(&self, cx: &mut Context<Self>) -> Div {
+        let stash = self.page == Page::Stash;
+        let n = if stash {
+            self.details.files.len()
         } else {
-            self.browser.lists[side as usize].rows.len()
-        };
-        let key = match side {
-            Side::Index => "staged",
-            Side::Worktree => "unstaged",
-            Side::Commit => "changed",
+            self.detail_files.list.count
         };
         if n == 0 {
-            return flex().child(empty(
-                if (self.browser.pending && side != Side::Commit)
-                    || (side == Side::Commit && self.detail_files.pending)
-                {
-                    "正在整理文件…"
-                } else if self.entries(side).is_empty() {
-                    "没有文件"
-                } else {
-                    "没有匹配的文件"
-                },
-            ));
+            return flex().child(empty(if self.detail_files.pending && !stash {
+                "正在整理文件…"
+            } else if self.details.files.is_empty() {
+                "没有文件"
+            } else {
+                "没有匹配的文件"
+            }));
         }
+        let scroll = &self.file_scroll[Side::Commit as usize];
         let list = uniform_list(
-            key,
+            "changed",
             n,
             cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
                 range
                     .filter_map(|i| {
-                        let layout = if side == Side::Commit {
-                            workspace::FileLayout::Single
+                        let f = if stash {
+                            s.details.files.get(i)?
                         } else {
-                            s.browser.view.layout
+                            s.detail_files.list.file(&s.details.files, i)?
                         };
-                        let (file_index, depth) = if side == Side::Commit {
-                            if s.page == Page::Stash {
-                                (i, 0)
-                            } else {
-                                match s.detail_files.list.rows.get(i)? {
-                                    workspace::FileRow::File { index, .. } => (*index, 0),
-                                    _ => return None,
-                                }
-                            }
-                        } else {
-                            match s.browser.lists[side as usize].rows.get(i)? {
-                                workspace::FileRow::Folder {
-                                    path,
-                                    depth,
-                                    closed,
-                                } => {
-                                    let folder = path.clone();
-                                    let menu_folder = path.clone();
-                                    return Some(
-                                        row()
-                                            .id((key, i))
-                                            .h(px(24.))
-                                            .w_full()
-                                            .gap(px(5.))
-                                            .pl(px(8. + (*depth).min(10) as f32 * 14.))
-                                            .cursor_pointer()
-                                            .hover(|r| r.bg(rgb(palette().hover)))
-                                            .child(icon(
-                                                if *closed {
-                                                    "chevron-right"
-                                                } else {
-                                                    "chevron-down"
-                                                },
-                                                13.,
-                                                palette().muted,
-                                            ))
-                                            .child(icon(
-                                                if *closed { "folder" } else { "folder-open" },
-                                                15.,
-                                                palette().folder,
-                                            ))
-                                            .child(
-                                                ellipsis(workspace::leaf(path).to_string())
-                                                    .flex_1(),
-                                            )
-                                            .on_mouse_down(
-                                                MouseButton::Right,
-                                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                                                    s.popup(
-                                                        context_menu::Target::Folder(
-                                                            side,
-                                                            menu_folder.clone(),
-                                                        ),
-                                                        e.position,
-                                                        cx,
-                                                    )
-                                                }),
-                                            )
-                                            .on_click(cx.listener(move |s, _, w, cx| {
-                                                s.focus.focus(w, cx);
-                                                s.toggle_folder(side, &folder, cx)
-                                            })),
-                                    );
-                                }
-                                workspace::FileRow::File { index, depth } => (*index, *depth),
-                            }
-                        };
-                        let f = s.entries(side).get(file_index)?;
-                        let selected = if s.files_selected.count(side) > 0 {
-                            s.files_selected.includes(f)
-                        } else {
-                            s.selected.as_ref() == Some(f)
-                        };
+                        let selected = s.selected.as_ref() == Some(f);
                         let file = f.clone();
-                        let mut line = row()
-                            .id((key, i))
-                            .w_full()
-                            .h(px(layout::FILE_ROW))
-                            .gap(px(8.))
-                            .px(px(10.))
-                            .pl(px(10. + depth.min(10) as f32 * 14.))
-                            .cursor_pointer()
-                            .when(selected, |d| {
-                                d.bg(rgb(palette().file_active))
-                                    .border_1()
-                                    .border_color(rgb(palette().focus))
-                            })
-                            .when(!selected, |d| d.hover(|d| d.bg(rgb(palette().hover))))
-                            .child(badge(f.code))
-                            .child(
-                                ellipsis(if layout != workspace::FileLayout::Single {
-                                    workspace::leaf(&f.path).into()
-                                } else {
-                                    f.path.clone()
+                        let context = f.clone();
+                        Some(
+                            row()
+                                .id(("changed", i))
+                                .w_full()
+                                .h(px(layout::FILE_ROW))
+                                .gap(px(8.))
+                                .px(px(10.))
+                                .cursor_pointer()
+                                .when(selected, |d| {
+                                    d.bg(rgb(palette().file_active))
+                                        .border_1()
+                                        .border_color(rgb(palette().focus))
                                 })
-                                .flex_1()
-                                .text_size(px(12.)),
-                            );
-                        if layout == workspace::FileLayout::Columns {
-                            let parent = f.path.rsplit_once('/').map_or("·", |(dir, _)| dir);
-                            line = line.child(
-                                ellipsis(parent.to_owned())
-                                    .flex_1()
-                                    .border_l_1()
-                                    .border_color(rgb(palette().border))
-                                    .pl(px(6.))
-                                    .text_size(px(12.))
-                                    .text_color(rgb(palette().muted)),
-                            );
-                        }
-                        if side != Side::Commit {
-                            let path = f.clone();
-                            line = line.child(
-                                row()
-                                    .id((if side == Side::Index { "-" } else { "+" }, i))
-                                    .size(px(17.))
-                                    .bg(rgb(palette().raised))
-                                    .rounded_sm()
-                                    .justify_center()
-                                    .hover(|d| d.bg(rgb(palette().surface)))
-                                    .child(icon(
-                                        if side == Side::Index { "minus" } else { "plus" },
-                                        15.,
-                                        palette().link,
-                                    ))
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        cx.stop_propagation();
-                                        s.stage_file(path.clone(), cx)
-                                    })),
-                            );
-                        }
-                        let context = file.clone();
-                        line = line.on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                                s.popup(context_menu::Target::File(context.clone()), e.position, cx)
-                            }),
-                        );
-                        Some(line.on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
-                            s.focus.focus(w, cx);
-                            if e.click_count() >= 2 && side != Side::Commit {
-                                s.stage_file(file.clone(), cx)
-                            } else {
-                                if side == Side::Commit {
+                                .when(!selected, |d| d.hover(|d| d.bg(rgb(palette().hover))))
+                                .child(badge(f.code))
+                                .child(ellipsis(f.path.clone()).flex_1().text_size(px(12.)))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                        s.popup(
+                                            context_menu::Target::File(context.clone()),
+                                            e.position,
+                                            cx,
+                                        )
+                                    }),
+                                )
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    s.focus.focus(w, cx);
                                     s.preview(Some(file.clone()), cx)
-                                } else {
-                                    let modifiers = e.modifiers();
-                                    s.select_file(side, i, modifiers.control, modifiers.shift, cx)
-                                }
-                            }
-                        })))
+                                })),
+                        )
                     })
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(&self.file_scroll[side as usize])
+        .track_scroll(scroll)
         .size_full();
         flex()
             .relative()
             .w_full()
             .overflow_hidden()
             .child(list)
-            .child(Scrollbar::vertical(&self.file_scroll[side as usize]))
+            .child(Scrollbar::vertical(scroll))
     }
     pub(crate) fn stage_file(&mut self, f: Change, cx: &mut Context<Self>) {
         if f.code == 'U' {
@@ -462,7 +328,12 @@ impl Desktop {
         } else {
             top.child(controls)
         };
-        let mut view = col().flex_1().h_full().overflow_hidden().child(header);
+        let mut view = col()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .child(header)
+            .children(self.partial_tabs(f, cx));
         if f.code == 'U' {
             view = view.child(self.conflict_controls(f, cx));
         }
@@ -700,6 +571,7 @@ impl Desktop {
     }
     fn file_filters(&self, cx: &mut Context<Self>) -> Div {
         let view = &self.browser.view;
+        let tree = view.layout == workspace::FileLayout::Tree;
         let mut bar = row()
             .w_full()
             .h(px(29.))
@@ -717,7 +589,11 @@ impl Desktop {
             ),
             (
                 "status-layout",
-                view.layout.label(),
+                if view.layout == workspace::FileLayout::Tree {
+                    "平面列表"
+                } else {
+                    view.layout.label()
+                },
                 context_menu::Target::Layout,
             ),
             (
@@ -727,14 +603,44 @@ impl Desktop {
             ),
         ] {
             bar = bar.child(
-                button(id, label, false)
+                button(id, label, id == "status-layout" && !tree)
                     .h(px(24.))
                     .px(px(8.))
-                    .child(icon("chevron-down", 13., palette().muted))
+                    .when(id == "status-layout", |b| b.w(px(137.)).text_size(px(12.)))
+                    .when(id != "status-layout" || !tree, |b| {
+                        b.child(icon(
+                            "chevron-down",
+                            13.,
+                            if id == "status-layout" {
+                                palette().on_fill
+                            } else {
+                                palette().muted
+                            },
+                        ))
+                    })
                     .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                        s.popup(action.clone(), e.position(), cx)
+                        if id == "status-layout"
+                            && s.browser.view.layout == workspace::FileLayout::Tree
+                        {
+                            s.browser.view.layout = workspace::FileLayout::Single;
+                            s.change_view(cx)
+                        } else {
+                            s.popup(action.clone(), e.position(), cx)
+                        }
                     })),
             );
+            if id == "status-layout" {
+                bar = bar.child(
+                    button("file-tree", "文件树", tree)
+                        .h(px(24.))
+                        .px(px(7.))
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.focus.focus(w, cx);
+                            s.browser.view.layout = workspace::FileLayout::Tree;
+                            s.change_view(cx)
+                        })),
+                );
+            }
         }
         bar.child(flex()).child(
             div()
@@ -743,143 +649,36 @@ impl Desktop {
                 .child(Input::new(&self.browser.input).small().cleanable(true)),
         )
     }
-    pub(crate) fn apply_selected(&mut self, side: Side, cx: &mut Context<Self>) {
-        if self.busy || self.browser.pending || self.page != Page::Files || side == Side::Commit {
-            return;
-        }
-        let marked: Vec<_> = self.browser.lists[side as usize]
-            .visible(self.entries(side))
-            .filter(|f| self.files_selected.includes(f))
-            .cloned()
-            .collect();
-        if !marked.is_empty() {
-            self.run(
-                if side == Side::Index {
-                    Op::Unstage(marked)
-                } else {
-                    Op::Stage(marked)
-                },
-                cx,
-            )
-        }
-    }
     pub(super) fn files_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
-        let mut files = col().w(px(self.list_width)).flex_shrink_0().h_full();
-        let compact = self.list_width < 386.;
-        for (side, label, title, id) in [
-            (Side::Index, "已暂存文件", "取消所有暂存", "unstageall"),
-            (Side::Worktree, "未暂存文件", "暂存所有", "stageall"),
-        ] {
-            let total = self.entries(side).len();
-            let n = self.browser.lists[side as usize].count;
-            let narrow = self.browser.view.narrow(side);
-            let count = if narrow {
-                format!("{n}/{total}")
-            } else {
-                n.to_string()
-            };
-            let title = if narrow {
-                if side == Side::Index {
-                    "取消可见暂存"
-                } else {
-                    "暂存可见"
-                }
-            } else {
-                title
-            };
-            let selected = self.files_selected.count(side);
-            files = files
-                .child(
-                    row()
-                        .px(px(10.))
-                        .flex_shrink_0()
-                        .h(px(30.))
-                        .bg(rgb(palette().panel))
-                        .border_b_1()
-                        .border_color(rgb(palette().border))
-                        .child(
-                            ellipsis(format!(
-                                "{}  ({count} 文件)",
-                                if compact {
-                                    if side == Side::Index {
-                                        "暂存区"
-                                    } else {
-                                        "工作区"
-                                    }
-                                } else {
-                                    label
-                                }
-                            ))
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .child(
-                            button(id, title, false)
-                                .px(px(5.))
-                                .h(px(24.))
-                                .when(n == 0, |b| b.opacity(0.45))
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    if n > 0 {
-                                        s.trigger(id, w, cx)
-                                    }
-                                })),
-                        )
-                        .when(!self.browser.pending && (selected > 0 || !compact), |r| {
-                            r.child(
-                                button(
-                                    ("stage-selected", side as usize),
-                                    if compact {
-                                        if side == Side::Index {
-                                            "取消选定".into()
-                                        } else {
-                                            "暂存所选".into()
-                                        }
-                                    } else if selected == 0 {
-                                        if side == Side::Index {
-                                            "取消选定暂存".into()
-                                        } else {
-                                            "暂存所选".into()
-                                        }
-                                    } else if side == Side::Index {
-                                        format!("取消选定暂存 ({selected})")
-                                    } else {
-                                        format!("暂存所选 ({selected})")
-                                    },
-                                    selected > 0,
-                                )
-                                .px(px(5.))
-                                .h(px(24.))
-                                .when(selected == 0, |r| r.opacity(0.45))
-                                .on_click(cx.listener(
-                                    move |s, _, _, cx| {
-                                        if s.busy || selected == 0 {
-                                            return;
-                                        }
-                                        s.apply_selected(side, cx);
-                                    },
-                                )),
-                            )
-                        }),
-                )
-                .child(self.file_list(side, cx))
-                .child(divider());
-        }
+        let files = self.pending_files(cx);
         let mut view = col().flex_1().h_full().child(self.file_filters(cx));
         if self.status.operation.is_some() || self.status.conflicts > 0 {
             view = view.child(self.operation_banner(cx));
         }
         let enabled = self.can_commit();
         let total = self.status.staged.len();
-        let hidden = total.saturating_sub(self.browser.lists[0].count);
+        let hidden = total.saturating_sub(self.browser.list.visible.staged);
+        let partial = self.browser.list.total.partial;
         let alert = self.status.conflicts > 0 || hidden > 0;
         let scope = if self.status.conflicts > 0 {
             format!("{} 个冲突待解决", self.status.conflicts)
         } else if self.status.operation.is_some() {
             format!("已暂存 {total} 个文件，请使用顶部「继续」完成当前操作")
-        } else if hidden > 0 {
-            format!("已暂存 {total} 个文件（含 {hidden} 个隐藏项）")
+        } else if self.browser.pending {
+            "正在整理文件…".into()
         } else {
-            format!("已暂存 {total} 个文件")
+            let mut result = if partial > 0 {
+                format!(
+                    "已完整暂存 {} 个，部分暂存 {partial} 个",
+                    total.saturating_sub(partial)
+                )
+            } else {
+                format!("已暂存 {total} 个文件")
+            };
+            if hidden > 0 {
+                result.push_str(&format!("（含 {hidden} 个隐藏项）"));
+            }
+            result
         };
         view.child(
             row()

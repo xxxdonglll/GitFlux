@@ -372,10 +372,21 @@ impl Desktop {
             && let Some(f) = self.selected.clone()
             && f.side != Side::Commit
         {
-            if self.files_selected.count(f.side) > 1 {
-                self.apply_selected(f.side, cx);
-            } else {
-                self.stage_file(f, cx);
+            if self.files_selected.count() > 1 {
+                let has_work = self.browser.list.visible().any(|e| {
+                    e.change(&self.status, Side::Worktree)
+                        .is_some_and(|c| c.code != 'U' && self.files_selected.includes(c))
+                });
+                self.apply_selected(
+                    if has_work {
+                        Side::Worktree
+                    } else {
+                        Side::Index
+                    },
+                    cx,
+                );
+            } else if let Some(row) = self.keys_state.file_row {
+                self.toggle_check(Some(row), self.browser.generation, cx);
             }
             return true;
         }

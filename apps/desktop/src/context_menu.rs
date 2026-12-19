@@ -12,7 +12,7 @@ pub enum Target {
     Tag(String),
     Remote(String),
     File(Change),
-    Folder(Side, String),
+    Folder(String),
     Hunk(Change, Arc<str>, usize),
 }
 pub struct Popup {
@@ -168,12 +168,9 @@ impl Desktop {
                 ("mark", "标记为已解决…"),
                 ("path", "复制文件路径"),
             ],
-            Target::Folder(Side::Index, _) => &[
-                ("batch", "取消目录内可见文件的暂存"),
-                ("path", "复制目录路径"),
-            ],
-            Target::Folder(_, _) => &[
-                ("batch", "暂存目录内可见文件"),
+            Target::Folder(_) => &[
+                ("batch", "暂存目录内匹配文件"),
+                ("unbatch", "取消目录内匹配文件的暂存"),
                 ("ignore-tree", "忽略此目录…"),
                 ("path", "复制目录路径"),
             ],
@@ -493,12 +490,13 @@ impl Desktop {
                 w,
                 cx,
             ),
-            (Target::Folder(_, path), "path") => {
+            (Target::Folder(path), "path") => {
                 cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
             }
-            (Target::Folder(side, path), "batch") => s.stage_folder(*side, path, cx),
+            (Target::Folder(path), "batch") => s.stage_folder(Side::Worktree, path, cx),
+            (Target::Folder(path), "unbatch") => s.stage_folder(Side::Index, path, cx),
             (Target::File(f), "stage") => s.run(Op::Stage(vec![f.clone()]), cx),
-            (Target::Folder(Side::Worktree, dir), "ignore-tree") => {
+            (Target::Folder(dir), "ignore-tree") => {
                 let prefix = format!("{dir}/");
                 if let Some(f) = s
                     .status

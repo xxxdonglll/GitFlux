@@ -48,9 +48,9 @@ if($Daily) {
                 Save-ProbeWindow 'branches'
                 Select-ProbeInput 55 313 ''
                 Save-ProbeWindow 'folded'
-                Show-ProbeMenu 345 478
+                Show-ProbeMenu 345 240
                 Save-ProbeWindow 'ignore-options'
-                Select-ProbeInput 420 588 ''
+                Select-ProbeInput 420 350 ''
                 Save-ProbeWindow 'ignore-preview'
             }elseif($case -eq 'blocks'){
                 $file=Join-Path $sample 'src/config.rs'
