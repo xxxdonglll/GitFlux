@@ -1,4 +1,5 @@
 //! File lists keep lightweight indices into an immutable Git status snapshot.
+use crate::CheckedFiles;
 use git_model::{Change, Side, Status};
 use std::{
     cmp::Ordering,
@@ -110,8 +111,8 @@ impl FileLayout {
     pub const ALL: [Self; 3] = [Self::Single, Self::Columns, Self::Tree];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Single => "平面列表 (单列)",
-            Self::Columns => "平面列表 (多列)",
+            Self::Single => "单列",
+            Self::Columns => "多列",
             Self::Tree => "树状视图",
         }
     }
@@ -143,11 +144,9 @@ impl Listing {
 
 fn matches_path(f: &Change, needle: &str) -> bool {
     let contains = |path: &str| {
-        if path.is_ascii() && !path.as_bytes().iter().any(u8::is_ascii_uppercase) {
-            path.contains(needle)
-        } else {
-            path.to_lowercase().contains(needle)
-        }
+        path.contains(needle)
+            || ((!path.is_ascii() || path.as_bytes().iter().any(u8::is_ascii_uppercase))
+                && path.to_lowercase().contains(needle))
     };
     needle.is_empty() || contains(&f.path) || f.old_path.as_deref().is_some_and(contains)
 }
@@ -264,6 +263,9 @@ pub enum FileRow {
 /// Entries include folded leaves. Only the rows vector is affected by folding.
 #[derive(Debug, Default)]
 pub struct PendingList {
+    /// In list mode the first visible.staged rows belong to the upper pane.
+    /// A partially staged path has two distinct rows, one per side.
+    pub split: bool,
     pub rows: Vec<FileRow>,
     entries: Vec<Entry>,
     pub total: Counts,
@@ -271,6 +273,23 @@ pub struct PendingList {
     pub visible: Counts,
 }
 impl PendingList {
+    pub fn worktree<'a>(&'a self, status: &'a Status) -> impl Iterator<Item = &'a Change> {
+        self.entries
+            .iter()
+            .skip(if self.split { self.visible.staged } else { 0 })
+            .filter_map(|entry| entry.change(status, Side::Worktree))
+            .filter(|f| f.code != 'U')
+    }
+    pub fn pane(&self, side: Side) -> std::ops::Range<usize> {
+        if !self.split {
+            0..self.rows.len()
+        } else if side == Side::Index {
+            0..self.visible.staged
+        } else {
+            self.visible.staged..self.rows.len()
+        }
+    }
+
     pub fn entry(&self, row: usize) -> Option<Entry> {
         match self.rows.get(row)? {
             FileRow::File { index, .. } => self.entries.get(*index).copied(),
@@ -317,6 +336,64 @@ fn directory_order(a: &str, b: &str) -> Ordering {
 
 impl FileView {
     pub fn build(&self, status: &Status) -> PendingList {
+        self.build_with_checks(status, &CheckedFiles::default())
+    }
+
+    pub fn build_with_checks(&self, status: &Status, checked: &CheckedFiles) -> PendingList {
+        if self.layout == FileLayout::Tree {
+            self.tree(status)
+        } else {
+            self.split_list(status, checked)
+        }
+    }
+
+    fn split_list(&self, status: &Status, checked: &CheckedFiles) -> PendingList {
+        let capacity = status.staged.len() + status.unstaged.len();
+        let mut out = PendingList {
+            split: true,
+            entries: Vec::with_capacity(capacity),
+            ..Default::default()
+        };
+        let needle = self.needle.to_lowercase().replace('\\', "/");
+        let staged: HashSet<_> = status.staged.iter().map(|f| f.path.as_str()).collect();
+        for (side, changes) in [
+            (Side::Index, &status.staged),
+            (Side::Worktree, &status.unstaged),
+        ] {
+            let start = out.entries.len();
+            for (i, file) in changes.iter().enumerate() {
+                let index = side == Side::Index;
+                let entry = Entry {
+                    index: index.then_some(i),
+                    work: (!index).then_some(i),
+                };
+                let state = entry.check(status);
+                out.total.add(state);
+                if !index && staged.contains(file.path.as_str()) {
+                    out.total.partial += 1;
+                }
+                if self.filtered()
+                    && !(self.filter.includes(file.code) && matches_path(file, &needle))
+                {
+                    if !checked.contains(file) {
+                        continue;
+                    }
+                } else {
+                    out.matched.add(state);
+                }
+                out.visible.add(state);
+                out.entries.push(entry);
+            }
+            out.entries[start..]
+                .sort_unstable_by(|a, b| self.order.compare(a.primary(status), b.primary(status)));
+        }
+        out.rows = (0..out.entries.len())
+            .map(|index| FileRow::File { index, depth: 0 })
+            .collect();
+        out
+    }
+
+    fn tree(&self, status: &Status) -> PendingList {
         // Hash only the index. A worktree with no staged paths needs no hash table.
         let mut by_path: HashMap<_, _> = status
             .staged
@@ -359,29 +436,26 @@ impl FileView {
                 work: None,
             });
         }
-        let tree = self.layout == FileLayout::Tree;
         let order = self.order;
         out.entries.sort_unstable_by(|a, b| {
             let (a, b) = (a.primary(status), b.primary(status));
-            if tree {
-                let dirs = directory_order(&a.path, &b.path);
-                if !dirs.is_eq() {
-                    return if order == Order::ReversePath {
-                        dirs.reverse()
-                    } else {
-                        dirs
-                    };
-                }
+            let dirs = directory_order(&a.path, &b.path);
+            if !dirs.is_eq() {
+                return if order == Order::ReversePath {
+                    dirs.reverse()
+                } else {
+                    dirs
+                };
             }
-            order.compare(a, b)
+            // Siblings share their entire directory prefix. Comparing the full
+            // paths also orders their names, without scanning for '/' again.
+            match order {
+                Order::Name => a.path.cmp(&b.path),
+                Order::ReverseName => b.path.cmp(&a.path),
+                _ => order.compare(a, b),
+            }
         });
         out.rows.reserve(out.entries.len());
-        if !tree {
-            out.visible = out.matched;
-            out.rows
-                .extend((0..out.entries.len()).map(|index| FileRow::File { index, depth: 0 }));
-            return out;
-        }
         // Component-wise sorting guarantees a contiguous, filtered range for
         // each directory, including all descendants of a collapsed node.
         let mut stack: Vec<(&str, usize)> = Vec::new();

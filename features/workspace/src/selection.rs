@@ -1,10 +1,11 @@
 use crate::PendingList;
-use git_model::{Change, Status};
+use git_model::{Change, Side, Status};
 use std::collections::HashSet;
 
 /// Keyboard / pointer highlighting is independent of the Git index.
 #[derive(Default)]
 pub struct Selection {
+    side: Option<Side>,
     anchor: Option<String>,
     paths: HashSet<String>,
 }
@@ -13,7 +14,7 @@ impl Selection {
         self.paths.len()
     }
     pub fn includes(&self, f: &Change) -> bool {
-        self.paths.contains(&f.path)
+        self.side.is_none_or(|side| side == f.side) && self.paths.contains(&f.path)
     }
     pub fn click(
         &mut self,
@@ -24,12 +25,18 @@ impl Selection {
         shift: bool,
     ) -> Option<Change> {
         let file = view.file(status, i)?;
+        let side = view.split.then_some(file.side);
+        if self.side != side {
+            self.paths.clear();
+            self.anchor = None;
+            self.side = side;
+        }
         if !ctrl {
             self.paths.clear()
         }
         if shift
             && let Some(index) = self.anchor.as_ref().and_then(|name| {
-                (0..view.rows.len())
+                view.pane(file.side)
                     .find(|&j| view.file(status, j).is_some_and(|f| f.path == *name))
             })
         {
@@ -56,7 +63,10 @@ impl Selection {
         }
         let mut kept = HashSet::with_capacity(self.paths.len());
         for e in list.visible() {
-            if let Some(path) = self.paths.take(&e.primary(status).path) {
+            let file = e.primary(status);
+            if self.side.is_none_or(|side| side == file.side)
+                && let Some(path) = self.paths.take(&file.path)
+            {
                 kept.insert(path);
             }
             if self.paths.is_empty() {
@@ -64,6 +74,10 @@ impl Selection {
             }
         }
         self.paths = kept;
+        if self.paths.is_empty() || list.split != self.side.is_some() {
+            *self = Self::default();
+            return;
+        }
         if self
             .anchor
             .as_ref()
@@ -75,7 +89,7 @@ impl Selection {
 }
 
 #[test]
-fn selection_survives_reordering_and_changes_of_side() {
+fn tree_selection_survives_reordering_and_changes_of_side() {
     use git_model::Side;
     let mut status = Status {
         unstaged: (0..6)
@@ -84,11 +98,14 @@ fn selection_survives_reordering_and_changes_of_side() {
         ..Default::default()
     };
     let mut s = Selection::default();
-    let v = crate::FileView::default();
+    let v = crate::FileView {
+        layout: crate::FileLayout::Tree,
+        ..Default::default()
+    };
     let list = v.build(&status);
-    s.click(&status, &list, 4, false, false);
-    s.click(&status, &list, 1, false, true);
-    s.click(&status, &list, 3, true, false);
+    s.click(&status, &list, 5, false, false);
+    s.click(&status, &list, 2, false, true);
+    s.click(&status, &list, 4, true, false);
     assert_eq!(s.count(), 3);
     let mut moved = status.unstaged.remove(2);
     moved.side = Side::Index;

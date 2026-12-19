@@ -252,15 +252,29 @@ fn browse(dir: &Path, n: usize) -> Result<()> {
         needle: "resource_".into(),
         ..Default::default()
     };
-    println!("run,flat_ms,tree_ms,visible");
+    println!("run,flat_ms,tree_ms,visible,select_all_ms,pinned_filter_ms,batch_ms");
     for i in 1..=n {
         let a = Instant::now();
         let flat = workspace::FileView::default().build(&s);
         let b = Instant::now();
         let tree = view.build(&s);
         let end = Instant::now();
+        let mut checked = workspace::CheckedFiles::default();
+        checked.select_all(&s, &flat);
+        let selected = Instant::now();
+        let filtered = workspace::FileView {
+            needle: "resource_".into(),
+            ..Default::default()
+        }
+        .build_with_checks(&s, &checked);
+        let pinned = Instant::now();
+        let batch = checked.batch(&s);
+        let done = Instant::now();
         ensure!(
-            flat.visible.files == s.unstaged.len()
+            filtered.visible.files == s.unstaged.len()
+                && filtered.matched.files == 10000
+                && batch == s.unstaged
+                && flat.visible.files == s.unstaged.len()
                 && tree.visible.files == 10000
                 && tree
                     .visible()
@@ -270,10 +284,13 @@ fn browse(dir: &Path, n: usize) -> Result<()> {
             "文件列表与 large 样本不一致"
         );
         println!(
-            "{i},{:.4},{:.4},{}",
+            "{i},{:.4},{:.4},{},{:.4},{:.4},{:.4}",
             (b - a).as_secs_f64() * 1000.,
             (end - b).as_secs_f64() * 1000.,
-            tree.visible.files
+            tree.visible.files,
+            (selected - end).as_secs_f64() * 1000.,
+            (pinned - selected).as_secs_f64() * 1000.,
+            (done - pinned).as_secs_f64() * 1000.
         );
     }
     Ok(())

@@ -1,4 +1,6 @@
 mod browser;
+mod checks;
+pub use checks::CheckedFiles;
 mod selection;
 pub use browser::{
     Check, Counts, Entry, FileLayout, FileRow, FileView, Filter, Listing, Order, PendingList, leaf,

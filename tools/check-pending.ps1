@@ -67,17 +67,21 @@ try {
     Save-ProbeWindow 'partial'
     Assert-IndexPaths "$asset,$src"
     Assert-Partial
-    Select-ProbeInput 800 194 ''
-    Save-ProbeWindow 'index-tab'
+    Select-ProbeInput 320 216 ''
+    Save-ProbeWindow 'index-pane'
     Assert-Partial
-    Select-ProbeInput 1142 368 ''
+    Select-ProbeInput 1142 336 ''
     Assert-IndexPaths $asset
-    'Verified unstage hunk from index tab'
+    'Verified partial file in both panes and unstage hunk from upper pane'
+    Select-ProbeInput 336 451 ''
     Select-ProbeInput 1083 332 ''
     Assert-IndexPaths "$asset,$src"
     Assert-Partial
-    Select-ProbeInput 482 136 ''
+    Select-ProbeInput 441 136 ''
     Save-ProbeWindow 'tree'
+    Assert-Partial
+    Select-ProbeInput 800 194 ''
+    Save-ProbeWindow 'index-tab'
     Assert-Partial
     Select-ProbeInput 230 336 ''
     Assert-IndexPaths "$asset,$src"
@@ -108,16 +112,73 @@ try {
     Select-ProbeInput 1174 135 ''
     Select-ProbeInput 370 134 ''
     Save-ProbeWindow 'return'
-    Select-ProbeInput 336 216 ''
+    # Check, inspect another diff, check via the context menu, then filter.
+    Select-ProbeInput 230 451 ''
+    Select-ProbeInput 336 500 ''
+    Show-ProbeMenu 342 475
+    Save-ProbeWindow 'menu'
+    Select-ProbeInput 397 488 ''
     Assert-IndexPaths $asset
-    Select-ProbeInput 230 216 ''
+    Select-ProbeInput 1030 134 '00001.txt'
+    Save-ProbeWindow 'pinned'
+    Assert-IndexPaths $asset
+    # Force a real Git error in our disposable repository. Retry without rechecking.
+    $lockPath=Join-Path $sample '.git/index.lock'
+    $lock=[IO.File]::Open($lockPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        Select-ProbeInput 672 424 ''
+        Start-Sleep -Milliseconds 450
+        Assert-IndexPaths $asset
+        Save-ProbeWindow 'failed'
+    } finally {
+        $lock.Dispose()
+        Remove-Item -LiteralPath $lockPath
+    }
+    Start-Sleep -Milliseconds 500
+    # The error strip shifts the bottom pane header up by half its height.
+    Select-ProbeInput 672 412 ''
+    Assert-IndexPaths "$asset,$first,$src"
+    'Verified failed staging preserves checks for retry'
+    Save-ProbeWindow 'staged-filtered'
+    Select-ProbeInput 1174 135 ''
+    Save-ProbeWindow 'staged'
+    'Verified preview, checks and filtering do not write; stage applies both pinned paths only'
+    Select-ProbeInput 340 240 ''
+    Select-ProbeInput 574 164 ''
     Assert-IndexPaths "$asset,$src"
-    Select-ProbeInput 230 216 ''
+    Select-ProbeInput 340 216 ''
+    Select-ProbeInput 574 164 ''
     Assert-IndexPaths $asset
-    'Verified flat list checkbox and preview separation'
-    Select-ProbeInput 230 192 ''
+    'Verified upper pane selected unstage'
+    # A checked path survives round trips, but staging in the tree consumes it.
+    Select-ProbeInput 336 451 ''
+    Select-ProbeInput 1165 165 ''
+    Assert-IndexPaths $asset
+    Select-ProbeInput 441 136 ''
+    Assert-IndexPaths $asset
+    Select-ProbeInput 369 134 ''
+    Save-ProbeWindow 'restored'
+    Select-ProbeInput 672 424 ''
+    Assert-IndexPaths "$asset,$src"
+    Select-ProbeInput 654 164 ''
     Assert-IndexPaths ''
-    Select-ProbeInput 355 216 ''
+    Select-ProbeInput 340 475 ''
+    Send-ProbeMessage 256 32 0x00390001
+    Send-ProbeMessage 257 32 0xc0390001
+    Start-Sleep -Milliseconds 300
+    Assert-IndexPaths ''
+    Save-ProbeWindow 'space'
+    Select-ProbeInput 441 136 ''
+    # new/ is still collapsed from the folded-descendants test.
+    Select-ProbeInput 230 288 ''
+    Assert-IndexPaths $src
+    Select-ProbeInput 230 288 ''
+    Assert-IndexPaths ''
+    Select-ProbeInput 369 134 ''
+    Select-ProbeInput 672 424 ''
+    Assert-IndexPaths ''
+    'Verified tree writes only on explicit check and clears stale list checks'
+    Select-ProbeInput 340 475 ''
     Select-ProbeInput 1083 332 ''
     Assert-IndexPaths $src
     Assert-Partial
@@ -136,7 +197,15 @@ try {
     Assert-IndexPaths ''
     Save-ProbeWindow 'committed'
     'Verified commit contains only staged hunk; worktree unchanged'
-    Select-ProbeInput 230 165 ''
+    Select-ProbeInput 576 424 ''
+    Assert-IndexPaths ''
+    Select-ProbeInput 610 424 ''
+    Select-ProbeInput 672 424 ''
+    Assert-IndexPaths ''
+    Select-ProbeInput 576 424 ''
+    Assert-IndexPaths ''
+    Save-ProbeWindow 'selected-all'
+    Select-ProbeInput 672 424 ''
     Assert-IndexPaths "$asset,$first,$second,$src"
     Save-ProbeWindow 'all'
     $before=git -C $sample rev-parse HEAD
@@ -149,7 +218,7 @@ try {
     Start-Sleep -Milliseconds 400
     if((git -C $sample rev-parse HEAD) -cne $before){throw 'Hidden changes committed without confirmation'}
     Select-ProbeInput 1174 135 ''
-    Select-ProbeInput 230 165 ''
+    Select-ProbeInput 654 164 ''
     Assert-IndexPaths ''
     'Verified select-all, cancel with hidden files and clear-all'
 }finally{

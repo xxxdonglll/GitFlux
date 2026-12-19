@@ -15,7 +15,7 @@ impl Desktop {
         if let Some(&expected) = self
             .diagnostics
             .iteration
-            .checked_sub(21)
+            .checked_sub(23)
             .and_then(|i| [125, 150, 175, 200, 100].get(i))
             && (w.scale_factor() * 100.).round() as i32 != expected
         {
@@ -80,20 +80,34 @@ impl Desktop {
                         Some("f6")
                     }
                     9 if in_draft => Some("escape"),
-                    10 if s.focus.is_focused(w) => Some("shift-f10"),
-                    11 if s.context.is_some() => Some("down"),
-                    12 if s.context.is_some() && s.keys_state.cursor.is_some() => Some("escape"),
-                    13 if s.context.is_none() => Some("alt-f"),
-                    14 if s.menu == Some("文件") => Some("right"),
-                    15 if s.menu == Some("编辑") => Some("escape"),
-                    16 if s.menu.is_none() && s.form.is_none() => {
+                    10 if s.focus.is_focused(w)
+                        && s.list_mode()
+                        && s.browser.checked.count() == 0
+                        && !s.status.unstaged.is_empty() =>
+                    {
+                        Some("ctrl-shift-a")
+                    }
+                    11 if s.list_mode() && s.browser.checked.count() == s.status.unstaged.len() => {
+                        timings::mark("list_check_all_verified");
+                        s.all_checks(false, cx);
+                        None
+                    }
+                    12 if s.browser.checked.count() == 0 && s.focus.is_focused(w) => {
+                        Some("shift-f10")
+                    }
+                    13 if s.context.is_some() => Some("down"),
+                    14 if s.context.is_some() && s.keys_state.cursor.is_some() => Some("escape"),
+                    15 if s.context.is_none() => Some("alt-f"),
+                    16 if s.menu == Some("文件") => Some("right"),
+                    17 if s.menu == Some("编辑") => Some("escape"),
+                    18 if s.menu.is_none() && s.form.is_none() => {
                         s.trigger("remote", w, cx);
                         None
                     }
-                    17 if focused_field(s, 0, w, cx) => Some("tab"),
-                    18 if focused_field(s, 1, w, cx) => Some("shift-tab"),
-                    19 if focused_field(s, 0, w, cx) => Some("escape"),
-                    20 if s.form.is_none() && text == "中文提交 🚀" => {
+                    19 if focused_field(s, 0, w, cx) => Some("tab"),
+                    20 if focused_field(s, 1, w, cx) => Some("shift-tab"),
+                    21 if focused_field(s, 0, w, cx) => Some("escape"),
+                    22 if s.form.is_none() && text == "中文提交 🚀" => {
                         timings::mark("keyboard_verified");
                         if std::env::var_os("GITFLUX_DPI_TEST").is_some() {
                             let end = text.encode_utf16().count();
@@ -112,15 +126,15 @@ impl Desktop {
                         }
                         None
                     }
-                    21..=25 if in_draft && preedit && text == "中文提交 🚀ceshi" => {
+                    23..=27 if in_draft && preedit && text == "中文提交 🚀ceshi" => {
                         timings::mark("ime_dpi_preedit_kept");
-                        if step == 25 {
+                        if step == 27 {
                             s.draft
                                 .update(cx, |d, c| d.replace_text_in_range(None, "测试", w, c));
                         }
                         None
                     }
-                    26 if in_draft && !preedit && text == "中文提交 🚀测试" => {
+                    28 if in_draft && !preedit && text == "中文提交 🚀测试" => {
                         timings::mark("ime_dpi_verified");
                         s.diagnostics.done = true;
                         None

@@ -89,12 +89,13 @@ fn staged_rename_keeps_old_path_only_on_index_side() {
     s.staged[0].code = 'R';
     s.staged[0].old_path = Some("old/file.rs".into());
     let list = FileView {
+        layout: FileLayout::Tree,
         needle: "old/".into(),
         ..Default::default()
     }
     .build(&s);
     assert_eq!(list.visible.files, 1);
-    let entry = list.entry(0).unwrap();
+    let entry = list.visible().next().unwrap();
     assert_eq!(entry.check(&s), Check::Mixed);
     assert_eq!(entry.primary(&s), &s.unstaged[0]);
     assert_eq!(entry.change(&s, Side::Index), Some(&s.staged[0]));
@@ -104,15 +105,21 @@ fn flat_order_checks_untracked_boundary() {
     let mut s = fixture();
     s.unstaged.reverse();
     let list = FileView::default().build(&s);
-    assert_eq!(list.file(&s, 0).unwrap().code, 'U');
-    assert_eq!(list.file(&s, 5).unwrap().code, '?');
+    assert_eq!(list.file(&s, 2).unwrap().code, 'U');
+    assert_eq!(list.file(&s, 6).unwrap().code, '?');
     let list = FileView {
         order: Order::Path,
         ..Default::default()
     }
     .build(&s);
-    assert!(list.visible().map(|e| &e.primary(&s).path).is_sorted());
-    assert_eq!(list.visible.files, 6);
+    for side in [Side::Index, Side::Worktree] {
+        assert!(
+            list.pane(side)
+                .map(|i| &list.file(&s, i).unwrap().path)
+                .is_sorted()
+        );
+    }
+    assert_eq!((list.visible.files, list.total.partial), (7, 1));
 }
 #[test]
 fn filter_by_code_unicode_and_windows_path() {
@@ -126,7 +133,7 @@ fn filter_by_code_unicode_and_windows_path() {
     assert_eq!(list.visible.files, 1);
     assert_eq!(list.file(&s, 0).unwrap().path, "a/测试.TXT");
     view.needle.clear();
-    for (filter, count) in Filter::ALL.into_iter().zip([6, 2, 1, 1, 1, 1]) {
+    for (filter, count) in Filter::ALL.into_iter().zip([7, 3, 1, 1, 1, 1]) {
         view.filter = filter;
         assert_eq!(view.build(&s).visible.files, count);
     }
@@ -151,11 +158,14 @@ fn commit_filter_checks_both_rename_paths_and_preserves_input_order() {
 fn new_file_keeps_its_position_when_checked() {
     let mut s = fixture();
     let names = |s: &Status| {
-        FileView::default()
-            .build(s)
-            .visible()
-            .map(|e| e.primary(s).path.clone())
-            .collect::<Vec<_>>()
+        FileView {
+            layout: FileLayout::Tree,
+            ..Default::default()
+        }
+        .build(s)
+        .visible()
+        .map(|e| e.primary(s).path.clone())
+        .collect::<Vec<_>>()
     };
     let before = names(&s);
     let f = s.unstaged.pop().unwrap();
@@ -168,7 +178,10 @@ fn check_state_is_scoped_to_eligible_changes() {
         unstaged: vec![file("conflict", 'U', Side::Worktree)],
         ..Default::default()
     };
-    let view = FileView::default();
+    let view = FileView {
+        layout: FileLayout::Tree,
+        ..Default::default()
+    };
     let list = view.build(&s);
     assert_eq!(list.matched.check(), Check::Blocked);
     assert!(list.batch(&s, None, Side::Worktree).is_empty());
@@ -178,4 +191,123 @@ fn check_state_is_scoped_to_eligible_changes() {
     assert_eq!(view.build(&s).matched.check(), Check::Mixed);
     s.staged.clear();
     assert_eq!(view.build(&s).matched.check(), Check::None);
+}
+
+#[test]
+fn split_panes_keep_sides_independent_for_partial_files() {
+    let mut s = fixture();
+    s.staged[0].code = 'A';
+    let mut view = FileView {
+        filter: Filter::Added,
+        ..Default::default()
+    };
+    let mut checked = CheckedFiles::default();
+    for layout in [FileLayout::Single, FileLayout::Columns] {
+        view.layout = layout;
+        let list = view.build(&s);
+        assert_eq!(list.pane(Side::Index), 0..2);
+        assert!(list.pane(Side::Worktree).is_empty());
+        checked.select_all(&s, &list);
+        assert_eq!(checked.count(), 0);
+    }
+    checked.toggle(&s.unstaged[0]);
+    let list = view.build_with_checks(&s, &checked);
+    assert_eq!(list.matched.files, 2);
+    assert_eq!(list.visible.files, 3);
+    assert_eq!(list.file(&s, 2), Some(&s.unstaged[0]));
+    assert!(!checked.contains(&s.staged[0]));
+    assert_eq!(checked.batch(&s), s.unstaged[..1]);
+}
+
+#[test]
+fn search_pins_checks_but_does_not_expand_the_tree_scope() {
+    let s = fixture();
+    let mut checks = CheckedFiles::default();
+    checks.toggle(&s.unstaged[3]);
+    let mut view = FileView {
+        needle: "foo.txt".into(),
+        ..Default::default()
+    };
+    let list = view.build_with_checks(&s, &checks);
+    assert_eq!((list.matched.files, list.visible.files), (1, 2));
+    checks.select_all(&s, &list);
+    assert_eq!(checks.count(), 2);
+    assert_eq!(
+        checks.batch(&s),
+        vec![s.unstaged[1].clone(), s.unstaged[3].clone()]
+    );
+    view.layout = FileLayout::Tree;
+    let tree = view.build_with_checks(&s, &checks);
+    assert_eq!(tree.batch(&s, None, Side::Worktree), s.unstaged[1..2]);
+    assert_eq!(tree.matched.check(), Check::None);
+    view.layout = FileLayout::Columns;
+    checks.clear();
+    assert_eq!(view.build_with_checks(&s, &checks).visible.files, 1);
+    assert!(checks.batch(&s).is_empty());
+}
+
+#[test]
+fn refresh_drops_staged_deleted_and_conflicting_checks_without_selecting_new_files() {
+    let mut s = fixture();
+    let mut checks = CheckedFiles::default();
+    checks.select_all(&s, &FileView::default().build(&s));
+    assert_eq!(checks.count(), 4);
+    let snapshot = checks.clone();
+    s.unstaged.remove(0);
+    s.unstaged.pop();
+    s.unstaged[0].code = 'U';
+    s.unstaged.reverse();
+    s.unstaged.push(file("new", '?', Side::Worktree));
+    checks.reconcile(&s);
+    assert_eq!(checks.count(), 1);
+    assert_eq!(checks.batch(&s)[0].path, "Root");
+    assert_eq!(snapshot.count(), 4);
+    s.unstaged.push(file("a/b/x.txt", 'M', Side::Worktree));
+    checks.reconcile(&s);
+    assert_eq!(checks.count(), 1);
+}
+
+#[test]
+fn selection_cannot_cross_panes_or_mark_both_sides_of_one_file() {
+    let s = fixture();
+    let list = FileView::default().build(&s);
+    let mut selection = crate::Selection::default();
+    let find = |f: &Change| {
+        (0..list.rows.len())
+            .find(|&i| list.file(&s, i) == Some(f))
+            .unwrap()
+    };
+    selection.click(&s, &list, find(&s.staged[0]), false, false);
+    assert!(!selection.includes(&s.unstaged[0]));
+    selection.click(&s, &list, find(&s.unstaged[0]), true, true);
+    assert_eq!(selection.count(), 1);
+    assert!(!selection.includes(&s.staged[0]));
+    assert!(selection.includes(&s.unstaged[0]));
+}
+
+#[test]
+fn tree_keeps_directory_order_when_sorting_by_leaf() {
+    let s = Status {
+        unstaged: ["b/7", "a/z", "a/b", "b/1", "root"]
+            .into_iter()
+            .map(|p| file(p, '?', Side::Worktree))
+            .collect(),
+        ..Default::default()
+    };
+    for (order, expected) in [
+        (Order::Name, ["root", "a/b", "a/z", "b/1", "b/7"]),
+        (Order::ReverseName, ["root", "a/z", "a/b", "b/7", "b/1"]),
+    ] {
+        let view = FileView {
+            layout: FileLayout::Tree,
+            order,
+            ..Default::default()
+        };
+        let list = view.build(&s);
+        assert!(
+            list.visible()
+                .map(|e| e.primary(&s).path.as_str())
+                .eq(expected)
+        );
+    }
 }

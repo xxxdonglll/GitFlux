@@ -5,6 +5,7 @@ pub struct Browser {
     pub input: Entity<InputState>,
     pub view: FileView,
     pub list: PendingList,
+    pub checked: workspace::CheckedFiles,
     pub pending: bool,
     pub trace_frame: bool,
     pub(super) generation: u64,
@@ -30,21 +31,27 @@ impl Browser {
             input,
             view: Default::default(),
             list: Default::default(),
+            checked: Default::default(),
             pending: false,
             trace_frame: false,
             generation: 0,
         }
     }
+    pub fn is_list(&self) -> bool {
+        self.view.layout != workspace::FileLayout::Tree
+    }
     pub fn reset(&mut self) {
         self.view = Default::default();
         self.generation += 1;
         self.list = Default::default();
+        self.checked.clear();
         self.pending = false;
         self.trace_frame = false;
     }
 }
 impl Desktop {
     pub fn change_view(&mut self, cx: &mut Context<Self>) {
+        self.file_scroll[Side::Index as usize] = Default::default();
         self.file_scroll[Side::Worktree as usize] = Default::default();
         self.rebuild_files(false, cx);
     }
@@ -53,7 +60,13 @@ impl Desktop {
         let epoch = self.browser.generation;
         let force = refresh || self.browser.pending;
         if self.status.changed_paths < 2000 {
-            self.install_list(self.browser.view.build(&self.status), force, cx);
+            self.install_list(
+                self.browser
+                    .view
+                    .build_with_checks(&self.status, &self.browser.checked),
+                force,
+                cx,
+            );
             return;
         }
         // The row indices and the backing files must belong to the same snapshot.
@@ -61,6 +74,7 @@ impl Desktop {
         self.browser.pending = true;
         let snapshot = self.status.clone();
         let view = self.browser.view.clone();
+        let checked = self.browser.checked.clone();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             if !refresh {
@@ -74,7 +88,9 @@ impl Desktop {
                     return;
                 }
             }
-            let list = executor.spawn(async move { view.build(&snapshot) }).await;
+            let list = executor
+                .spawn(async move { view.build_with_checks(&snapshot, &checked) })
+                .await;
             let _ = this.update(cx, |s, cx| {
                 if s.browser.generation == epoch && s.page == Page::Files {
                     s.install_list(list, force, cx)
@@ -88,14 +104,30 @@ impl Desktop {
     fn install_list(&mut self, list: PendingList, refresh: bool, cx: &mut Context<Self>) {
         self.browser.pending = false;
         self.files_selected.retain(&self.status, &list);
-        let row_for = |path: &str| {
-            (0..list.rows.len())
-                .find(|&i| list.file(&self.status, i).is_some_and(|f| f.path == path))
-        };
         let row = self
             .selected
             .as_ref()
-            .and_then(|f| row_for(&f.path))
+            .and_then(|old| {
+                let find = |mut rows: std::ops::Range<usize>| {
+                    rows.find(|&i| {
+                        list.file(&self.status, i)
+                            .is_some_and(|f| f.path == old.path)
+                    })
+                };
+                find(list.pane(old.side)).or_else(|| {
+                    // Prefer a surviving highlight in this pane to following a
+                    // staged path into the other pane after a partial batch.
+                    if !list.split || self.files_selected.count() > 0 {
+                        return None;
+                    }
+                    let other = if old.side == Side::Worktree {
+                        Side::Index
+                    } else {
+                        Side::Worktree
+                    };
+                    find(list.pane(other))
+                })
+            })
             .or_else(|| {
                 (self.files_selected.count() > 0)
                     .then(|| {
@@ -153,7 +185,71 @@ impl Desktop {
             self.apply_scope(Some(i), side, cx)
         }
     }
+    pub fn list_mode(&self) -> bool {
+        self.page == Page::Files && self.browser.is_list()
+    }
+
+    pub fn file_action_label(&self, f: &Change) -> &'static str {
+        if f.side == Side::Index {
+            "取消暂存文件"
+        } else if !self.list_mode() {
+            "暂存文件"
+        } else if self.browser.checked.contains(f) {
+            "取消勾选"
+        } else {
+            "勾选文件"
+        }
+    }
+
+    pub fn toggle_list_file(&mut self, file: &Change, cx: &mut Context<Self>) {
+        if !self.list_mode() || self.busy || self.browser.pending {
+            return;
+        }
+        let removed = self.browser.checked.contains(file);
+        self.browser.checked.toggle(file);
+        self.checks_changed(removed, cx)
+    }
+
+    fn checks_changed(&mut self, removed: bool, cx: &mut Context<Self>) {
+        // Only pinned, non-matching rows can disappear on an uncheck.
+        if removed && self.browser.list.visible.files > self.browser.list.matched.files {
+            self.rebuild_files(false, cx);
+        } else {
+            cx.notify()
+        }
+    }
+
+    pub fn all_checks(&mut self, check: bool, cx: &mut Context<Self>) {
+        if !self.list_mode() || self.busy || self.browser.pending {
+            return;
+        }
+        if check {
+            self.browser
+                .checked
+                .select_all(&self.status, &self.browser.list);
+        } else {
+            self.browser.checked.clear();
+        }
+        self.checks_changed(!check, cx)
+    }
+
+    pub fn stage_checked(&mut self, cx: &mut Context<Self>) {
+        if !self.list_mode()
+            || self.busy
+            || self.browser.pending
+            || self.browser.checked.count() == 0
+        {
+            return;
+        }
+        let files = self.browser.checked.batch(&self.status);
+        self.update_index(Side::Worktree, files, cx)
+    }
+
     pub fn batch_files(&mut self, side: Side, cx: &mut Context<Self>) {
+        if side == Side::Worktree && self.list_mode() {
+            self.all_checks(true, cx);
+            return;
+        }
         if self.page != Page::Files {
             self.run(
                 if side == Side::Index {
@@ -205,6 +301,12 @@ impl Desktop {
             return;
         }
         let view = &self.browser.list;
+        if self.browser.is_list() {
+            if let Some(f) = row.and_then(|i| view.file(&self.status, i)).cloned() {
+                self.toggle_list_file(&f, cx)
+            }
+            return;
+        }
         let state = match row {
             Some(i) => match view.rows.get(i) {
                 Some(FileRow::Folder { counts, .. }) => counts.check(),
@@ -234,15 +336,33 @@ impl Desktop {
         if self.busy || self.browser.pending || self.page != Page::Files {
             return;
         }
-        let files = self
+        let selected = |f: &Change| {
+            f.code != 'U'
+                && if self.files_selected.count() > 0 {
+                    self.files_selected.includes(f)
+                } else {
+                    self.selected.as_ref() == Some(f)
+                }
+        };
+        let files: Vec<_> = self
             .browser
             .list
             .visible()
             .filter_map(|e| e.change(&self.status, side))
-            .filter(|f| f.code != 'U' && self.files_selected.includes(f))
+            .filter(|f| selected(f))
             .cloned()
             .collect();
-        self.update_index(side, files, cx)
+        if side == Side::Worktree && self.list_mode() {
+            let uncheck = files.iter().all(|f| self.browser.checked.contains(f));
+            for f in files {
+                if self.browser.checked.contains(&f) == uncheck {
+                    self.browser.checked.toggle(&f);
+                }
+            }
+            self.checks_changed(uncheck, cx);
+        } else {
+            self.update_index(side, files, cx)
+        }
     }
     pub fn select_file(&mut self, row: usize, ctrl: bool, shift: bool, cx: &mut Context<Self>) {
         let list = &self.browser.list;
@@ -271,17 +391,26 @@ impl Desktop {
         else {
             return;
         };
-        let step = ((f32::from(w.viewport_size().height) - 332.) / crate::layout::FILE_ROW)
-            .floor()
-            .max(1.) as usize;
-        if let Some(row) = crate::keyboard::file_target(key, index, view.rows.len(), step, |i| {
-            view.entry(i).is_some()
-        }) {
+        let side = if view.split && index < view.visible.staged {
+            Side::Index
+        } else {
+            Side::Worktree
+        };
+        let pane = view.pane(side);
+        let height =
+            (f32::from(w.viewport_size().height) - 332.) / if view.split { 2. } else { 1. };
+        let step = (height / crate::layout::FILE_ROW).floor().max(1.) as usize;
+        if let Some(local) =
+            crate::keyboard::file_target(key, index - pane.start, pane.len(), step, |i| {
+                view.entry(i + pane.start).is_some()
+            })
+        {
+            let row = local + pane.start;
             if shift && self.files_selected.count() == 0 {
                 self.files_selected
                     .click(&self.status, view, index, false, false);
             }
-            self.file_scroll[Side::Worktree as usize].scroll_to_item(row, ScrollStrategy::Nearest);
+            self.file_scroll[side as usize].scroll_to_item(local, ScrollStrategy::Nearest);
             self.select_file(row, false, shift, cx);
         }
     }

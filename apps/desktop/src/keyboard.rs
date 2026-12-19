@@ -372,7 +372,14 @@ impl Desktop {
             && let Some(f) = self.selected.clone()
             && f.side != Side::Commit
         {
-            if self.files_selected.count() > 1 {
+            if self.browser.is_list()
+                && f.side == Side::Worktree
+                && self.files_selected.count() <= 1
+            {
+                self.toggle_check(self.keys_state.file_row, self.browser.generation, cx);
+            } else if self.browser.is_list() {
+                self.apply_selected(f.side, cx);
+            } else if self.files_selected.count() > 1 {
                 let has_work = self.browser.list.visible().any(|e| {
                     e.change(&self.status, Side::Worktree)
                         .is_some_and(|c| c.code != 'U' && self.files_selected.includes(c))

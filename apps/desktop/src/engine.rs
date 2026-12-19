@@ -351,6 +351,7 @@ impl Desktop {
                             timings::mark("conflict_recovery_ready")
                         }
                         s.status = Arc::new(result);
+                        s.browser.checked.reconcile(&s.status);
                         if recover && s.page == Page::History {
                             s.cancel_history();
                             s.page = Page::Files;

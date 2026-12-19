@@ -200,7 +200,13 @@ impl Desktop {
             ],
             Target::Hunk(..) => &[("discard", "丢弃区块…")],
         };
-        actions.to_vec()
+        let mut actions = actions.to_vec();
+        if let Target::File(f) = &p.target
+            && let Some(("stage", label)) = actions.first_mut()
+        {
+            *label = self.file_action_label(f);
+        }
+        actions
     }
     pub(super) fn context_available(&self, target: &Target, cmd: &str) -> bool {
         let available = match (target, cmd) {
@@ -495,7 +501,7 @@ impl Desktop {
             }
             (Target::Folder(path), "batch") => s.stage_folder(Side::Worktree, path, cx),
             (Target::Folder(path), "unbatch") => s.stage_folder(Side::Index, path, cx),
-            (Target::File(f), "stage") => s.run(Op::Stage(vec![f.clone()]), cx),
+            (Target::File(f), "stage") => s.stage_file(f.clone(), cx),
             (Target::Folder(dir), "ignore-tree") => {
                 let prefix = format!("{dir}/");
                 if let Some(f) = s

@@ -1,0 +1,10 @@
+Verified partial file in both panes and unstage hunk from upper pane
+Verified partial folder completion and unstaging
+Verified collapsed children and untracked paths
+Verified only matching paths changed; hidden index entries preserved
+Verified failed staging preserves checks for retry
+Verified preview, checks and filtering do not write; stage applies both pinned paths only
+Verified upper pane selected unstage
+Verified tree writes only on explicit check and clears stale list checks
+Verified commit contains only staged hunk; worktree unchanged
+Verified select-all, cancel with hidden files and clear-all

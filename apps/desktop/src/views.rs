@@ -109,7 +109,14 @@ impl Desktop {
                 .px(px(9.))
                 .gap(px(10.))
                 .child(icon(command.icon, 15., palette().muted))
-                .child(ellipsis(command.label).flex_1())
+                .child(
+                    ellipsis(if command.id == "stageall" && self.list_mode() {
+                        "全选未暂存文件"
+                    } else {
+                        command.label
+                    })
+                    .flex_1(),
+                )
                 .child(
                     div()
                         .text_size(px(11.))

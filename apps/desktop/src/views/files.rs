@@ -100,6 +100,8 @@ impl Desktop {
             cx.notify()
         } else if f.side == Side::Index {
             self.run(Op::Unstage(vec![f]), cx)
+        } else if self.list_mode() && f.side == Side::Worktree {
+            self.toggle_list_file(&f, cx)
         } else if f.side == Side::Worktree {
             self.run(Op::Stage(vec![f]), cx)
         }
@@ -307,17 +309,9 @@ impl Desktop {
                 );
             }
             controls = controls.child(
-                button(
-                    "stage-one",
-                    if index {
-                        "取消暂存文件"
-                    } else {
-                        "暂存文件"
-                    },
-                    false,
-                )
-                .px(pad)
-                .on_click(cx.listener(move |s, _, _, cx| s.stage_file(file.clone(), cx))),
+                button("stage-one", self.file_action_label(f), false)
+                    .px(pad)
+                    .on_click(cx.listener(move |s, _, _, cx| s.stage_file(file.clone(), cx))),
             );
         }
         let header = if narrow {
@@ -587,15 +581,7 @@ impl Desktop {
                 view.filter.label(),
                 context_menu::Target::Filter,
             ),
-            (
-                "status-layout",
-                if view.layout == workspace::FileLayout::Tree {
-                    "平面列表"
-                } else {
-                    view.layout.label()
-                },
-                context_menu::Target::Layout,
-            ),
+            ("status-layout", "列表", context_menu::Target::Layout),
             (
                 "status-order",
                 view.order.label(),
@@ -606,7 +592,7 @@ impl Desktop {
                 button(id, label, id == "status-layout" && !tree)
                     .h(px(24.))
                     .px(px(8.))
-                    .when(id == "status-layout", |b| b.w(px(137.)).text_size(px(12.)))
+                    .when(id == "status-layout", |b| b.w(px(76.)).text_size(px(12.)))
                     .when(id != "status-layout" || !tree, |b| {
                         b.child(icon(
                             "chevron-down",

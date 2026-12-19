@@ -1,4 +1,5 @@
-//! Working tree and index share the same virtual list, but not patch buffers.
+//! Share row rendering between the tree and the two independent list panes.
+mod panes;
 use super::*;
 use workspace::{Check, FileLayout, FileRow};
 
@@ -123,7 +124,10 @@ impl Desktop {
         }
         let entry = list.entry(i)?;
         let f = entry.primary(&self.status);
-        let active = self.selected.as_ref().is_some_and(|sel| sel.path == f.path);
+        let active = self
+            .selected
+            .as_ref()
+            .is_some_and(|sel| sel.path == f.path && (!list.split || sel.side == f.side));
         let marked = if self.files_selected.count() > 0 {
             self.files_selected.includes(f)
         } else {
@@ -133,7 +137,18 @@ impl Desktop {
         let mut line = line
             .when(marked, |d| d.bg(rgb(palette().file_active)))
             .when(!marked, |d| d.hover(|d| d.bg(rgb(palette().hover))))
-            .child(self.check_box(Some(i), entry.check(&self.status), cx))
+            .when(!list.split || f.side == Side::Worktree, |line| {
+                let check = if list.split && f.code != 'U' {
+                    if self.browser.checked.contains(f) {
+                        Check::All
+                    } else {
+                        Check::None
+                    }
+                } else {
+                    entry.check(&self.status)
+                };
+                line.child(self.check_box(Some(i), check, cx))
+            })
             .child(badge(f.code))
             .child(
                 ellipsis(if layout == FileLayout::Single {
@@ -190,6 +205,9 @@ impl Desktop {
         )
     }
     pub(super) fn pending_files(&self, cx: &mut Context<Self>) -> Div {
+        if self.browser.is_list() {
+            return self.split_panes(cx);
+        }
         let list = &self.browser.list;
         let n = list.matched.files;
         let count = if self.browser.view.filtered() {
@@ -216,95 +234,32 @@ impl Desktop {
             .border_color(rgb(palette().border))
             .child(self.check_box(None, list.matched.check(), cx))
             .child(ellipsis(label).flex_1().font_weight(FontWeight::SEMIBOLD));
-        let compact = self.list_width < 340.;
-        let filter = self.browser.view.filtered();
-        for (side, label) in [
-            (
-                Side::Worktree,
-                if selected > 1 {
-                    "暂存所选"
-                } else if filter {
-                    "暂存匹配"
-                } else {
-                    "暂存全部"
-                },
-            ),
-            (
-                Side::Index,
-                if selected > 1 {
-                    "取消所选暂存"
-                } else if filter {
-                    "取消匹配暂存"
-                } else {
-                    "取消全部暂存"
-                },
-            ),
-        ] {
-            let available = if side == Side::Index {
-                list.matched.staged > 0
-            } else {
-                list.matched.check() != Check::All && list.matched.check() != Check::Blocked
-            };
-            if compact && side == Side::Worktree && selected <= 1 {
-                continue;
-            }
-            let label = if compact && selected > 1 {
-                if side == Side::Index {
-                    "取消所选"
-                } else {
-                    "暂存所选"
-                }
-            } else {
-                label
-            };
-            let disabled = self.busy || self.browser.pending || !available;
-            bar = bar.child(
-                button(("batch", side as usize), label, false)
-                    .h(px(23.))
-                    .px(px(5.))
-                    .text_size(px(12.))
-                    .when(disabled, |b| b.opacity(0.45))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        if disabled {
-                            return;
-                        }
+        let disabled = self.busy || self.browser.pending || list.matched.staged == 0;
+        let title = if selected > 1 {
+            "取消所选暂存"
+        } else if self.browser.view.filtered() {
+            "取消匹配暂存"
+        } else {
+            "取消全部暂存"
+        };
+        bar = bar.child(
+            button("tree-unstage", title, false)
+                .h(px(23.))
+                .px(px(5.))
+                .text_size(px(12.))
+                .when(disabled, |b| b.opacity(0.45))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if !disabled && !s.browser.is_list() {
                         s.focus.focus(w, cx);
                         if selected > 1 {
-                            s.apply_selected(side, cx)
+                            s.apply_selected(Side::Index, cx)
                         } else {
-                            s.batch_files(side, cx)
+                            s.batch_files(Side::Index, cx)
                         }
-                    })),
-            );
-        }
-        let contents = if list.rows.is_empty() {
-            flex().child(empty(if self.browser.pending {
-                "正在整理文件…"
-            } else if list.total.files == 0 {
-                "没有未提交的文件"
-            } else {
-                "没有匹配的文件"
-            }))
-        } else {
-            let scroll = &self.file_scroll[Side::Worktree as usize];
-            let rows = uniform_list(
-                "pending-files",
-                list.rows.len(),
-                cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
-                    range
-                        .filter_map(|i| s.pending_row(i, cx))
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(scroll)
-            .size_full();
-            flex()
-                .relative()
-                .w_full()
-                .overflow_hidden()
-                .child(rows)
-                .child(Scrollbar::vertical(scroll))
-        };
+                    }
+                })),
+        );
+        let contents = self.pane_rows(Side::Worktree, "没有未提交的文件", cx);
         col()
             .w(px(self.list_width))
             .flex_shrink_0()
@@ -314,7 +269,7 @@ impl Desktop {
     }
 
     pub(super) fn partial_tabs(&self, f: &Change, cx: &mut Context<Self>) -> Option<Div> {
-        if self.page != Page::Files {
+        if self.page != Page::Files || self.browser.is_list() {
             return None;
         }
         let entry = self.browser.list.entry(self.keys_state.file_row?)?;
