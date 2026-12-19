@@ -197,19 +197,16 @@ fn check_state_is_scoped_to_eligible_changes() {
 fn split_panes_keep_sides_independent_for_partial_files() {
     let mut s = fixture();
     s.staged[0].code = 'A';
-    let mut view = FileView {
+    let view = FileView {
         filter: Filter::Added,
         ..Default::default()
     };
     let mut checked = CheckedFiles::default();
-    for layout in [FileLayout::Single, FileLayout::Columns] {
-        view.layout = layout;
-        let list = view.build(&s);
-        assert_eq!(list.pane(Side::Index), 0..2);
-        assert!(list.pane(Side::Worktree).is_empty());
-        checked.select_all(&s, &list);
-        assert_eq!(checked.count(), 0);
-    }
+    let list = view.build(&s);
+    assert_eq!(list.pane(Side::Index), 0..2);
+    assert!(list.pane(Side::Worktree).is_empty());
+    checked.select_all(&s, &list);
+    assert_eq!(checked.count(), 0);
     checked.toggle(&s.unstaged[0]);
     let list = view.build_with_checks(&s, &checked);
     assert_eq!(list.matched.files, 2);
@@ -240,7 +237,10 @@ fn search_pins_checks_but_does_not_expand_the_tree_scope() {
     let tree = view.build_with_checks(&s, &checks);
     assert_eq!(tree.batch(&s, None, Side::Worktree), s.unstaged[1..2]);
     assert_eq!(tree.matched.check(), Check::None);
-    view.layout = FileLayout::Columns;
+    view.layout = FileLayout::List;
+    let restored = view.build_with_checks(&s, &checks);
+    assert_eq!((restored.matched.files, restored.visible.files), (1, 2));
+    assert_eq!(checks.count(), 2);
     checks.clear();
     assert_eq!(view.build_with_checks(&s, &checks).visible.files, 1);
     assert!(checks.batch(&s).is_empty());
@@ -309,5 +309,47 @@ fn tree_keeps_directory_order_when_sorting_by_leaf() {
                 .map(|e| e.primary(&s).path.as_str())
                 .eq(expected)
         );
+    }
+}
+
+#[test]
+fn switching_modes_preserves_type_filter_search_and_checks() {
+    let s = fixture();
+    let mut checks = CheckedFiles::default();
+    checks.toggle(&s.unstaged[1]);
+    let mut view = FileView {
+        filter: Filter::Untracked,
+        needle: "测试".into(),
+        ..Default::default()
+    };
+    assert_eq!(view.layout, FileLayout::List);
+    for layout in [FileLayout::List, FileLayout::Tree, FileLayout::List] {
+        view.layout = layout;
+        let list = view.build_with_checks(&s, &checks);
+        let split = layout == FileLayout::List;
+        assert_eq!(list.split, split);
+        assert_eq!(list.matched.files, 1);
+        assert_eq!(list.visible.files, if split { 2 } else { 1 });
+        assert!(list.visible().any(|e| e.primary(&s) == &s.unstaged[4]));
+        assert_eq!(checks.batch(&s), s.unstaged[1..2]);
+    }
+}
+
+#[test]
+fn history_retains_its_own_file_sort_options() {
+    let files = [
+        file("z/a", 'M', Side::Commit),
+        file("a/b", 'A', Side::Commit),
+        file("b/c", 'D', Side::Commit),
+    ];
+    for (order, expected) in [
+        (Order::Path, [1, 2, 0]),
+        (Order::ReversePath, [0, 2, 1]),
+        (Order::Name, [0, 1, 2]),
+        (Order::ReverseName, [2, 1, 0]),
+        (Order::Status, [2, 0, 1]),
+    ] {
+        assert!(Order::ALL.contains(&order));
+        assert_eq!(FileView::commit_files(&files, "", order).rows, expected);
     }
 }

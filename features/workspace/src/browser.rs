@@ -103,19 +103,8 @@ pub fn leaf(path: &str) -> &str {
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileLayout {
     #[default]
-    Single,
-    Columns,
+    List,
     Tree,
-}
-impl FileLayout {
-    pub const ALL: [Self; 3] = [Self::Single, Self::Columns, Self::Tree];
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Single => "单列",
-            Self::Columns => "多列",
-            Self::Tree => "树状视图",
-        }
-    }
 }
 
 #[derive(Default, Clone)]

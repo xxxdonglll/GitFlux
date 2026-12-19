@@ -564,8 +564,8 @@ impl Desktop {
             })
     }
     fn file_filters(&self, cx: &mut Context<Self>) -> Div {
+        use workspace::FileLayout;
         let view = &self.browser.view;
-        let tree = view.layout == workspace::FileLayout::Tree;
         let mut bar = row()
             .w_full()
             .h(px(29.))
@@ -574,59 +574,33 @@ impl Desktop {
             .gap(px(7.))
             .bg(rgb(palette().panel))
             .border_b_1()
-            .border_color(rgb(palette().border));
-        for (id, label, action) in [
-            (
-                "status-filter",
-                view.filter.label(),
-                context_menu::Target::Filter,
-            ),
-            ("status-layout", "列表", context_menu::Target::Layout),
-            (
-                "status-order",
-                view.order.label(),
-                context_menu::Target::Sort,
-            ),
-        ] {
-            bar = bar.child(
-                button(id, label, id == "status-layout" && !tree)
+            .border_color(rgb(palette().border))
+            .child(
+                button("status-filter", view.filter.label(), false)
                     .h(px(24.))
                     .px(px(8.))
-                    .when(id == "status-layout", |b| b.w(px(76.)).text_size(px(12.)))
-                    .when(id != "status-layout" || !tree, |b| {
-                        b.child(icon(
-                            "chevron-down",
-                            13.,
-                            if id == "status-layout" {
-                                palette().on_fill
-                            } else {
-                                palette().muted
-                            },
-                        ))
-                    })
-                    .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                        if id == "status-layout"
-                            && s.browser.view.layout == workspace::FileLayout::Tree
-                        {
-                            s.browser.view.layout = workspace::FileLayout::Single;
-                            s.change_view(cx)
-                        } else {
-                            s.popup(action.clone(), e.position(), cx)
+                    .child(icon("chevron-down", 13., palette().muted))
+                    .on_click(cx.listener(|s, e: &ClickEvent, _, cx| {
+                        s.popup(context_menu::Target::Filter, e.position(), cx)
+                    })),
+            );
+        for (id, label, layout) in [
+            ("file-list", "列表", FileLayout::List),
+            ("file-tree", "文件树", FileLayout::Tree),
+        ] {
+            bar = bar.child(
+                button(id, label, view.layout == layout)
+                    .h(px(24.))
+                    .w(px(62.))
+                    .px(px(6.))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if s.browser.view.layout != layout {
+                            s.focus.focus(w, cx);
+                            s.browser.view.layout = layout;
+                            s.change_view(cx);
                         }
                     })),
             );
-            if id == "status-layout" {
-                bar = bar.child(
-                    button("file-tree", "文件树", tree)
-                        .h(px(24.))
-                        .px(px(7.))
-                        .on_click(cx.listener(|s, _, w, cx| {
-                            s.focus.focus(w, cx);
-                            s.browser.view.layout = workspace::FileLayout::Tree;
-                            s.change_view(cx)
-                        })),
-                );
-            }
         }
         bar.child(flex()).child(
             div()

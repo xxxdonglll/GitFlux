@@ -3,6 +3,7 @@
 0.3.0 之后保留已有能力，新增功能以 [GitHub Desktop](https://docs.github.com/zh/desktop) 的日常流程为参照。保留功能沿用 Sourcetree for Windows 3.4.33 简体中文版的默认布局。首发 Windows，保留跨平台边界。用户数据和项目仓库不属于安装包。
 
 - [当前预览版与开发入口](../README.md)
+- [0.14.2 文件状态工具栏与双视图切换](parity/v0142.md)
 - [0.14.1 双栏列表、勾选与批量暂存](parity/v0141.md)
 - [0.14.1 大型列表全选、筛选与刷新性能](performance/v0141/README.md)
 - [0.14.0 合并文件清单、目录勾选和差异标签](parity/v0140.md)

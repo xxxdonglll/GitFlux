@@ -4,8 +4,6 @@ use super::*;
 pub enum Target {
     Tab(PathBuf),
     Filter,
-    Layout,
-    Sort,
     Commit(String),
     Stash(git_model::StashEntry),
     Branch(String),
@@ -116,8 +114,6 @@ impl Desktop {
                 ("close-all", "关闭所有选项卡"),
             ],
             Target::Filter => &workspace::Filter::ALL.map(|v| ("filter", v.label())),
-            Target::Sort => &workspace::Order::ALL.map(|v| ("order", v.label())),
-            Target::Layout => &workspace::FileLayout::ALL.map(|v| ("layout", v.label())),
             Target::Stash(_) => &[
                 ("view", "查看贮藏"),
                 ("apply", "应用贮藏…"),
@@ -248,12 +244,8 @@ impl Desktop {
                 cx.notify()
             }));
         for (i, &(cmd, label)) in actions.iter().enumerate() {
-            let checked = match p.target {
-                Target::Filter => self.browser.view.filter.label() == label,
-                Target::Sort => self.browser.view.order.label() == label,
-                Target::Layout => self.browser.view.layout.label() == label,
-                _ => false,
-            };
+            let checked =
+                matches!(p.target, Target::Filter) && self.browser.view.filter.label() == label;
             if !self.context_available(&p.target, cmd) {
                 menu = menu.child(
                     row()
@@ -317,14 +309,6 @@ impl Desktop {
             }
             (Target::Filter, _) => {
                 s.browser.view.filter = workspace::Filter::ALL[i];
-                s.change_view(cx);
-            }
-            (Target::Sort, _) => {
-                s.browser.view.order = workspace::Order::ALL[i];
-                s.change_view(cx);
-            }
-            (Target::Layout, _) => {
-                s.browser.view.layout = workspace::FileLayout::ALL[i];
                 s.change_view(cx);
             }
             (Target::Stash(entry), "view") => s.view_stash(entry.clone(), cx),

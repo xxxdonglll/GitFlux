@@ -4,6 +4,16 @@
 
 当前只提供本地便携预览。在项目根目录用 PowerShell 7 运行 `./tools/verify.ps1` 和 `./packaging/windows/portable.ps1`。已缓存依赖时，两者均可加 `-Offline`。压缩包位于 `dist/`，含可执行程序、说明、构建信息和第三方清单。打包脚本不上传文件。每次修改后需要重新解压，核对 SHA-256 并实际启动程序。预览使用系统 Git，尚未签名。
 
+## 0.14.2 文件状态工具栏精简
+
+2026-12-19，基于 0.14.1 的 `45fe302e`。Windows x64 MSVC 本地便携预览，未签名。使用 Rust 1.100.1、Git for Windows 2.54.0。已核对解压文件及摘要，用解压后的程序验证[视图切换和暂存](../parity/v0142.md)，并确认重开合并和变基冲突仓库后状态保持不变。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| GitFlux-0.14.2-preview-win-x64.zip | `EB5A92151F061E8B07A0576D68FBF1BD2E5A737E5E4B433516169648427A5C93` |
+| GitFlux.exe | `13EAB6584C0F4BD6BA1E202010230B897B3B3390AD0E2087B19998FE9E32776F` |
+| Cargo.lock（本机构建时） | `AF0B1ADCDB3E5FDD4DB46AF064E8BF82EEDCEF455D07A3ABC9278FC0FAD107BB` |
+
 ## 0.14.1 双栏列表与批量暂存
 
 2026-12-19，基于 0.14.0 的 `151dd206`。Windows x64 本地便携预览，未签名。使用 Rust 1.100.1、Git for Windows 2.54.0。检查解压后的程序、说明、构建信息和第三方清单，重开合并与变基冲突仓库并验证状态未改变。参见[交互回归](../parity/v0141.md)和[文件状态性能](../performance/v0141/README.md)。

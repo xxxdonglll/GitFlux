@@ -38,7 +38,7 @@ impl Browser {
         }
     }
     pub fn is_list(&self) -> bool {
-        self.view.layout != workspace::FileLayout::Tree
+        self.view.layout == workspace::FileLayout::List
     }
     pub fn reset(&mut self) {
         self.view = Default::default();

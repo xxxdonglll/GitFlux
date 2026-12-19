@@ -15,6 +15,26 @@ $prior=@{}
 foreach($key in 'GITFLUX_HOME','GITFLUX_TIMINGS','GITFLUX_DPI_TEST','GITFLUX_CASE','GIT_CONFIG_GLOBAL','GIT_CONFIG_NOSYSTEM'){
     $prior[$key]=[Environment]::GetEnvironmentVariable($key)
 }
+$listX=362
+$treeX=431
+function Assert-VisibleCounts([int]$Staged,[int]$Unstaged){
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $frame=Import-Csv -LiteralPath "$qa/timings-$($p.Id).csv" | Where-Object event -eq 'file_rows_next_frame' | Select-Object -Last 1
+        if($frame -and [int]$frame.staged -eq $Staged -and [int]$frame.unstaged -eq $Unstaged){return}
+        Start-Sleep -Milliseconds 100
+    }while($timer.Elapsed.TotalSeconds -lt 4)
+    Save-ProbeWindow 'unexpected-view'
+    throw "Expected $Staged staged and $Unstaged unstaged rows"
+}
+function Assert-ActiveMode([int]$X) {
+    $trace="$qa/timings-$($p.Id).csv"
+    $before=@((Import-Csv -LiteralPath $trace).event -eq 'file_rows_ready').Count
+    Select-ProbeInput $X 135 ''
+    if(@((Import-Csv -LiteralPath $trace).event -eq 'file_rows_ready').Count -ne $before){
+        throw 'Clicking the active view rebuilt its rows'
+    }
+}
 function Get-IndexPaths {
     $names=git --no-optional-locks -C $sample diff --cached --name-only
     if($LASTEXITCODE){throw 'Cannot check the test index'}
@@ -62,7 +82,33 @@ try {
     Start-Sleep -Seconds 2
     $p=Get-Process -Name GitFlux -ErrorAction SilentlyContinue|Where-Object Path -eq $exe|Select-Object -First 1
     if(!$p -or 'viewport_1200x800_100pct' -notin (Import-Csv "$qa/timings-$($p.Id).csv").event){throw 'Requires a 1200x800 window at 100% scale'}
+    Assert-VisibleCounts 1 3
     Save-ProbeWindow 'flat'
+    Select-ProbeInput 230 451 ''
+    Select-ProbeInput 272 135 ''
+    Save-ProbeWindow 'types'
+    Select-ProbeInput 328 214 ''
+    Assert-VisibleCounts 0 3
+    Select-ProbeInput 1030 134 '00000.txt'
+    Assert-VisibleCounts 0 2
+    Select-ProbeInput $treeX 135 ''
+    Assert-VisibleCounts 0 1
+    Assert-ActiveMode $treeX
+    Save-ProbeWindow 'filtered-tree'
+    Select-ProbeInput $listX 135 ''
+    Assert-VisibleCounts 0 2
+    Assert-ActiveMode $listX
+    Save-ProbeWindow 'filtered-list'
+    Assert-IndexPaths $asset
+    Select-ProbeInput 610 424 ''
+    Assert-VisibleCounts 0 1
+    Select-ProbeInput 1174 135 ''
+    Assert-VisibleCounts 0 2
+    Select-ProbeInput 272 135 ''
+    Select-ProbeInput 328 154 ''
+    Assert-VisibleCounts 1 3
+    Select-ProbeInput 335 451 ''
+    'Verified direct switches, active mode, type filter, search and retained checks'
     Select-ProbeInput 1083 332 ''
     Save-ProbeWindow 'partial'
     Assert-IndexPaths "$asset,$src"
@@ -77,7 +123,7 @@ try {
     Select-ProbeInput 1083 332 ''
     Assert-IndexPaths "$asset,$src"
     Assert-Partial
-    Select-ProbeInput 441 136 ''
+    Select-ProbeInput $treeX 135 ''
     Save-ProbeWindow 'tree'
     Assert-Partial
     Select-ProbeInput 800 194 ''
@@ -110,7 +156,7 @@ try {
     Assert-IndexPaths $asset
     'Verified only matching paths changed; hidden index entries preserved'
     Select-ProbeInput 1174 135 ''
-    Select-ProbeInput 370 134 ''
+    Select-ProbeInput $listX 135 ''
     Save-ProbeWindow 'return'
     # Check, inspect another diff, check via the context menu, then filter.
     Select-ProbeInput 230 451 ''
@@ -154,9 +200,9 @@ try {
     Select-ProbeInput 336 451 ''
     Select-ProbeInput 1165 165 ''
     Assert-IndexPaths $asset
-    Select-ProbeInput 441 136 ''
+    Select-ProbeInput $treeX 135 ''
     Assert-IndexPaths $asset
-    Select-ProbeInput 369 134 ''
+    Select-ProbeInput $listX 135 ''
     Save-ProbeWindow 'restored'
     Select-ProbeInput 672 424 ''
     Assert-IndexPaths "$asset,$src"
@@ -168,13 +214,13 @@ try {
     Start-Sleep -Milliseconds 300
     Assert-IndexPaths ''
     Save-ProbeWindow 'space'
-    Select-ProbeInput 441 136 ''
+    Select-ProbeInput $treeX 135 ''
     # new/ is still collapsed from the folded-descendants test.
     Select-ProbeInput 230 288 ''
     Assert-IndexPaths $src
     Select-ProbeInput 230 288 ''
     Assert-IndexPaths ''
-    Select-ProbeInput 369 134 ''
+    Select-ProbeInput $listX 135 ''
     Select-ProbeInput 672 424 ''
     Assert-IndexPaths ''
     'Verified tree writes only on explicit check and clears stale list checks'

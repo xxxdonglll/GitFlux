@@ -1,7 +1,7 @@
 //! Share row rendering between the tree and the two independent list panes.
 mod panes;
 use super::*;
-use workspace::{Check, FileLayout, FileRow};
+use workspace::{Check, FileRow};
 
 impl Desktop {
     fn check_box(
@@ -133,7 +133,6 @@ impl Desktop {
         } else {
             active
         };
-        let layout = self.browser.view.layout;
         let mut line = line
             .when(marked, |d| d.bg(rgb(palette().file_active)))
             .when(!marked, |d| d.hover(|d| d.bg(rgb(palette().hover))))
@@ -151,7 +150,7 @@ impl Desktop {
             })
             .child(badge(f.code))
             .child(
-                ellipsis(if layout == FileLayout::Single {
+                ellipsis(if list.split {
                     f.path.clone()
                 } else {
                     workspace::leaf(&f.path).to_owned()
@@ -159,18 +158,6 @@ impl Desktop {
                 .flex_1()
                 .text_size(px(12.)),
             );
-        if layout == FileLayout::Columns {
-            let parent = f.path.rsplit_once('/').map_or("·", |(dir, _)| dir);
-            line = line.child(
-                ellipsis(parent.to_owned())
-                    .flex_1()
-                    .border_l_1()
-                    .border_color(rgb(palette().border))
-                    .pl(px(6.))
-                    .text_size(px(12.))
-                    .text_color(rgb(palette().muted)),
-            );
-        }
         if entry.partial() && self.list_width >= 320. {
             line = line.child(
                 div()
