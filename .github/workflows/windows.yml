@@ -1,0 +1,16 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust components
+        run: rustup component add rustfmt clippy
+      - name: Verify workspace
+        shell: pwsh
+        run: ./tools/verify.ps1

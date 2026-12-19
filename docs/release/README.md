@@ -1,0 +1,159 @@
+# Windows 发布检查
+
+每次发布记录版本、提交哈希、依赖锁文件、Git 工具来源、编译工具链、二进制摘要和签名状态。
+
+当前只提供本地便携预览。在项目根目录用 PowerShell 7 运行 `./tools/verify.ps1` 和 `./packaging/windows/portable.ps1`。已缓存依赖时，两者均可加 `-Offline`。压缩包位于 `dist/`，含可执行程序、说明、构建信息和第三方清单。打包脚本不上传文件。每次修改后需要重新解压，核对 SHA-256 并实际启动程序。预览使用系统 Git，尚未签名。
+
+## 0.11.0 日常功能预览构建
+
+2026-12-19，Windows x64，未签名。Rust 1.100.1，Git for Windows 2.54.0。工作区没有可引用的 Git 提交。保留上一版压缩包供对照。
+
+- 工作区格式检查、全目标及全功能 Clippy、[99 项测试](../parity/v0110/tests.txt)与 Release 构建通过。便携包解压后核对可执行程序、说明、第三方清单和构建信息，并与本地构建逐一比较。
+- [日常功能与桌面检查](../parity/v0110.md)覆盖合并及变基冲突恢复、分支折叠、筛选、忽略与变基确认框和五档缩放消息。[读取回归](../performance/v0110/README.md)记录两版结果。安装、升级、卸载和签名仍留在 M12。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.11.0-preview-win-x64.zip | `73DAF15FA9E6C447FEE8AF8DEB7D027C82B3DBD5D5228C6B5242E89240A97A05` |
+| GitFlux.exe | `9DDB24328E5173C94881419CE0F85AF65A986906B3F3A22B41C2A4971039B295` |
+| Cargo.lock | `5BC4194B066F6EE12BA9A322E2CA76F82837030BEC08A84318D0850ECD92C6FA` |
+
+## 0.10.0 第二轮预览构建
+
+2026-12-19，Windows x64，未签名。使用 Rust 1.100.1、Git for Windows 2.54.0 和本地 Git LFS。工作区没有可引用的 Git 提交。相同版本号的本地便携包已更新，可用下表区分构建。
+
+- [验证脚本](../../tools/verify.ps1)通过格式检查、全目标及全功能 Clippy、[90 项测试](../parity/v0100-r2/tests.txt)和 Release 构建。解压后逐文件复核可执行程序、使用说明、构建信息和第三方清单。
+- [便携包回归](../parity/v0100-r2.md)涵盖合并与变基恢复、外部获取、跳转与比较、旧配置迁移和按信任范围自动获取。外部合并仍由本地测试工具检查参数与临时文件清理。
+- [七项性能复测](../performance/v0100-r2/README.md)保留交付帧和预热对照。真实混合 DPI 跨屏、完整中文输入和剩余界面差异仍在 M11 验收范围。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.10.0-preview-win-x64.zip | `A477DD4662F7909BE22F27D1C982B3BBDAACFB1276F6C7537F63240C83363FC0` |
+| GitFlux.exe | `2C4BFF9B0706BCD64E35CFE2FE30E7AC37910A29A41B7F6391EC6BD7B2BBCD14` |
+| Cargo.lock | `18BCCA9D4E4DCD97C321A81D8BBEA92BD778740447A7066478D99BFAFBBD88D8` |
+
+## 0.10.0 首轮预览构建记录
+
+2026-12-19，Windows x64，Rust 1.100.1、Git for Windows 2.54.0、Git LFS 3.7.1。未签名，依赖系统 Git。当前工作区没有可用于重建本版的 Git 提交 ID。保留在 M11，未制作安装、升级或卸载程序。
+
+- 运行 [verify.ps1](../../tools/verify.ps1) 通过格式、全工作区全目标全功能 Clippy、[87 项测试](../parity/v0100/tests.txt)及 Release 构建。四个便携包文件已重新解压并核对摘要，启动时的合并和变基冲突均进入恢复界面。
+- 在隔离配置下用发布程序检查[布局、缩放、输入](../parity/v0100.md)和[七项目标](../performance/v0100/README.md)。[外部获取](../performance/v0100/fetch.csv)保持所选 SHA 和位置。自动获取使用两个不同配置目录和本地远端，只有受信任仓库更新远端跟踪引用，两个本地 HEAD 均保持原值。旧配置恢复书签并迁移显示设置。
+- 外部合并检查用测试程序验证基线、本地、远端、合并目标参数，以及临时输入清理和实时冲突状态。未使用真实第三方编辑器执行完整人工合并。自动脚本见[配置与自动获取](../../tools/check-options.ps1)和[外部工具示例](../../apps/desktop/examples/check-external.rs)。
+- 未闭合项包括 165 Hz 实际画面交付、完整状态长批次尾延迟、无索引历史首次读取、实际多屏测试与剩余界面对照。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.10.0-preview-win-x64.zip | `5C0B9F658045DA3B9F40DCB37830F3BB20056E9BAC52EEE5850AF2BD2902D2A4` |
+| GitFlux.exe | `7AEEEB9A944EF4EC7447F5628A1C90903CCD5648C33DE9071FCF6559B019A942` |
+| Cargo.lock | `0BC8BE7C072627EBF523CAA8C1AD01FE1BDBD01D95D7EB94B34677DC3EAB11AC` |
+
+## 0.9.0 预览构建记录
+
+2026-12-19，Windows x64，Rust 1.100.1、Git for Windows 2.54.0、Git LFS 3.7.1。工作区格式检查、全目标及全功能 Clippy、83 项测试及 Release 构建通过。项目当前没有可记录的源码提交 ID。此版本为未签名的本地便携预览，沿用系统 Git。
+
+- [工作流验证](../parity/v090.md)覆盖已配置 LFS 的本地推送、指针恢复、后续快进、对象缺失、子模块引用偏差和本地修改。全局身份写入仅在隔离配置的测试子进程中执行。
+- 解压后通过 `tools/check-recovery.ps1` 的四文件摘要、启动、合并和变基恢复检查。另测历史跳转、提交比较、外部获取、批量修改和模拟资源导入，见[性能报告](../performance/v090/README.md)。
+- `tools/check-options.ps1` 使用三个独立配置目录。旧配置恢复书签并补入 13 号字体。另两个仓库从覆盖值启动到文件状态页。同一分钟内，仅受信任仓库更新远端跟踪引用，两个仓库的本地 HEAD 均保持原值。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.9.0-preview-win-x64.zip | `0A0EDDD47D3BBD7622AC9E65CEF0F52E47AC84FC533F0DFCB9C43EF4480C50A5` |
+| GitFlux.exe | `7780A28E2EAA67AAFB63A4AF008EC00CD724771C51897FDD2880FF75AD80DF56` |
+| Cargo.lock | `72F1E983A3EDB701E8BF4603CB5F44A6417B931B597F61B145301408B697D5F9` |
+
+### 选项升级和还原
+
+1. 关闭所有 GitFlux 窗口，备份 `%LOCALAPPDATA%\GitFlux\settings.json`。若设置了 `GITFLUX_HOME`，请备份该目录下同名文件。分开记录原 Git 程序路径和需要还原的 Git 身份。
+2. 旧配置加载时给 `display`、`tools` 和 `projects` 补默认值。原有书签、标签、最近仓库和布局保留。打开仓库或保存设置时会写回。新项目默认没有仓库覆盖或自动任务。此前未配置或已失效的 Git 路径会在加载时回退。
+3. 用「工具 → 选项」选择可信的 Git 可执行文件，也可留空重新查找系统 Git。更改时重新检测版本和工具能力，先验证当前仓库可打开，再保存并重新创建仓库会话、监听和预览缓存。验证失败时保留原路径。
+4. 回退时关闭程序，还原备份并启动所需版本。仅需恢复界面默认值时，先把设置文件改名保留，再重开。要撤销仓库覆盖，选「全局默认」后保存。要禁止自动获取，取消信任并保存。
+5. Git 提交姓名和邮箱由 Git 配置文件管理。还原 GitFlux 设置不改变已写入的 Git 身份，请在同一范围填写原值或清空新增项。身份变更不会改写已有提交。
+
+## 0.7.0 预览构建记录
+
+2026-12-19，Windows x64，Rust 1.100.1 和 Git for Windows 2.54.0。18 个包版本一致。格式、全目标及全功能 Clippy、72 项测试与 Release 工作区构建通过。使用系统 Git，ZIP 仅存于本机，未签名。项目尚无可记录的源码提交 ID。
+
+- [远端验收](../parity/v070.md)覆盖分叉、按上游确认推送、显式租约拒绝、标签隔离、SSH 模拟失败、本机 HTTPS 401 和中断后的只读核实。未向任何外部服务推送。
+- 运行 `tools/check-recovery.ps1`，核对 ZIP 及独立解压的四个文件，验证合并与变基冲突恢复，保留原分支、HEAD、索引和工作文件。
+- 使用解压后的程序检查百万提交历史、跳转、比较、外部抓取后的 SHA 与纵坐标、批量保存后的文件列表。原始事件和版本轮换数据见[性能报告](../performance/v070/README.md)。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.7.0-preview-win-x64.zip | `FB608C749E1294EEB48EF15406321AE1E1027297971F73A364800F28EFEE3016` |
+| GitFlux.exe | `C302CE73C9BBE8B4FB2F37C792CE2F3459B077744CAD19CA63DB97A1B3CF40FF` |
+| Cargo.lock | `6E02D1D75F320F2F55784E85A84EFB2643D9C3C99A266AC26AE7EE7674A23D33` |
+
+## 0.6.0 预览构建记录
+
+2026-12-19，Windows x64，Rust 1.100.1 和 Git for Windows 2.54.0。格式检查、全部目标和功能的 Clippy 检查、61 项测试及 Release 工作区构建通过。使用系统 Git，便携包未签名。项目尚无源码提交 ID，旧版压缩包保留。
+
+- 首次打包检查发现组合筛选与获取的快捷键冲突。组合筛选改为 Ctrl+Alt+F，获取仍使用 Ctrl+Shift+F。新增内置模块注册测试。
+- 运行 `tools/check-recovery.ps1` 核验独立解压的四个文件及其摘要。在临时合并和变基冲突仓库中启动程序，核对恢复记录、文件行和差异预览。打开前后分支、HEAD、索引各阶段和工作文件摘要一致。
+- 使用解压后的程序运行 `tools/measure-history.ps1`，检查有无 commit-graph 的百万提交样本、深层提交跳转、紧凑窗口下的指定提交比较以及差异模型。用 `tools/measure-refresh.ps1 -FilesView -Rounds 30` 验证批量保存后列表刷新。详见[功能验收](../parity/v060.md)和[性能记录](../performance/v060/README.md)。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.6.0-preview-win-x64.zip | `7A731FBBF4B1545D97EFFA22EB77684E172407C2AEF832A8BEB7931BDF2EA433` |
+| GitFlux.exe | `1306FC63475970F5D7A63788E51FB3FBEAE9C252A14DE240047A59FB93C5366E` |
+| Cargo.lock | `3B261EC2F1C8B21A1A17637A23CA99F222CBAEC37BE7E24605DCD21A3E2DA380` |
+
+## 0.5.0 预览构建记录
+
+2026-12-19，Windows x64，Rust 1.100.1 和 Git for Windows 2.54.0。格式、全部目标和功能的 Clippy 检查、53 项测试和 Release 工作区构建通过。使用系统 Git，预览包未签名。项目尚无源码提交 ID，旧版压缩包继续保留。
+
+运行 `pwsh -NoProfile -File tools/check-recovery.ps1` 校验 ZIP、独立解压的四个文件及编译产物。脚本在隔离配置和临时仓库中分别制造合并、变基冲突，使用解压后的程序打开。两次均记录到恢复、文件列表下一帧和差异模型。HEAD、分支状态、索引各阶段和文件摘要与打开前一致。详见[验收范围](../parity/v050.md)与[三版复测](../performance/v050/README.md)。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.5.0-preview-win-x64.zip | `F02519360BAFCEC4FB9810C82FA02CC42DDC0E1ED6D583B35A725F837188AEE9` |
+| GitFlux.exe | `7226061364972EAF32BBA65B235A1F2C0CA7CF02EC8A3043CEB2802A56658F9E` |
+| Cargo.lock | `14980C167C20F0B2B5BCAD6D1075040093128EC2D36AF38DB38E95952737F780` |
+
+## 0.4.0 预览构建记录
+
+2026-12-19，Windows x64，Rust 1.100.1 与 Git for Windows 2.54.0。格式、Clippy 全目标全功能检查、40 项测试和 release 工作区构建通过。使用 `portable.ps1 -Offline` 打包，校验 ZIP 及独立解压的四个文件，确认可执行文件与 release 构建一致。隔离配置下从解压目录以 `--files --compact` 和 `--stash --compact` 启动 Orion 样本，两个入口均完成预览且工作区状态和贮藏列表保持一致。详见[范围与未测项](../parity/v040.md)及[性能复测](../performance/v040/README.md)。本版使用系统 Git，未签名，保留所有旧版 ZIP。构建时项目没有 Git 提交，无法标注源码提交 ID。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.4.0-preview-win-x64.zip | `323D1957422EA9A25704E9830CE1E5FA8B61FDD0B900B674F6EA14E60A828503` |
+| GitFlux.exe | `7B912644D64A0B6B32F01FBB0389F8E6F30CF35244C2B1B2D1146ECBC9AE1395` |
+| Cargo.lock | `435A47AFD49ADA314160DF749E7E45945C15CA283AC54DBD292FEFF8E73CB2D9` |
+
+## 0.3.0 预览构建记录
+
+2026-12-19，Windows x64 本地便携版，Rust 1.100.1 与 Git for Windows 2.54.0。格式、Clippy 全目标全功能检查、31 项测试及 release 构建通过。独立解压验证包内四个文件与打包目录一致，可执行文件与 release 构建相同。隔离配置下核对多列视图、书签、两个标签的无参数重启和[性能复测](../performance/v030/README.md)。未签名，使用本机 Git。保留 0.1.0 和 0.2.0 预览包。当前工作区仍无版本提交。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.3.0-preview-win-x64.zip | `4F9EDF6283D81E4AE40840ED03C36A261AD72D7E06E2A804595364A2910A5613` |
+| GitFlux.exe | `F1071CDB6D7A1280FADD1FB1F1388321573CD0768284BC814A5DF1105A6173D8` |
+| Cargo.lock | `0212BEFACB6AA6B4C1A18936AA74F8979859C357853093D90E6F83E2083A17A5` |
+
+## 0.2.0 预览构建记录
+
+2026-12-19 在本机运行格式检查、全功能 Clippy 和 20 项测试，均已通过。Windows x64 包已独立解压，核实可执行程序与 release 构建相同。使用隔离配置打开样本并验证[启动、部分暂存和状态刷新](../performance/v020/README.md)。构建未签名，尚未生成安装程序。0.1.0 的 ZIP 继续保留。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.2.0-preview-win-x64.zip | `540BC4A3DF11F28F772792227E8BAC39994E34996F036AD642B4EFFDFFB7005D` |
+| GitFlux.exe | `01CC262F83E3432CE925483EBA1C400977304DABF182C11561C3400236B2C955` |
+| Cargo.lock | `BAE086A08B80DF4453297F6A3025A975B60E81DF24A7EA40B873D7788573038F` |
+
+## 0.1.0 预览构建记录
+
+2026-12-19 在本机运行格式检查、全功能 Clippy 和 14 项测试，均已通过。脚本构建默认功能的 x86_64-pc-windows-msvc 程序。解压后比对可执行文件，打开 1 万提交、1 万文件的测试工作树，确认窗口可响应并[记录启动节点](../performance/preview/startup-final.csv)。首个工作区尚未创建版本提交，使用 Cargo.lock 和构建产物摘要标识本次交付。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| GitFlux-0.1.0-preview-win-x64.zip | `E3AD31900518C7E186FC31A6D3D06356F88B8A6142E5C8A3F59BF7C4BEA8B0EC` |
+| GitFlux.exe | `2A2F19C22FFC4D2DA0674DAD9BCAEE71C22B5DA65213191782DD192BDFC4A9F5` |
+| Cargo.lock | `50D4516309090B75715FCD1029F588AF744426D826D2109944F24D96DE5CBA4C` |
+
+## M12　生成并验证 Windows 候选安装包
+
+**开发范围**　在 `packaging/windows/` 组织安装配置、界面资源、Git 及辅助工具清单、第三方许可文件和版本信息。生成带版本号和校验值的候选安装包。按实际可用条件记录签名和更新验证状态。
+
+**代码与文档**　在干净 Windows 环境中分别验证无系统 Git 和已安装系统 Git 的场景。检查首次启动、安装升级、失败恢复、卸载和重新安装。在基准机用安装后的构建重跑启动、滚动与内存测试。
+
+**验收方法**　安装后完成打开或克隆测试仓库、部分暂存、提交、推送至隔离远端及恢复冲突。升级保留设置，卸载不删除仓库。归档候选包、校验值、构建步骤、已知限制与验收报告。公开分发另需明确指示。
+
+升级与卸载只处理应用自身安装目录。Git 工作树、用户凭据及用户主动创建的仓库必须保留。

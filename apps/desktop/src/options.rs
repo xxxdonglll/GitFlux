@@ -1,0 +1,320 @@
+use super::*;
+use ::settings::{Page as Panel, TABS, fetch_minutes};
+use anyhow::{Result, anyhow};
+use gpui_kit::component::diff::DiffMode;
+use repo_session::{Identity, Scope, Transfer};
+mod identity;
+mod panel;
+use Field::*;
+
+#[derive(Clone, Copy)]
+enum Field {
+    GitPath,
+    Font,
+    Size,
+    RepoFont,
+    RepoSize,
+    Editor,
+    Compare,
+    CompareArgs,
+    Merge,
+    MergeArgs,
+    Minutes,
+    Remote,
+}
+
+#[derive(Default)]
+pub(super) struct Options {
+    pub(super) tab: Panel,
+    local: bool,
+    display: [native::Display; 2],
+    trusted: bool,
+    error: String,
+}
+
+impl Desktop {
+    pub(super) fn open_options(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let root = self.repo.as_ref().map(Repository::path);
+        let project = root
+            .and_then(|path| self.prefs.projects.get(path))
+            .cloned()
+            .unwrap_or_default();
+        let global = self.prefs.display.clone();
+        let local = project.display.clone().unwrap_or_else(|| global.clone());
+        let remote = project
+            .auto
+            .as_ref()
+            .map(|f| f.remote.clone())
+            .unwrap_or_else(|| remotes::preferred(&self.refs.remote_names, &self.status.upstream));
+        let minutes = project.auto.as_ref().map_or(0, |f| f.minutes);
+        let tools = &self.prefs.tools;
+        let fields = [
+            ("留空使用系统 Git", self.prefs.git.display().to_string()),
+            ("界面字体", global.font.clone()),
+            ("11 到 16", global.size.to_string()),
+            ("仓库字体", local.font.clone()),
+            ("11 到 16", local.size.to_string()),
+            ("留空使用默认编辑器", tools.editor.display().to_string()),
+            ("差异工具 .exe", tools.diff.display().to_string()),
+            ("{left} {right}", tools.diff_args.clone()),
+            ("合并工具 .exe", tools.merge.display().to_string()),
+            ("{base} {local} {remote} {merged}", tools.merge_args.clone()),
+            ("0 关闭", minutes.to_string()),
+            ("远端名称", remote),
+        ]
+        .into_iter()
+        .map(|(label, value)| {
+            cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(label)
+                    .default_value(value)
+            })
+        })
+        .collect();
+        self.options = Options {
+            local: project.display.is_some(),
+            display: [global, local],
+            trusted: project.trusted,
+            ..Default::default()
+        };
+        self.form = Some(Form {
+            id: "settings",
+            title: "选项".into(),
+            prompt: "正在检测 Git、Git LFS 和 Git Flow…".into(),
+            fields,
+            action: None,
+        });
+        self.focus.focus(w, cx);
+        self.probe_tools(cx)
+    }
+
+    pub(super) fn apply_display(&mut self, cx: &mut Context<Self>) {
+        let display = self
+            .prefs
+            .display_for(self.repo.as_ref().map(Repository::path));
+        self.diff.update(cx, |d, cx| {
+            let mode = if display.split {
+                DiffMode::Split
+            } else {
+                DiffMode::Unified
+            };
+            if d.mode() != mode {
+                d.set_selected_lines(None, cx);
+                d.set_mode(mode, cx)
+            }
+        })
+    }
+
+    fn draft_options(&self, form: &Form, cx: &Context<Self>) -> Result<native::Preferences> {
+        let value = |field: Field| {
+            form.fields[field as usize]
+                .read(cx)
+                .value()
+                .trim()
+                .to_string()
+        };
+        let display = |index: usize, font: Field, size: Field| -> Result<native::Display> {
+            let mut d = self.options.display[index].clone();
+            d.font = value(font);
+            d.size = value(size)
+                .parse()
+                .map_err(|_| anyhow!("字号应为 11 到 16 的整数"))?;
+            d.validate()?;
+            Ok(d)
+        };
+        let mut p = self.prefs.clone();
+        p.git = value(GitPath).into();
+        p.display = display(0, Font, Size)?;
+        p.tools = native::Tools {
+            editor: value(Editor).into(),
+            diff: value(Compare).into(),
+            diff_args: value(CompareArgs),
+            merge: value(Merge).into(),
+            merge_args: value(MergeArgs),
+        };
+        if let Some(repo) = &self.repo {
+            let project = p.projects.entry(repo.path().to_owned()).or_default();
+            project.trusted = self.options.trusted;
+            project.display = if self.options.local {
+                Some(display(1, RepoFont, RepoSize)?)
+            } else {
+                None
+            };
+            let minutes =
+                fetch_minutes(&value(Minutes), project.trusted).map_err(|e| anyhow!(e))?;
+            project.auto = if minutes > 0 {
+                let remote = value(Remote);
+                anyhow::ensure!(!remote.is_empty(), "自动获取需要指定远端名称");
+                let endpoint = project
+                    .auto
+                    .as_ref()
+                    .filter(|f| f.remote == remote)
+                    .map(|f| f.endpoint.clone())
+                    .unwrap_or_default();
+                Some(native::Fetch {
+                    minutes,
+                    remote,
+                    endpoint,
+                })
+            } else {
+                None
+            };
+            if project == &native::Project::default() {
+                p.projects.remove(repo.path());
+            }
+        }
+        Ok(p)
+    }
+
+    pub(super) fn save_options(&mut self, form: Form, cx: &mut Context<Self>) {
+        let mut prefs = match self.draft_options(&form, cx) {
+            Ok(p) => p,
+            Err(e) => {
+                self.options.error = e.to_string();
+                self.form = Some(form);
+                return;
+            }
+        };
+        let repo = self.repo.clone();
+        let git = self.prefs.git.clone();
+        let tools_changed = prefs.tools != self.prefs.tools;
+        self.busy = true;
+        self.info("正在验证选项…");
+        engine::worker(
+            cx,
+            move || {
+                if prefs.git.as_os_str().is_empty() {
+                    prefs.git = native::system_git()
+                }
+                let changed = prefs.git != git;
+                if tools_changed {
+                    prefs.tools.validate()?;
+                }
+                let mut report = None;
+                if changed {
+                    native::executable(&prefs.git)?;
+                    Repository::validate_git(&prefs.git)?;
+                    report = Some(Repository::tools(&prefs.git));
+                }
+                if let Some(repo) = repo {
+                    let repo = if changed {
+                        Repository::open(repo.path(), &prefs.git)?
+                    } else {
+                        repo
+                    };
+                    if let Some(fetch) = prefs
+                        .projects
+                        .get_mut(repo.path())
+                        .and_then(|p| p.auto.as_mut())
+                        && fetch.endpoint.is_empty()
+                    {
+                        let plan = repo.sync_plan(git_model::SyncRequest::Fetch {
+                            remote: fetch.remote.clone(),
+                            tags: false,
+                        })?;
+                        fetch.endpoint = plan.endpoint().to_owned();
+                    }
+                }
+                Ok((prefs, report))
+            },
+            move |s, result, cx| {
+                s.busy = false;
+                let result = result.and_then(|(prefs, report)| {
+                    // Session and layout may have changed while a path was being probed.
+                    let mut current = s.prefs.clone();
+                    current.git = prefs.git;
+                    current.projects = prefs.projects;
+                    current.tools = prefs.tools;
+                    current.display = prefs.display;
+                    current.save()?;
+                    s.prefs = current;
+                    Ok(report)
+                });
+                match result {
+                    Err(e) => {
+                        s.options.error = format!("{e:#}");
+                        s.form = Some(form);
+                        s.fail("选项未保存")
+                    }
+                    Ok(report) => {
+                        s.apply_display(cx);
+                        s.schedule_auto(cx);
+                        if let Some(info) = report {
+                            s.info(info.replace('\n', " · "));
+                            if let Some(repo) = &s.repo {
+                                s.open(repo.path().to_owned(), None, cx)
+                            }
+                        } else {
+                            s.info("已保存选项")
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    pub(super) fn schedule_auto(&mut self, cx: &mut Context<Self>) {
+        self.schedule = None;
+        let Some(fetch) = self
+            .repo
+            .as_ref()
+            .and_then(|r| self.prefs.scheduled(r.path()))
+            .cloned()
+        else {
+            return;
+        };
+        let delay = Duration::from_secs(u64::from(fetch.minutes) * 60);
+        let epoch = self.epoch.repo;
+        self.schedule = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(delay).await;
+                if !this
+                    .update(cx, |s, cx| {
+                        if s.epoch.repo != epoch {
+                            return false;
+                        }
+                        if !s.busy
+                            && s.form.is_none()
+                            && s.organizer.is_none()
+                            && s.context.is_none()
+                            && s.status.operation.is_none()
+                            && s.status.conflicts == 0
+                            && s.menu.is_none()
+                        {
+                            s.auto_fetch(fetch.clone(), cx)
+                        }
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn auto_fetch(&mut self, fetch: native::Fetch, cx: &mut Context<Self>) {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        let task = self.track_transfer(Transfer::background(), cx);
+        self.info(format!("自动获取 {}…", fetch.remote));
+        cx.notify();
+        engine::worker(
+            cx,
+            move || repo.auto_fetch(&fetch.remote, &fetch.endpoint, &task),
+            |s, result, cx| {
+                s.sync.task = None;
+                s.busy = false;
+                s.refresh(true, cx);
+                match result {
+                    Ok(()) => s.info("自动获取完成"),
+                    Err(e) => {
+                        s.schedule = None;
+                        s.fail(format!("本次会话已暂停自动获取 · {e:#}"))
+                    }
+                }
+            },
+        );
+    }
+}

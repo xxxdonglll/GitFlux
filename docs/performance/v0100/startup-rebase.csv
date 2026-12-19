@@ -1,0 +1,9 @@
+event,from_main_ms,unix_ms,staged,unstaged
+viewport_960x650_100pct,258.49,1797663995567.416,,
+window_next_frame,266.60,1797663995575.519,,
+repository_open,298.30,1797663995607.219,,
+conflict_recovery_ready,345.64,1797663995654.560,,
+status_loaded,345.83,1797663995654.748,0,1
+file_rows_ready,346.06,1797663995654.980,,
+file_rows_next_frame,358.30,1797663995667.219,0,1
+diff_model_ready,396.93,1797663995705.851,,

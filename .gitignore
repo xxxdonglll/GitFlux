@@ -1,0 +1,11 @@
+/target/
+/*.log
+/dist/
+*.pdb
+/.local/
+/.idea/
+/.vs/
+/tests/generated/
+*.swp
+*.user
+**/*.rs.bk

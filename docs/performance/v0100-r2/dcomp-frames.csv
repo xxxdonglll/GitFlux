@@ -1,0 +1,2 @@
+"seconds","hz","callbacks","captured","presented","samples","unobstructed","foreground","minimized","hz_matches","max_gap_ms","trace_covered","motion_verified","eligible","required","pass","displayed","cycles","percent"
+"30","165","4951","4956","4950","59","59","0","0","59","528","True","True","True","4703","False","2642","4950","53.37"

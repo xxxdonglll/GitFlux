@@ -1,0 +1,189 @@
+mod preferences;
+use anyhow::{Context, Result, ensure};
+pub use preferences::*;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub display: Display,
+    pub projects: std::collections::BTreeMap<PathBuf, Project>,
+    pub tools: Tools,
+    pub tabs: Vec<PathBuf>,
+    pub bookmarks: Vec<PathBuf>,
+    pub views: std::collections::BTreeMap<PathBuf, HistoryView>,
+    pub layout: Option<[f32; 3]>,
+    pub recent: Vec<PathBuf>,
+    pub git: PathBuf,
+    pub last: Option<PathBuf>,
+}
+#[derive(Default, Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryView {
+    pub current: bool,
+    pub local_only: bool,
+    pub first_parent: bool,
+    pub topological: bool,
+}
+fn data_file() -> Option<PathBuf> {
+    std::env::var_os("GITFLUX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("GitFlux")))
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".gitflux")))
+        .map(|p| p.join("settings.json"))
+}
+pub fn system_git() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(paths) = std::env::var_os("PATH") {
+        for path in std::env::split_paths(&paths).filter(|p| p.is_absolute()) {
+            let file = path.join("git.exe");
+            if file.is_file() {
+                return file;
+            }
+        }
+        return PathBuf::from(r"C:\Program Files\Git\cmd\git.exe");
+    }
+    PathBuf::from("git")
+}
+pub fn bundled_git() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let p = exe.parent()?.join("git/cmd/git.exe");
+    p.is_file().then_some(p)
+}
+impl Preferences {
+    pub fn load() -> Self {
+        let mut conf: Self = data_file()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default();
+        if conf.display.validate().is_err() {
+            conf.display = Display::default()
+        }
+        for r in conf.projects.values_mut() {
+            if r.display.as_ref().is_some_and(|d| d.validate().is_err()) {
+                r.display = None
+            }
+        }
+        if !conf.git.is_file() {
+            conf.git = bundled_git().unwrap_or_else(system_git)
+        }
+        conf
+    }
+    pub fn save(&self) -> Result<()> {
+        let p = data_file().context("无法定位本地配置目录")?;
+        fs::create_dir_all(p.parent().unwrap())?;
+        let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        fs::rename(tmp, p)?;
+        Ok(())
+    }
+    pub fn remember(&mut self, path: &Path) {
+        if !self.tabs.iter().any(|p| p == path) {
+            self.tabs.push(path.to_owned());
+        }
+        self.recent.retain(|p| p != path);
+        self.recent.insert(0, path.to_owned());
+        self.recent.truncate(30);
+        self.last = Some(path.to_owned());
+    }
+    pub fn toggle_bookmark(&mut self, path: &Path) -> bool {
+        if let Some(i) = self.bookmarks.iter().position(|p| p == path) {
+            self.bookmarks.remove(i);
+            false
+        } else {
+            self.bookmarks.push(path.to_path_buf());
+            true
+        }
+    }
+    pub fn close(&mut self, path: &Path) -> Option<PathBuf> {
+        let index = self.tabs.iter().position(|p| p == path)?;
+        self.tabs.remove(index);
+        if self.last.as_deref() != Some(path) {
+            return None;
+        }
+        self.last = None;
+        self.tabs.get(index).or_else(|| self.tabs.last()).cloned()
+    }
+}
+
+#[test]
+fn migrate_sessions_and_keep_bookmarks_separate() {
+    let mut prefs: Preferences =
+        serde_json::from_str(r#"{"last":"a/project","recent":["a/project"]}"#).unwrap();
+    let (a, b, c) = (
+        Path::new("a/project"),
+        Path::new("b/project"),
+        Path::new("c/project"),
+    );
+    prefs.remember(a);
+    prefs.toggle_bookmark(b);
+    prefs.remember(b);
+    prefs.remember(c);
+    prefs.remember(b);
+    let mut prefs: Preferences =
+        serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+    assert_eq!(prefs.tabs, [a, b, c]);
+    assert_eq!(prefs.close(a), None);
+    assert_eq!(prefs.last.as_deref(), Some(b));
+    assert_eq!(prefs.close(b).as_deref(), Some(c));
+    assert_eq!(prefs.bookmarks, [b]);
+    assert!(!prefs.toggle_bookmark(b));
+    assert_eq!(prefs.tabs, [c]);
+    assert_eq!(prefs.recent, [b, c, a]);
+}
+pub fn terminal(path: &Path) -> Result<()> {
+    ensure!(path.is_dir(), "目录不存在");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let dir = PathBuf::from(std::env::var_os("SystemRoot").context("找不到 Windows 系统目录")?);
+        Command::new(dir.join("System32/cmd.exe"))
+            .arg("/D")
+            .creation_flags(0x10)
+            .current_dir(path)
+            .spawn()?;
+    }
+    #[cfg(not(windows))]
+    Command::new("x-terminal-emulator")
+        .current_dir(path)
+        .spawn()?;
+    Ok(())
+}
+pub fn reveal(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    let exe = PathBuf::from(std::env::var_os("SystemRoot").context("找不到系统目录")?)
+        .join("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let exe = "open";
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let exe = "xdg-open";
+    Command::new(exe).arg(path).spawn()?;
+    Ok(())
+}
+pub fn edit_file(root: &Path, relative: &str) -> Result<()> {
+    let path = work_file(root, relative)?;
+    let editor = if let Some(editor) = std::env::var_os("GITFLUX_EDITOR") {
+        let exe = PathBuf::from(editor);
+        executable(&exe)?;
+        exe
+    } else {
+        #[cfg(windows)]
+        let exe = PathBuf::from(std::env::var_os("SystemRoot").context("找不到 Windows 系统目录")?)
+            .join("System32/notepad.exe");
+        #[cfg(target_os = "macos")]
+        let exe = PathBuf::from("open");
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let exe = PathBuf::from("xdg-open");
+        exe
+    };
+    Command::new(editor)
+        .arg(path)
+        .spawn()
+        .context("无法打开外部编辑器")?;
+    Ok(())
+}

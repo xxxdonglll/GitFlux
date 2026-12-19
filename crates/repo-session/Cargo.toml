@@ -1,0 +1,15 @@
+[package]
+name = "repo-session"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+git-cli.workspace = true
+git-read.workspace = true
+git-history.workspace = true
+git-model.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+notify.workspace = true
+tempfile.workspace = true

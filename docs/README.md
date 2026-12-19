@@ -1,0 +1,37 @@
+# GitFlux 开发手册
+
+0.3.0 之后保留已有能力，新增功能以 [GitHub Desktop](https://docs.github.com/zh/desktop) 的日常流程为参照。保留功能沿用 Sourcetree for Windows 3.4.33 简体中文版的默认布局。首发 Windows，保留跨平台边界。用户数据和项目仓库不属于安装包。
+
+- [当前预览版与开发入口](../README.md)
+- [0.11.0 分支目录、忽略、变基与特殊文件验收](parity/v0110.md)
+- [0.11.0 大型仓库与百万提交回归](performance/v0110/README.md)
+- [0.10.0 第二轮布局与缩放](parity/v0100-r2.md)
+- [0.10.0 第二轮七项性能与版本轮换](performance/v0100-r2/README.md)
+- [0.10.0 保留功能回归与界面截图](parity/v0100.md)
+- [0.10.0 七项目标与性能对照](performance/v0100/README.md)
+- [0.9.0 大文件、子模块、设置与外部工具](parity/v090.md)
+- [0.9.0 资源导入与大型仓库复测](performance/v090/README.md)
+- [0.7.0 远端同步与中断恢复](parity/v070.md)
+- [0.7.0 大型仓库与桌面复测](performance/v070/README.md)
+- [0.6.0 历史、搜索与追溯验收](parity/v060.md)
+- [0.6.0 大型仓库状态与历史性能复测](performance/v060/README.md)
+- [0.5.0 分支、冲突与历史操作验收](parity/v050.md)
+- [0.5.0 性能复测与原始记录](performance/v050/README.md)
+- [0.4.0 功能对照和缺口](parity/v040.md)
+- [0.4.0 性能复测与原始记录](performance/v040/README.md)
+- [0.3.0 功能对照和缺口](parity/v030.md)
+- [0.3.0 性能复测与原始记录](performance/v030/README.md)
+- [0.2.0 功能对照和缺口](parity/v020.md)
+- [0.2.0 性能复测与原始记录](performance/v020/README.md)
+- [0.1.0 预览范围](parity/preview.md)
+- [首次性能记录](performance/preview/README.md)
+- [工程结构和模块职责](architecture/README.md)
+- [已选方案和复查条件](architecture/decisions/README.md)
+- [Git 读写与数据一致性](architecture/git.md)
+- [扩展接口与模块接入](extensions/README.md)
+- [参照版本和界面验收](parity/README.md)
+- [性能基准和测试口径](performance/README.md)
+- [功能取舍、版本路线图与保留里程碑的验收条件](milestones.md)
+- [Windows 发布检查表](release/README.md)
+
+改动模块职责时更新架构说明，修改功能时同步更新操作清单与测试。性能报告应标出机器和样本。后续范围以[开发计划](milestones.md)为准。各版报告保留当时的进度与设想，实际可用范围以根目录说明及验收记录为准。

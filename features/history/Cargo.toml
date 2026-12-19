@@ -1,0 +1,10 @@
+[package]
+name = "history"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+git-model.workspace = true
+git-history.workspace = true
+extension-api.workspace = true

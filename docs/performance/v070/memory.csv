@@ -1,0 +1,5 @@
+"sample","peak_working_set_mib","sampled_private_bytes_mib","duration_ms"
+"million","78.64","51.16","1440.77"
+"million-unindexed","67.7","51.36","1442.64"
+"jump","70.66","55.5","1432.1"
+"compare","68.96","49.93","1425.55"

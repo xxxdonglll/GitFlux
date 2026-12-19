@@ -1,0 +1,39 @@
+[workspace]
+members = ["apps/*", "crates/*", "features/*", "tools/bench"]
+resolver = "3"
+default-members = ["apps/desktop"]
+
+[workspace.package]
+edition = "2024"
+version = "0.11.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+async-channel = "2"
+gpui-kit = "=1.0.0"
+notify = "8.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+git-model = { path = "crates/git-model" }
+git-cli = { path = "crates/git-cli" }
+git-read = { path = "crates/git-read" }
+git-history = { path = "crates/git-history" }
+repo-session = { path = "crates/repo-session" }
+extension-api = { path = "crates/extension-api" }
+platform = { path = "crates/platform" }
+ui-kit = { path = "crates/ui-kit" }
+history = { path = "features/history" }
+workspace = { path = "features/workspace" }
+repositories = { path = "features/repositories" }
+refs = { path = "features/refs" }
+remotes = { path = "features/remotes" }
+workflows = { path = "features/workflows" }
+settings = { path = "features/settings" }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "debuginfo"

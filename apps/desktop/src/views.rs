@@ -1,0 +1,955 @@
+use super::*;
+mod files;
+mod log;
+mod stash;
+pub(super) mod toolbar;
+const MENUS: [&str; 7] = ["文件", "编辑", "查看", "仓库", "操作", "工具", "帮助"];
+const KEYS: [&str; 7] = ["F", "E", "V", "R", "A", "T", "H"];
+const BAR: u32 = 0x0e459f;
+pub(super) fn menu_key(key: &str) -> Option<&'static str> {
+    KEYS.iter()
+        .position(|k| k.eq_ignore_ascii_case(key))
+        .map(|i| MENUS[i])
+}
+impl Desktop {
+    fn menubar(&self, cx: &mut Context<Self>) -> Div {
+        let mut line = row()
+            .h(px(29.))
+            .px(px(9.))
+            .flex_shrink_0()
+            .bg(rgb(BAR))
+            .text_color(rgb(PAPER))
+            .text_size(px(12.))
+            .child(icon("git-fork", 17., PAPER));
+        for (index, menu) in MENUS.into_iter().enumerate() {
+            line = line.child(
+                row()
+                    .id(menu)
+                    .h_full()
+                    .px(px(7.))
+                    .child(format!("{menu}({})", KEYS[index]))
+                    .cursor_pointer()
+                    .when(self.menu == Some(menu), |r| r.bg(rgb(0x336abd)))
+                    .hover(|r| r.bg(rgb(0x265ca9)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.menu = if s.menu == Some(menu) {
+                            None
+                        } else {
+                            Some(menu)
+                        };
+                        cx.notify();
+                    })),
+            );
+        }
+        line
+    }
+    fn menu_popup(&self, menu: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let menu_id = MENUS.iter().position(|m| *m == menu).unwrap_or(0);
+        let mut popup = col()
+            .id("menu-panel")
+            .max_h(px(456.))
+            .overflow_y_scroll()
+            .absolute()
+            .occlude()
+            .top(px(29.))
+            .left(px(26. + 54. * menu_id as f32))
+            .w(px(302.))
+            .p(px(4.))
+            .bg(rgb(PAPER))
+            .shadow_lg()
+            .border_1()
+            .border_color(rgb(EDGE))
+            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                s.menu = None;
+                cx.notify()
+            }));
+        for command in self.commands.commands().iter().filter(|c| c.menu == menu) {
+            let view = row()
+                .id(format!("menu-{}", command.id))
+                .w_full()
+                .h(px(30.))
+                .flex_shrink_0()
+                .px(px(9.))
+                .gap(px(10.))
+                .child(icon(command.icon, 15., MUTED))
+                .child(ellipsis(command.label).flex_1())
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTED))
+                        .child(command.shortcut.replace('-', "+").to_uppercase()),
+                );
+            popup = popup.child(self.command_link(command.id, view, cx));
+        }
+        popup
+    }
+    fn tabs_bar(&self, cx: &mut Context<Self>) -> Div {
+        let mut tabs = row()
+            .h(px(27.))
+            .pt(px(2.))
+            .px(px(6.))
+            .gap(px(3.))
+            .bg(rgb(BAR))
+            .flex_shrink_0();
+        tabs = tabs.child(
+            row()
+                .id("home")
+                .w(px(42.))
+                .h_full()
+                .justify_center()
+                .rounded_t(px(4.))
+                .bg(rgb(if self.repo.is_none() { PAPER } else { 0xd7e6fa }))
+                .cursor_pointer()
+                .hover(|r| r.bg(rgb(SOFT)))
+                .child(icon("folders", 18., BLUE))
+                .on_click(cx.listener(|s, _, _, cx| s.home(cx))),
+        );
+        let mut strip = row()
+            .id("tab-strip")
+            .h_full()
+            .min_w_0()
+            .gap(px(3.))
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_scroll);
+        for (n, p) in self.prefs.tabs.iter().enumerate() {
+            let context = p.clone();
+            let target = p.clone();
+            let close = p.clone();
+            let active = self.repo.as_ref().is_some_and(|r| r.path() == p);
+            let tab = row()
+                .id(("tab", n))
+                .h_full()
+                .min_w_0()
+                .w(px(156.))
+                .flex_shrink_0()
+                .px(px(10.))
+                .gap(px(8.))
+                .rounded_t(px(4.))
+                .cursor_pointer()
+                .bg(rgb(if active { PAPER } else { 0xf0f3f7 }))
+                .hover(|r| r.bg(rgb(PAPER)))
+                .child(icon("folder-git-2", 16., if active { BLUE } else { MUTED }))
+                .child(ellipsis(repositories::tab_label(p, &self.prefs.tabs)).flex_1())
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        s.popup(context_menu::Target::Tab(context.clone()), e.position, cx)
+                    }),
+                )
+                .child(
+                    row()
+                        .id(("tab-close", n))
+                        .justify_center()
+                        .size(px(19.))
+                        .rounded_sm()
+                        .hover(|r| r.bg(rgb(EDGE)))
+                        .child(icon("x", 13., MUTED))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            cx.stop_propagation();
+                            s.close_tab(&close, cx)
+                        })),
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if !active {
+                        s.open(target.clone(), None, cx)
+                    }
+                }));
+            strip = strip.child(tab);
+        }
+        tabs.child(strip).child(
+            row()
+                .id("new-tab")
+                .flex_shrink_0()
+                .cursor_pointer()
+                .justify_center()
+                .w(px(34.))
+                .h_full()
+                .hover(|r| r.bg(rgb(SOFT)))
+                .child(icon("plus", 17., PAPER))
+                .on_click(cx.listener(|s, _, _, cx| s.home(cx))),
+        )
+    }
+    fn home_view(&self, cx: &mut Context<Self>) -> Div {
+        let mut panel = col()
+            .w_full()
+            .max_w(px(920.))
+            .pt(px(36.))
+            .px(px(50.))
+            .child(div().text_size(px(40.)).child("本地仓库"))
+            .child(div().h(px(12.)))
+            .child(
+                div()
+                    .w(px(280.))
+                    .child(Input::new(&self.repo_filter).cleanable(true)),
+            )
+            .child(div().h(px(16.)));
+        let query = self.repo_filter.read(cx).value().trim().to_lowercase();
+        let mut n = 0usize;
+        for (pinned, label, paths) in [
+            (true, "书签", &self.prefs.bookmarks),
+            (false, "最近仓库", &self.prefs.recent),
+        ] {
+            let mut header = false;
+            for path in paths {
+                if (!pinned && self.prefs.bookmarks.contains(path))
+                    || (!query.is_empty()
+                        && !path.to_string_lossy().to_lowercase().contains(&query))
+                {
+                    continue;
+                }
+                if !header {
+                    panel = panel.child(
+                        row()
+                            .mt(px(18.))
+                            .h(px(30.))
+                            .bg(rgb(SOFT))
+                            .px(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(label),
+                    );
+                    header = true;
+                }
+                let open = path.clone();
+                let star = path.clone();
+                let forget = path.clone();
+                panel = panel.child(
+                    row()
+                        .id(("local-repo", n))
+                        .gap(px(12.))
+                        .h(px(62.))
+                        .px(px(12.))
+                        .border_b_1()
+                        .border_color(rgb(EDGE))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(rgb(OVER)))
+                        .child(icon("folder-git-2", 21., BLUE))
+                        .child(
+                            col()
+                                .flex_1()
+                                .gap(px(3.))
+                                .child(ellipsis(repo_title(path)).font_weight(FontWeight::SEMIBOLD))
+                                .child(ellipsis(path.display().to_string()).text_color(rgb(MUTED))),
+                        )
+                        .child(
+                            button(
+                                ("bookmark", n),
+                                if pinned {
+                                    "删除书签"
+                                } else {
+                                    "存入书签"
+                                },
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    cx.stop_propagation();
+                                    s.bookmark(&star, cx)
+                                },
+                            )),
+                        )
+                        .when(!pinned, |r| {
+                            r.child(
+                                row()
+                                    .id(("forget", n))
+                                    .size(px(25.))
+                                    .justify_center()
+                                    .rounded_sm()
+                                    .hover(|r| r.bg(rgb(EDGE)))
+                                    .child(icon("x", 15., MUTED))
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        cx.stop_propagation();
+                                        s.prefs.recent.retain(|p| p != &forget);
+                                        s.save_session();
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .on_click(cx.listener(move |s, _, _, cx| s.open(open.clone(), None, cx))),
+                );
+                n += 1;
+            }
+        }
+        if n == 0 && !query.is_empty() {
+            panel = panel.child(
+                div()
+                    .p(px(18.))
+                    .text_color(rgb(MUTED))
+                    .child("没有匹配的仓库"),
+            );
+        }
+        if self.prefs.recent.is_empty() && self.prefs.bookmarks.is_empty() {
+            for (id, title, desc) in [
+                ("open", "添加已有仓库", "选择本机已存在的工作目录"),
+                ("clone", "克隆仓库", "从远端地址获取一份本地副本"),
+                ("create", "创建新仓库", "在空目录中初始化 Git"),
+            ] {
+                let cmd = self.commands.get(id).unwrap();
+                panel = panel.child(
+                    self.command_link(
+                        id,
+                        row()
+                            .id(id)
+                            .gap(px(15.))
+                            .h(px(70.))
+                            .px(px(14.))
+                            .border_t_1()
+                            .border_color(rgb(EDGE))
+                            .child(icon(cmd.icon, 22., BLUE))
+                            .child(
+                                col()
+                                    .gap(px(4.))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                                    .child(div().text_color(rgb(MUTED)).child(desc)),
+                            )
+                            .child(flex())
+                            .child(icon("chevron-right", 16., MUTED)),
+                        cx,
+                    ),
+                );
+            }
+        }
+        flex().w_full().bg(rgb(PAPER)).child(
+            div()
+                .id("home-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .child(panel),
+        )
+    }
+    fn group_items(&self, key: &str) -> &[String] {
+        match key {
+            "branches" => &self.refs.branches,
+            "tags" => &self.refs.tags,
+            "backups" => &self.refs.backups,
+            "remotes" => &self.refs.remotes,
+            _ => &[],
+        }
+    }
+    pub(super) fn filter_refs(&mut self, cx: &mut Context<Self>) {
+        let q = self.ref_filter.read(cx).value().trim().to_lowercase();
+        let mut filtered = HashMap::new();
+        if !q.is_empty() {
+            for key in ["branches", "tags", "remotes", "backups"] {
+                filtered.insert(
+                    key,
+                    self.group_items(key)
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, name)| name.to_lowercase().contains(&q).then_some(i))
+                        .collect(),
+                );
+            }
+            filtered.insert(
+                "stashes",
+                self.refs
+                    .stashes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, e)| e.label.to_lowercase().contains(&q).then_some(i))
+                    .collect(),
+            );
+        }
+        if filtered.is_empty() {
+            for key in ["branches", "remotes"] {
+                let names = if key == "branches" {
+                    &self.refs.branches
+                } else {
+                    &self.refs.remotes
+                };
+                self.branch_trees.rebuild(key, names);
+            }
+        }
+        self.ref_matches = Arc::new(filtered);
+        self.sidebar_scroll = Default::default();
+        cx.notify()
+    }
+    fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let filtered = self.ref_matches.clone();
+        let mut count = 0;
+        let mut groups = Vec::with_capacity(5);
+        for (key, label, ico) in [
+            ("branches", "分支", "git-branch"),
+            ("tags", "标签", "tag"),
+            ("remotes", "远程", "cloud"),
+            ("stashes", "贮藏", "archive"),
+            ("backups", "历史备份", "archive-restore"),
+        ] {
+            if key == "backups" && self.refs.backups.is_empty() {
+                continue;
+            }
+            let hide = filtered.is_empty() && self.hidden.contains(key);
+            let start = count;
+            count += 1 + if hide {
+                0
+            } else if let Some(matches) = filtered.get(key) {
+                matches.len()
+            } else if let Some(rows) = self.branch_trees.rows(key) {
+                rows.len()
+            } else if key == "stashes" {
+                self.refs.stashes.len()
+            } else {
+                self.group_items(key).len()
+            };
+            groups.push((start, key, label, ico, hide));
+        }
+        let side = uniform_list(
+            "sidebar",
+            count,
+            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|i| {
+                        let &(start, key, label, ico, hide) =
+                            groups.iter().rev().find(|g| i >= g.0)?;
+                        if i == start {
+                            return Some(
+                                row()
+                                    .id(key)
+                                    .h(px(30.))
+                                    .w_full()
+                                    .px(px(9.))
+                                    .gap(px(6.))
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(rgb(OVER)))
+                                    .child(icon(
+                                        if hide {
+                                            "chevron-right"
+                                        } else {
+                                            "chevron-down"
+                                        },
+                                        13.,
+                                        MUTED,
+                                    ))
+                                    .child(icon(ico, 16., MUTED))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        if !s.hidden.remove(key) {
+                                            s.hidden.insert(key);
+                                        }
+                                        cx.notify()
+                                    })),
+                            );
+                        }
+                        let pos = i - start - 1;
+                        let mut depth = 0;
+                        let n = if let Some(matches) = filtered.get(key) {
+                            *matches.get(pos)?
+                        } else if let Some(rows) = s.branch_trees.rows(key) {
+                            match rows.get(pos)? {
+                                refs::BranchRow::Folder {
+                                    prefix,
+                                    level,
+                                    collapsed,
+                                } => {
+                                    let path = prefix.clone();
+                                    let name = prefix.rsplit('/').next()?.to_owned();
+                                    return Some(
+                                        row()
+                                            .id((
+                                                if key == "branches" {
+                                                    "local-folder"
+                                                } else {
+                                                    "remote-folder"
+                                                },
+                                                pos,
+                                            ))
+                                            .h(px(30.))
+                                            .w_full()
+                                            .pl(px(17. + (*level).min(6) as f32 * 12.))
+                                            .gap(px(5.))
+                                            .cursor_pointer()
+                                            .hover(|r| r.bg(rgb(OVER)))
+                                            .child(icon(
+                                                if *collapsed {
+                                                    "chevron-right"
+                                                } else {
+                                                    "chevron-down"
+                                                },
+                                                13.,
+                                                MUTED,
+                                            ))
+                                            .child(icon("folder", 14., MUTED))
+                                            .child(ellipsis(name).flex_1())
+                                            .on_click(cx.listener(move |s, _, _, cx| {
+                                                let names = if key == "branches" {
+                                                    &s.refs.branches
+                                                } else {
+                                                    &s.refs.remotes
+                                                };
+                                                s.branch_trees.toggle(key, &path, names);
+                                                cx.notify()
+                                            })),
+                                    );
+                                }
+                                refs::BranchRow::Leaf { index, level } => {
+                                    depth = *level;
+                                    *index
+                                }
+                            }
+                        } else {
+                            pos
+                        };
+                        let stash = (key == "stashes")
+                            .then(|| s.refs.stashes.get(n))
+                            .flatten()
+                            .cloned();
+                        let name = if let Some(entry) = &stash {
+                            &entry.label
+                        } else {
+                            s.group_items(key).get(n)?.as_str()
+                        };
+                        let group = if key == "branches" { "heads" } else { key };
+                        let active = if let Some(entry) = &stash {
+                            s.stash.as_ref() == Some(entry)
+                        } else {
+                            s.page == Page::History
+                                && s.branch_filter == format!("refs/{group}/{name}")
+                        };
+                        let curr = key == "branches" && name == s.status.branch;
+                        let target = name.to_string();
+                        let mut item = row()
+                            .id((key, n))
+                            .h(px(30.))
+                            .w_full()
+                            .gap(px(7.))
+                            .pl(px(33. + depth.min(6) as f32 * 12.))
+                            .pr(px(9.))
+                            .cursor_pointer()
+                            .when(active, |r| r.bg(rgb(0xd5e6fb)).text_color(rgb(0x1058af)))
+                            .when(!active, |r| r.hover(|r| r.bg(rgb(0xe7ecf3))));
+                        if curr {
+                            item = item
+                                .child(icon("check", 14., BLUE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                        }
+                        let label = if depth == 0 {
+                            target.clone()
+                        } else {
+                            target.rsplit('/').next()?.to_owned()
+                        };
+                        item = item.child(ellipsis(label).flex_1());
+                        if let Some(entry) = stash.clone() {
+                            item = item.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    s.popup(
+                                        context_menu::Target::Stash(entry.clone()),
+                                        e.position,
+                                        cx,
+                                    )
+                                }),
+                            );
+                        }
+                        if key == "branches"
+                            && let Some(info) = s.refs.branch_info.get(&target)
+                        {
+                            if curr && (s.status.ahead + s.status.behind) > 0 {
+                                item = item.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(BLUE))
+                                        .child(format!("↑{} ↓{}", s.status.ahead, s.status.behind)),
+                                );
+                            } else if !curr && !info.worktree.is_empty() {
+                                item = item.child(icon("folder", 13., MUTED));
+                            }
+                        }
+                        if matches!(key, "branches" | "remotes" | "tags") {
+                            let name = target.clone();
+                            item = item.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    use context_menu::Target;
+                                    s.popup(
+                                        if key == "tags" {
+                                            Target::Tag(name.clone())
+                                        } else if key == "branches" {
+                                            Target::Branch(name.clone())
+                                        } else {
+                                            Target::Remote(name.clone())
+                                        },
+                                        e.position,
+                                        cx,
+                                    );
+                                }),
+                            );
+                        }
+                        Some(item.on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+                            if s.busy {
+                                return;
+                            }
+                            match key {
+                                "backups" => s.recover_branch(&target, w, cx),
+                                "stashes" => {
+                                    if let Some(entry) = &stash {
+                                        s.view_stash(entry.clone(), cx)
+                                    }
+                                }
+                                "branches" if e.click_count() >= 2 && !curr => {
+                                    s.form = Some(Form {
+                                        id: "checkout",
+                                        title: "检出分支".into(),
+                                        prompt: format!("切换到本地分支 {target}？"),
+                                        fields: vec![],
+                                        action: Some(Op::Switch(target.clone())),
+                                    });
+                                    cx.notify();
+                                }
+                                _ => s.history_for(format!("refs/{group}/{target}"), cx),
+                            }
+                        })))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.sidebar_scroll)
+        .size_full();
+        let mut panel = col()
+            .w(px(self.sidebar))
+            .h_full()
+            .flex_shrink_0()
+            .pt(px(6.))
+            .bg(rgb(0xf5f5f5))
+            .child(
+                row()
+                    .px(px(20.))
+                    .gap(px(6.))
+                    .h(px(28.))
+                    .child(icon("monitor", 16., MUTED))
+                    .child("工作副本"),
+            );
+        for (id, title, page) in [
+            ("commit", "文件状态", Page::Files),
+            ("history", "历史记录", Page::History),
+            ("search", "搜索", Page::Search),
+        ] {
+            let active = self.page == page;
+            panel = panel.child(
+                row()
+                    .id(("workspace", page as usize))
+                    .h(px(25.))
+                    .mx(px(9.))
+                    .pl(px(36.))
+                    .pr(px(6.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(rgb(0x337dcc)).text_color(rgb(PAPER)))
+                    .when(!active, |d| d.hover(|d| d.bg(rgb(EDGE))))
+                    .child(title)
+                    .child(flex())
+                    .when(page == Page::Files && self.status.changed_paths > 0, |d| {
+                        d.child(self.status.changed_paths.to_string())
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| s.trigger(id, w, cx))),
+            );
+        }
+        panel
+            .child(div().mx(px(10.)).my(px(7.)).child(divider()))
+            .child(
+                div()
+                    .mx(px(9.))
+                    .mb(px(5.))
+                    .child(Input::new(&self.ref_filter).small().cleanable(true)),
+            )
+            .child(
+                flex()
+                    .w_full()
+                    .relative()
+                    .overflow_hidden()
+                    .child(side)
+                    .child(Scrollbar::vertical(&self.sidebar_scroll)),
+            )
+    }
+    pub(super) fn splitter(&self, id: u8, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("split", id as usize))
+            .flex_shrink_0()
+            .bg(rgb(EDGE))
+            .when(id == 2, |d| d.h(px(4.)).w_full().cursor_row_resize())
+            .when(id != 2, |d| d.w(px(3.)).h_full().cursor_col_resize())
+            .hover(|d| d.bg(rgb(0x739edb)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, _, _, cx| {
+                    s.splitter = Some(id);
+                    cx.notify()
+                }),
+            )
+    }
+    fn full_footer(&self) -> bool {
+        self.page == Page::Home || self.error || self.busy || self.sync.task.is_some()
+    }
+    fn footer(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let progress = self.sync.progress;
+        let transmitting = self.sync.task.is_some();
+        let note = if transmitting {
+            if progress.cancelled {
+                "正在停止传输…".into()
+            } else if let Some(p) = progress.percent {
+                format!("{}  {p}%", progress.stage)
+            } else {
+                format!("{}…", progress.stage)
+            }
+        } else if self.reading && !self.error && !self.busy {
+            "正在加载历史记录…".into()
+        } else {
+            self.note.lines().next().unwrap_or("").to_owned()
+        };
+        row()
+            .id("footer")
+            .w_full()
+            .h(px(26.))
+            .flex_shrink_0()
+            .px(px(10.))
+            .gap(px(7.))
+            .bg(rgb(if self.error { 0xffeeee } else { SOFT }))
+            .border_t_1()
+            .border_color(rgb(EDGE))
+            .text_color(rgb(if self.error { RED } else { MUTED }))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .child(icon(
+                if self.error { "info" } else { "circle-dot" },
+                13.,
+                if self.error { RED } else { BLUE },
+            ))
+            .child(ellipsis(note).flex_1())
+            .when(transmitting, |bar| {
+                bar.when_some(progress.percent, |bar, n| {
+                    bar.child(
+                        div()
+                            .w(px(120.))
+                            .h(px(5.))
+                            .bg(rgb(EDGE))
+                            .child(div().h_full().w(px(n as f32 * 1.2)).bg(rgb(BLUE))),
+                    )
+                })
+                .when(progress.cancellable && !progress.cancelled, |bar| {
+                    bar.child(
+                        row()
+                            .id("stop-transfer")
+                            .cursor_pointer()
+                            .px(px(8.))
+                            .text_color(rgb(BLUE))
+                            .child("取消传输  Esc")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.cancel_transfer(cx)
+                            })),
+                    )
+                })
+            })
+            .when_some(self.repo.as_ref().filter(|_| self.full_footer()), |d, g| {
+                d.child(ellipsis(g.path().display().to_string()).max_w(px(335.)))
+                    .child(icon("git-branch", 13., MUTED))
+                    .child(ellipsis(self.status.branch.clone()).max_w(px(185.)))
+            })
+            .on_click(cx.listener(|s, _, _, cx| {
+                if s.busy {
+                    return;
+                }
+                s.form = Some(Form {
+                    id: "about",
+                    title: "操作信息".into(),
+                    prompt: if let Some(repo) = s.repo.as_ref() {
+                        format!(
+                            "{}\n{}    {}",
+                            s.note,
+                            repo.path().display(),
+                            s.status.branch
+                        )
+                    } else {
+                        s.note.clone()
+                    },
+                    fields: vec![],
+                    action: None,
+                });
+                cx.notify()
+            }))
+    }
+}
+fn id_index(reg: &Registry, id: &str) -> usize {
+    reg.commands().iter().position(|cmd| cmd.id == id).unwrap()
+}
+impl Render for Desktop {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.nav.trace)
+            && matches!(self.page, Page::History | Page::Search)
+            && !self.timeline.rows.is_empty()
+        {
+            w.on_next_frame(|_, _| timings::mark("history_rows_next_frame"));
+            if let Some((oid, expected)) = self.nav.check_position.take() {
+                let weak = cx.weak_entity();
+                w.on_next_frame(move |_, cx| {
+                    let Some(entity) = weak.upgrade() else { return };
+                    let s = entity.read(cx);
+                    let Some(i) = s.timeline.selected else { return };
+                    let y = s.timeline_scroll.0.borrow().base_handle.offset().y
+                        + px(i as f32 * navigation::HISTORY_ROW);
+                    let kept = s.timeline.selected().is_some_and(|c| c.id == oid)
+                        && f32::from(y - expected).abs() < 1.;
+                    timings::mark(if kept {
+                        "history_position_kept"
+                    } else {
+                        "history_position_changed"
+                    });
+                });
+            }
+        }
+        if std::mem::take(&mut self.browser.trace_frame)
+            && self.page == Page::Files
+            && !self.browser.pending
+        {
+            let (staged, unstaged) = (self.browser.lists[0].count, self.browser.lists[1].count);
+            w.on_next_frame(move |_, _| timings::frame(staged, unstaged));
+        }
+        if std::mem::take(&mut self.reset_inputs) {
+            self.browser.input.update(cx, |v, c| v.set_value("", w, c));
+            self.ref_filter.update(cx, |v, c| v.set_value("", w, c));
+            self.author_filter.update(cx, |v, c| v.set_value("", w, c));
+            self.query.update(cx, |v, c| v.set_value("", w, c));
+            self.focus.focus(w, cx);
+        }
+        if let Some(g) = &self.repo {
+            self.draft = self
+                .drafts
+                .entry(g.path().to_owned())
+                .or_insert_with(|| new_draft(w, cx))
+                .clone();
+        }
+        let active = self
+            .repo
+            .as_ref()
+            .map(|g| repo_title(g.path()))
+            .unwrap_or_else(|| "本地仓库".to_string());
+        if self.last_title != active {
+            w.set_window_title(&format!("{active} - GitFlux"));
+            self.last_title = active;
+        }
+        if self.splitter.is_none() {
+            [self.sidebar, self.list_width, self.history_height] = layout::fit(
+                [
+                    w.viewport_size().width.into(),
+                    w.viewport_size().height.into(),
+                ],
+                w.scale_factor(),
+                self.desired,
+            );
+        }
+        self.probe_frame(w, cx);
+        let body = if self.page == Page::Home {
+            self.home_view(cx)
+        } else {
+            row()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .items_start()
+                .child(
+                    col()
+                        .w(px(self.sidebar))
+                        .h_full()
+                        .flex_shrink_0()
+                        .child(div().min_h_0().flex_1().child(self.sidebar(cx)))
+                        .when(!self.full_footer(), |d| d.child(self.footer(cx))),
+                )
+                .child(self.splitter(1, cx))
+                .child(if self.page == Page::Files {
+                    self.files_view(w, cx)
+                } else if self.page == Page::Stash {
+                    self.stash_view(w, cx)
+                } else {
+                    self.log_view(w, cx)
+                })
+        };
+        let display = self
+            .prefs
+            .display_for(self.repo.as_ref().map(Repository::path));
+        col()
+            .relative()
+            .size_full()
+            .track_focus(&self.focus)
+            .font_family(display.font.clone())
+            .text_size(px(display.size as f32))
+            .text_color(rgb(INK))
+            .bg(rgb(PAPER))
+            .on_key_down(cx.listener(Self::keys))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| {
+                    if let Some(id) = s.splitter.take() {
+                        match id {
+                            1 => s.desired[0] = s.sidebar,
+                            2 => s.desired[2] = s.history_height,
+                            _ => s.desired[1] = s.list_width,
+                        }
+                        s.prefs.layout = Some(s.desired);
+                        cx.notify();
+                        if let Err(e) = s.prefs.save() {
+                            s.fail(e)
+                        }
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                if !e.dragging() {
+                    s.splitter = None;
+                    return;
+                }
+                match s.splitter {
+                    Some(1) => s.sidebar = f32::from(e.position.x).clamp(145., 340.),
+                    Some(2) => {
+                        s.history_height = (f32::from(e.position.y) - layout::HEADER)
+                            .clamp(135., (f32::from(w.viewport_size().height) - 375.).max(135.))
+                    }
+                    Some(3) => {
+                        s.list_width = (f32::from(e.position.x) - s.sidebar - 3.).clamp(
+                            228.,
+                            (f32::from(w.viewport_size().width) - s.sidebar - 348.).max(228.),
+                        )
+                    }
+                    _ => return,
+                }
+                [s.sidebar, s.list_width, s.history_height] = layout::fit(
+                    [
+                        w.viewport_size().width.into(),
+                        w.viewport_size().height.into(),
+                    ],
+                    w.scale_factor(),
+                    [s.sidebar, s.list_width, s.history_height],
+                );
+                cx.notify();
+            }))
+            .child(self.menubar(cx))
+            .child(self.tabs_bar(cx))
+            .child(self.toolbar_element(w.scale_factor(), cx))
+            .child(body)
+            .when(self.full_footer(), |d| d.child(self.footer(cx)))
+            .when_some(self.menu, |r, m| r.child(self.menu_popup(m, cx)))
+            .when_some(self.context.as_ref(), |r, m| {
+                r.child(self.context_menu(m, w, cx))
+            })
+            .when(self.organizer.is_some(), |r| {
+                r.child(self.history_editor(cx))
+            })
+            .when(self.form.is_some(), |r| r.child(self.modal(cx)))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::menu_key;
+    #[test]
+    fn menu_mnemonics_are_distinct_and_match_the_windows_reference() {
+        for (key, name) in [
+            ("f", "文件"),
+            ("e", "编辑"),
+            ("v", "查看"),
+            ("r", "仓库"),
+            ("a", "操作"),
+            ("t", "工具"),
+            ("h", "帮助"),
+        ] {
+            assert_eq!(menu_key(key), Some(name));
+            assert_eq!(menu_key(&key.to_uppercase()), Some(name));
+        }
+        assert_eq!(menu_key("enter"), None);
+    }
+}

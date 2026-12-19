@@ -1,0 +1,31 @@
+[package]
+name = "gitflux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+diagnostics = ["dep:stats"]
+
+[dependencies]
+stats = { path = "../../features/stats", optional = true }
+gpui-kit.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+git-model.workspace = true
+git-history.workspace = true
+repo-session.workspace = true
+extension-api.workspace = true
+platform.workspace = true
+ui-kit.workspace = true
+history.workspace = true
+workspace.workspace = true
+repositories.workspace = true
+refs.workspace = true
+remotes.workspace = true
+workflows.workspace = true
+settings.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = {version="0.61.2", features=["Win32_UI_WindowsAndMessaging"]}

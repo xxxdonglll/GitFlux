@@ -1,0 +1,15 @@
+[package]
+name="gitflux-bench"
+version.workspace=true
+edition.workspace=true
+publish.workspace=true
+
+[dependencies]
+platform.workspace = true
+repo-session.workspace=true
+git-model.workspace=true
+git-read.workspace=true
+git-cli.workspace=true
+workspace.workspace=true
+git-history.workspace=true
+anyhow.workspace=true

@@ -1,0 +1,10 @@
+event,from_main_ms,unix_ms,staged,unstaged
+viewport_1200x800_100pct,224.25,1797664002079.639,,
+window_next_frame,231.57,1797664002086.960,,
+repository_open,255.52,1797664002110.904,,
+status_loaded,317.43,1797664002172.811,0,1
+history_layout_ready,374.99,1797664002230.378,,
+history_rows_next_frame,387.20,1797664002242.585,,
+commit_details_ready,408.30,1797664002263.690,,
+diff_model_ready,438.33,1797664002293.718,,
+diff_next_frame,447.28,1797664002302.663,,

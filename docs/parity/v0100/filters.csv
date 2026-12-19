@@ -1,0 +1,16 @@
+event,from_main_ms,unix_ms,staged,unstaged
+viewport_1200x800_100pct,251.78,1797663997342.944,,
+window_next_frame,260.13,1797663997351.294,,
+repository_open,284.23,1797663997375.392,,
+full_request,309.25,1797663997400.414,,
+status_loaded,369.49,1797663997460.653,1,3
+history_layout_ready,379.74,1797663997470.905,,
+history_rows_next_frame,390.83,1797663997481.995,,
+commit_details_ready,420.63,1797663997511.790,,
+diff_model_ready,457.52,1797663997548.682,,
+diff_next_frame,467.77,1797663997558.936,,
+history_layout_ready,2931.07,1797664000022.233,,
+commit_details_ready,2931.51,1797664000022.677,,
+diff_model_ready,2932.19,1797664000023.355,,
+history_rows_next_frame,2938.71,1797664000029.879,,
+diff_next_frame,2938.80,1797664000029.961,,

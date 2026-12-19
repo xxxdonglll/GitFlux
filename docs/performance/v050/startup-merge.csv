@@ -1,0 +1,9 @@
+event,from_main_ms,unix_ms,staged,unstaged
+window_next_frame,236.98,1797655623490.547,,
+repository_open,260.68,1797655623514.249,,
+conflict_recovery_ready,301.61,1797655623555.174,,
+status_loaded,301.83,1797655623555.397,0,1
+file_rows_ready,302.07,1797655623555.639,,
+file_rows_next_frame,311.10,1797655623564.662,0,1
+history_layout_ready,312.57,1797655623566.138,,
+diff_model_ready,339.31,1797655623592.870,,

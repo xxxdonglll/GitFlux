@@ -1,0 +1,942 @@
+use super::*;
+use anyhow::Result;
+pub(super) fn worker<T: Send + 'static>(
+    cx: &mut Context<Desktop>,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+    done: impl FnOnce(&mut Desktop, Result<T>, &mut Context<Desktop>) + 'static,
+) {
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(work());
+    });
+    cx.spawn(async move |this, cx| {
+        let result = rx
+            .recv()
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务中断")));
+        let _ = this.update(cx, move |s, cx| {
+            done(s, result, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+pub(super) fn next(t: &mut Cancel) -> Cancel {
+    t.cancel();
+    *t = Cancel::default();
+    t.clone()
+}
+impl Desktop {
+    pub fn probe_tools(&self, cx: &mut Context<Self>) {
+        let exe = self.prefs.git.clone();
+        worker(
+            cx,
+            move || Ok(Repository::tools(&exe)),
+            |s, text, _| {
+                if let Some(f) = &mut s.form
+                    && f.id == "settings"
+                    && let Ok(info) = text
+                {
+                    f.prompt = format!(
+                        "Git 可执行文件路径。留空使用系统 Git，保存后重新打开当前仓库。\n\n当前工具\n{info}"
+                    );
+                }
+            },
+        );
+    }
+    pub fn info(&mut self, text: impl Into<String>) {
+        self.note = text.into();
+        self.error = false;
+    }
+    pub fn fail(&mut self, text: impl ToString) {
+        self.note = text.to_string();
+        self.error = true;
+    }
+    fn stop(&mut self) {
+        self.schedule = None;
+        self.author_query.clear();
+        self.author_line = None;
+        self.branch_trees = Default::default();
+        self.ref_matches = Default::default();
+        self.external = None;
+        self.workflow = None;
+        self.identity = None;
+        if let Some(t) = self.sync.task.take() {
+            t.cancel()
+        }
+        self.sync = Default::default();
+        self.log_token.cancel();
+        self.status_token.cancel();
+        self.status_current = false;
+        self.status_folder = None;
+        self.refs_token.cancel();
+        self.details_token.cancel();
+        self.diff_token.cancel();
+        self.watch = None;
+        self.context = None;
+        self.organizer = None;
+        self.files_selected = Default::default();
+        self.browser.reset();
+        self.nav = Default::default();
+        self.scope = Default::default();
+        self.reset_inputs = true;
+        self.epoch.repo += 1;
+        self.epoch.history += 1;
+        self.epoch.status += 1;
+        self.epoch.refs += 1;
+        self.epoch.details += 1;
+        self.epoch.diff += 1;
+        self.reading = false;
+    }
+    pub fn home(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.stop();
+        self.repo = None;
+        self.preview_latest_stash = false;
+        self.page = Page::Home;
+        self.prefs.last = None;
+        self.status = Default::default();
+        self.timeline = Timeline::default();
+        self.reset_preview(cx);
+        self.info("就绪");
+        self.save_session();
+        cx.notify();
+    }
+    pub fn close_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let next = self.prefs.close(path);
+        if self.repo.as_ref().is_some_and(|g| g.path() == path) {
+            self.home(cx);
+            if let Some(next) = next {
+                self.open(next, None, cx);
+            }
+        } else {
+            self.save_session();
+            cx.notify();
+        }
+    }
+    pub fn save_session(&mut self) {
+        if let Err(e) = self.prefs.save() {
+            self.fail(e);
+        }
+    }
+    pub fn bookmark(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let added = self.prefs.toggle_bookmark(path);
+        self.info(if added {
+            "已存入书签"
+        } else {
+            "已删除书签，磁盘文件保持不变"
+        });
+        self.save_session();
+        cx.notify();
+    }
+    pub fn only_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.repo.as_ref().is_some_and(|g| g.path() == path) {
+            self.prefs.tabs.retain(|p| p == path);
+            self.save_session();
+        } else {
+            self.open_tab(path.to_owned(), None, true, cx)
+        }
+    }
+    pub fn open(&mut self, path: PathBuf, create: Option<String>, cx: &mut Context<Self>) {
+        self.open_tab(path, create, false, cx);
+    }
+    fn open_tab(
+        &mut self,
+        path: PathBuf,
+        create: Option<String>,
+        only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.info("正在打开仓库…");
+        let transfer = create
+            .as_ref()
+            .filter(|v| !v.is_empty())
+            .map(|_| self.start_transfer(cx));
+        self.menu = None;
+        let exe = self.prefs.git.clone();
+        worker(
+            cx,
+            move || {
+                let g = if let Some(url) = create {
+                    if let Some(t) = transfer {
+                        Repository::clone_remote(&path, &exe, &url, &t)?
+                    } else {
+                        Repository::create(&path, &exe, None)?
+                    }
+                } else {
+                    Repository::open(&path, &exe)?
+                };
+                let watch = g.watch();
+                Ok((g, watch))
+            },
+            move |s, r, cx| {
+                s.busy = false;
+                s.sync.task = None;
+                let (repo, watch) = match r {
+                    Ok(v) => v,
+                    Err(e) => {
+                        s.fail(format!("{e:#}"));
+                        return;
+                    }
+                };
+                s.stop();
+                timings::mark("repository_open");
+                let root = repo.path().to_owned();
+                if only {
+                    s.prefs.tabs.clear();
+                }
+                s.prefs.remember(&root);
+                if let Some(index) = s.prefs.tabs.iter().position(|p| p == &root) {
+                    s.tab_scroll.scroll_to_item(index);
+                }
+                s.info("就绪");
+                if let Err(e) = s.prefs.save() {
+                    s.fail(e)
+                }
+                s.amend = None;
+                s.page = if std::mem::take(&mut s.start_in_files)
+                    || (s.start_commit.is_none()
+                        && !s.preview_latest_stash
+                        && s.prefs.display_for(Some(&root)).files)
+                {
+                    Page::Files
+                } else {
+                    Page::History
+                };
+                s.history_view = s.prefs.views.get(&root).copied().unwrap_or_default();
+                s.repo = Some(repo);
+                s.apply_display(cx);
+                s.schedule_auto(cx);
+                s.branch_filter = if s.history_view.current {
+                    "HEAD".to_string()
+                } else {
+                    String::new()
+                };
+                s.search.clear();
+                s.sidebar_scroll = UniformListScrollHandle::new();
+                s.file_scroll = Default::default();
+                s.status = Default::default();
+                s.refs = Refs::default();
+                s.timeline = Timeline::default();
+                s.timeline_scroll = UniformListScrollHandle::new();
+                s.reset_preview(cx);
+                match watch {
+                    Ok(w) => s.listen(w, cx),
+                    Err(e) => s.fail(format!("监听不可用，按 F5 刷新 · {e}")),
+                }
+                s.refresh(true, cx);
+            },
+        );
+        cx.notify()
+    }
+    fn listen(&mut self, w: Watch, cx: &mut Context<Self>) {
+        let rx = w.events.clone();
+        self.watch = Some(w);
+        let generation = self.epoch.repo;
+        cx.spawn(async move |this, cx| {
+            while rx.recv().await.is_ok() {
+                // Wait for a quiet interval without starting a Git process for
+                // each file in a batch. Continuous imports still get a progress read.
+                for _ in 0..16 {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await;
+                    if rx.try_recv().is_err() {
+                        break;
+                    }
+                }
+                // A preview or tool probe can finish without an explicit refresh.
+                while this
+                    .read_with(cx, |s, _| s.busy && s.epoch.repo == generation)
+                    .unwrap_or(false)
+                {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(40))
+                        .await;
+                }
+                if !this
+                    .update(cx, |s, cx| {
+                        if s.epoch.repo != generation {
+                            return false;
+                        }
+                        // A post-write read may already have consumed this burst.
+                        if s.watch.as_ref().is_some_and(Watch::pending) {
+                            s.read_changes(false, true, cx)
+                        }
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    pub fn refresh(&mut self, full: bool, cx: &mut Context<Self>) {
+        self.read_changes(full, false, cx)
+    }
+    fn read_changes(&mut self, mut full: bool, from_watcher: bool, cx: &mut Context<Self>) {
+        let Some(g) = self.repo.clone() else { return };
+        let folder = self.watch.as_ref().and_then(|watch| {
+            let _ = watch.events.try_recv();
+            full |= watch.refs.try_recv().is_ok();
+            watch.take_folder()
+        });
+        // Cancelling an outstanding read can discard a different folder's updates.
+        let scoped = folder.filter(|dir| {
+            from_watcher
+                && !full
+                && (self.status_current || self.status_folder.as_ref() == Some(dir))
+        });
+        self.status_folder = scoped.clone();
+        if from_watcher && timings::enabled() {
+            timings::mark(if scoped.is_some() {
+                "folder_request"
+            } else {
+                "full_request"
+            });
+        }
+        let previous = self.status.clone();
+        self.status_current = false;
+        self.epoch.status += 1;
+        let epoch = self.epoch.status;
+        let token = next(&mut self.status_token);
+        worker(
+            cx,
+            move || {
+                if let Some(dir) = scoped
+                    && let Ok(Some(status)) = g.folder_status(&previous, &dir, &token)
+                {
+                    return Ok((status, true));
+                }
+                g.status(&token).map(|s| (s, false))
+            },
+            move |s, r, cx| {
+                if s.epoch.status != epoch {
+                    return;
+                }
+                s.status_folder = None;
+                match r {
+                    Ok((result, partial)) => {
+                        s.status_current = true;
+                        if partial {
+                            timings::mark("folder_status");
+                            // Reconcile after a quiet period, including notifications missed by the OS.
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(Duration::from_secs(2)).await;
+                                let _ = this.update(cx, |s, cx| {
+                                    if s.epoch.status == epoch && !s.busy {
+                                        s.refresh(false, cx)
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                        let had_conflicts = s.status.conflicts > 0;
+                        let recover = s.status.branch.is_empty()
+                            && (result.operation.is_some() || result.conflicts > 0)
+                            && !s.preview_latest_stash;
+                        if recover {
+                            timings::mark("conflict_recovery_ready")
+                        }
+                        s.status = Arc::new(result);
+                        if recover && s.page == Page::History {
+                            s.cancel_history();
+                            s.page = Page::Files;
+                            s.reset_preview(cx);
+                        }
+                        if had_conflicts
+                            && s.status.conflicts == 0
+                            && s.browser.view.filter == workspace::Filter::Conflicted
+                        {
+                            s.browser.view.filter = workspace::Filter::Pending;
+                        }
+                        timings::status(s.status.staged.len(), s.status.unstaged.len());
+                        if s.page == Page::Files {
+                            s.load_author(cx);
+                            s.rebuild_files(true, cx);
+                        }
+                    }
+                    Err(e) => s.fail(e),
+                }
+            },
+        );
+        if full {
+            self.epoch.refs += 1;
+            let g = self.repo.clone().unwrap();
+            g.clear_previews();
+            if matches!(self.page, Page::History | Page::Search)
+                && let Some(i) = self.timeline.selected
+                && self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|f| f.side == Side::Commit)
+            {
+                // Metadata (attributes, replacement refs, shallow boundaries)
+                // can change an already displayed patch even for the same SHA.
+                self.load_commit(i, self.compare_base.clone(), cx);
+            }
+            let epoch = self.epoch.refs;
+            let token = next(&mut self.refs_token);
+            worker(
+                cx,
+                move || g.refs(&token),
+                move |s, res, cx| {
+                    if s.epoch.refs == epoch {
+                        match res {
+                            Ok(r) => {
+                                if let Some(entry) = &s.stash {
+                                    if let Some(updated) =
+                                        r.stashes.iter().find(|e| e.oid == entry.oid)
+                                    {
+                                        s.stash = Some(updated.clone());
+                                    } else {
+                                        s.enter_files(cx);
+                                    }
+                                }
+                                s.refs = r;
+                                s.filter_refs(cx);
+                                if std::mem::take(&mut s.preview_latest_stash) {
+                                    if let Some(entry) = s.refs.stashes.first().cloned() {
+                                        s.view_stash(entry, cx)
+                                    } else {
+                                        s.info("当前仓库没有贮藏");
+                                        s.load_history(false, cx);
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                if std::mem::take(&mut s.preview_latest_stash) {
+                                    s.load_history(false, cx);
+                                }
+                                s.fail(e);
+                            }
+                        }
+                    }
+                },
+            );
+            // File and stash views do not need a timeline or a second diff. Entering
+            // history/search explicitly loads the requested filter from the start.
+            if matches!(self.page, Page::History | Page::Search) && !self.preview_latest_stash {
+                if let Some((key, base)) = self.start_commit.take() {
+                    self.navigate(&key, base, cx)
+                } else {
+                    self.load_history(false, cx)
+                }
+            }
+        }
+        cx.notify()
+    }
+    pub fn find(&mut self, cx: &mut Context<Self>) {
+        self.nav.reset_location();
+        self.nav.follow_from = None;
+        if self.scope != history::SearchScope::Message {
+            self.nav.criteria = Default::default()
+        }
+        self.search = self.scope.query(self.query.read(cx).value().as_ref());
+        self.preview_latest_stash = false;
+        self.start_search(cx)
+    }
+    pub fn start_search(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Search;
+        self.timeline = Timeline::default();
+        self.timeline_scroll = UniformListScrollHandle::new();
+        self.reset_preview(cx);
+        self.load_history(false, cx)
+    }
+    pub fn history_for(&mut self, filter: String, cx: &mut Context<Self>) {
+        self.preview_latest_stash = false;
+        self.page = Page::History;
+        self.nav.reset_location();
+        self.nav.follow_from = None;
+        self.nav.criteria = Default::default();
+        if filter == "HEAD" || filter.is_empty() {
+            self.history_view.current = filter == "HEAD";
+            self.persist_view();
+        }
+        self.branch_filter = filter;
+        self.search.clear();
+        self.timeline = Timeline::default();
+        self.timeline_scroll = UniformListScrollHandle::new();
+        self.reset_preview(cx);
+        self.load_history(false, cx)
+    }
+    pub(super) fn load_author(&mut self, cx: &mut Context<Self>) {
+        if self.author_line.is_some() {
+            return;
+        }
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        self.epoch.author += 1;
+        let epoch = (self.epoch.repo, self.epoch.author);
+        self.author_line = Some("正在读取提交身份…".into());
+        worker(
+            cx,
+            move || repo.identity(None),
+            move |s, result, _| {
+                if epoch != (s.epoch.repo, s.epoch.author) {
+                    return;
+                }
+                s.author_line = Some(match result {
+                    Ok(id) if !id.name.is_empty() && !id.email.is_empty() => {
+                        format!("{} <{}>", id.name, id.email)
+                    }
+                    _ => "设置 Git 提交姓名和邮箱…".into(),
+                })
+            },
+        );
+    }
+    pub fn enter_files(&mut self, cx: &mut Context<Self>) {
+        self.load_author(cx);
+        self.preview_latest_stash = false;
+        self.cancel_history();
+        self.page = Page::Files;
+        self.files_selected = Default::default();
+        self.reset_preview(cx);
+        self.rebuild_files(true, cx)
+    }
+    pub fn persist_view(&mut self) {
+        if let Some(g) = &self.repo {
+            self.prefs
+                .views
+                .insert(g.path().to_owned(), self.history_view);
+            if let Err(e) = self.prefs.save() {
+                self.fail(e)
+            }
+        }
+    }
+    pub fn uncommitted_row(&self) -> usize {
+        usize::from(
+            self.page == Page::History
+                && self.nav.anchor.is_none()
+                && (!self.status.unstaged.is_empty() || !self.status.staged.is_empty())
+                && (self.branch_filter.is_empty()
+                    || self.branch_filter == "HEAD"
+                    || self.branch_filter.strip_prefix("refs/heads/")
+                        == Some(self.status.branch.as_str())),
+        )
+    }
+    pub fn load_history(&mut self, append: bool, cx: &mut Context<Self>) {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        if append && (self.reading || !self.timeline.more) {
+            return;
+        }
+        self.epoch.history += 1;
+        let epoch = self.epoch.history;
+        let token = next(&mut self.log_token);
+        self.reading = true;
+        self.nav.paused = false;
+        let mut q = self.history_query();
+        q.limit = if append {
+            history::MORE
+        } else {
+            self.timeline.rows.len().clamp(history::FIRST_PAGE, 2000)
+        };
+        q.skip = if append { self.timeline.rows.len() } else { 0 };
+        let filtered = !q.search.is_empty()
+            || q.path.is_some()
+            || !q.author.is_empty()
+            || !q.since.is_empty()
+            || !q.until.is_empty();
+        let mut timeline = if append {
+            self.timeline.next_page()
+        } else {
+            Timeline::default()
+        };
+        let anchor = self.timeline.selected().map(|c| c.id.clone());
+        let previous = self.timeline.rows.len();
+        worker(
+            cx,
+            move || {
+                let page = if append {
+                    repo.history(&q, &token)?
+                } else {
+                    repo.history_window(&q, previous, anchor.as_deref(), &token)?
+                };
+                timeline.append(page, filtered);
+                Ok(timeline)
+            },
+            move |s, r, cx| {
+                if s.epoch.history != epoch {
+                    return;
+                }
+                s.reading = false;
+                match r {
+                    Ok(mut timeline) => {
+                        if append {
+                            s.timeline.extend_page(timeline);
+                            cx.notify();
+                            return;
+                        }
+                        let old = s.timeline.selected().map(|c| c.id.clone());
+                        let old_idx = s.timeline.selected;
+                        let kept = old
+                            .as_ref()
+                            .and_then(|key| timeline.rows.iter().position(|(c, _)| &c.id == key));
+                        if let (Some(before), Some(after)) = (old_idx, kept)
+                            && before != after
+                        {
+                            let handle = &s.timeline_scroll.0.borrow().base_handle;
+                            let mut offset = handle.offset();
+                            if timings::enabled()
+                                && let Some(oid) = old
+                            {
+                                s.nav.check_position = Some((
+                                    oid,
+                                    offset.y + px(before as f32 * navigation::HISTORY_ROW),
+                                ));
+                            }
+                            offset.y -=
+                                px((after as f32 - before as f32) * navigation::HISTORY_ROW);
+                            handle.set_offset(offset);
+                        }
+                        timeline.selected =
+                            kept.or_else(|| (!timeline.rows.is_empty()).then_some(0));
+                        s.timeline = timeline;
+                        timings::mark("history_layout_ready");
+                        s.nav.trace = timings::enabled();
+                        if matches!(s.page, Page::History | Page::Search) && kept.is_none() {
+                            s.timeline_scroll = UniformListScrollHandle::new();
+                            if let Some(i) = s.timeline.selected {
+                                let base = s.nav.after_jump.take();
+                                s.load_commit(i, base, cx)
+                            } else {
+                                s.reset_preview(cx)
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        if append {
+                            s.timeline.more = false;
+                        }
+                        s.fail(e)
+                    }
+                }
+            },
+        );
+        cx.notify()
+    }
+    pub fn reset_preview(&mut self, cx: &mut Context<Self>) {
+        self.stash = None;
+        self.compare_base = None;
+        self.epoch.details += 1;
+        self.details_token.cancel();
+        self.details = Default::default();
+        self.preview(None, cx)
+    }
+    pub fn select_commit(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.timeline.selected == Some(i)
+            && self.compare_base.is_none()
+            && self.blame.is_none()
+            && !self.details.files.is_empty()
+            && !self.raw.is_empty()
+        {
+            return;
+        }
+        self.load_commit(i, None, cx)
+    }
+    pub fn load_commit(&mut self, i: usize, base: Option<String>, cx: &mut Context<Self>) {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        let Some((commit, _)) = self.timeline.rows.get(i) else {
+            return;
+        };
+        let id = commit.id.clone();
+        let source = self
+            .nav
+            .source
+            .take()
+            .filter(|(oid, _)| *oid == id)
+            .map(|(_, path)| path);
+        let matched_path = source
+            .or_else(|| commit.matched_path.clone())
+            .or_else(|| self.history_query().path);
+        let retained_path = if self.timeline.selected == Some(i) && self.compare_base == base {
+            self.selected
+                .as_ref()
+                .filter(|f| f.side == Side::Commit)
+                .map(|f| f.path.clone())
+        } else {
+            None
+        };
+        self.timeline.selected = Some(i);
+        self.reset_preview(cx);
+        let base = base.filter(|key| key != &id);
+        self.compare_base = base.clone();
+        self.file_scroll[Side::Commit as usize] = UniformListScrollHandle::new();
+        let token = next(&mut self.details_token);
+        let epoch = self.epoch.details;
+        worker(
+            cx,
+            move || {
+                if let Some(base) = base {
+                    repo.compare(&base, &id, &token)
+                } else {
+                    repo.details(&id, &token)
+                }
+            },
+            move |s, r, cx| {
+                if s.epoch.details != epoch || s.page == Page::Files {
+                    return;
+                }
+                match r {
+                    Ok(details) => {
+                        let selected = retained_path
+                            .as_deref()
+                            .or(matched_path.as_deref())
+                            .and_then(|p| {
+                                details
+                                    .files
+                                    .iter()
+                                    .find(|f| f.path == p || f.old_path.as_deref() == Some(p))
+                            })
+                            .or(details.files.first())
+                            .cloned();
+                        if let Some(f) = selected.as_ref()
+                            && let Some(i) = details.files.iter().position(|v| v == f)
+                        {
+                            s.file_scroll[Side::Commit as usize]
+                                .scroll_to_item(i, ScrollStrategy::Nearest)
+                        }
+                        timings::mark(if s.compare_base.is_some() {
+                            "comparison_ready"
+                        } else {
+                            "commit_details_ready"
+                        });
+                        s.details = details;
+                        s.preview(selected, cx)
+                    }
+                    Err(e) => s.fail(e),
+                }
+            },
+        );
+        cx.notify();
+    }
+    pub fn preview(&mut self, file: Option<Change>, cx: &mut Context<Self>) {
+        self.blame = None;
+        self.epoch.diff += 1;
+        let epoch = self.epoch.diff;
+        let token = next(&mut self.diff_token);
+        self.selected = file.clone();
+        self.raw = "".into();
+        self.summary.clear();
+        self.patch_info = Default::default();
+        self.hunk_page = 0;
+        self.diff.update(cx, |d, cx| {
+            d.set_selected_lines(None, cx);
+            d.set_files(Vec::new(), cx)
+        });
+        let (Some(f), Some(g)) = (file, self.repo.clone()) else {
+            return;
+        };
+        let id = self
+            .stash
+            .as_ref()
+            .map(|entry| entry.revision_for(&f).to_owned())
+            .or_else(|| self.timeline.selected().map(|c| c.id.clone()))
+            .unwrap_or_default();
+        self.summary = "读取差异…".into();
+        let base = self.compare_base.clone();
+        worker(
+            cx,
+            move || {
+                let raw = if let Some(base) = base {
+                    g.compare_file(&f, &base, &id, &token)?
+                } else {
+                    g.diff(&f, &id, &token)?
+                };
+                let mut info = workspace::PatchInfo::inspect(&raw);
+                let pointer = workflows::lfs_pointer_summary(&raw);
+                if pointer.is_some() {
+                    info.binary = true;
+                }
+                let moved = f
+                    .old_path
+                    .as_ref()
+                    .map(|old| format!("重命名文件\n{old} → {}", f.path));
+                let parsed = if !info.too_long && !info.binary {
+                    DiffFile::parse(&raw).unwrap_or_default()
+                } else {
+                    vec![]
+                };
+                Ok((raw, parsed, info, moved, pointer))
+            },
+            move |s, res, cx| {
+                if s.epoch.diff != epoch {
+                    return;
+                }
+                match res {
+                    Ok((raw, files, info, moved, pointer)) => {
+                        s.summary = if let Some(description) = pointer {
+                            description
+                        } else if info.binary {
+                            "二进制文件 · 无法显示文本差异，可按整个文件操作。".into()
+                        } else if info.too_long {
+                            "差异超过 30,000 行，已停止预览。请使用外部工具查看。".into()
+                        } else if info.starts.is_empty()
+                            && let Some(description) = moved
+                        {
+                            description
+                        } else if !files.is_empty() {
+                            String::new()
+                        } else if raw.is_empty() {
+                            "没有可显示的文本差异".into()
+                        } else if raw.len() < 400 {
+                            raw.clone()
+                        } else {
+                            "差异过大或格式不支持，请在外部工具中查看".into()
+                        };
+                        s.patch_info = info;
+                        s.raw = raw.into();
+                        s.diff.update(cx, |state, cx| state.set_files(files, cx));
+                        timings::mark("diff_model_ready");
+                        s.diagnostics.diff_ready = timings::enabled();
+                    }
+                    Err(e) => s.summary = e.to_string(),
+                }
+            },
+        );
+        cx.notify()
+    }
+    pub fn show_blame(&mut self, cx: &mut Context<Self>) {
+        let (Some(repo), Some(file)) = (self.repo.clone(), self.selected.clone()) else {
+            return;
+        };
+        let revision = if let Some(entry) = &self.stash {
+            entry.revision_for(&file).to_owned()
+        } else if file.side == Side::Commit {
+            self.timeline
+                .selected()
+                .map(|c| c.id.clone())
+                .unwrap_or_default()
+        } else {
+            "HEAD".into()
+        };
+        self.epoch.diff += 1;
+        let epoch = self.epoch.diff;
+        let token = next(&mut self.diff_token);
+        self.blame = Some(vec![]);
+        self.blame_scroll = Default::default();
+        self.summary = "正在读取行历史…".into();
+        worker(
+            cx,
+            move || repo.blame(&revision, &file.path, &token),
+            move |s, r, _| {
+                if epoch != s.epoch.diff {
+                    return;
+                }
+                match r {
+                    Ok(lines) => {
+                        s.summary = if lines.is_empty() {
+                            "这个文件没有任何历史记录".into()
+                        } else {
+                            String::new()
+                        };
+                        timings::mark("blame_ready");
+                        s.blame = Some(lines)
+                    }
+                    Err(e) => s.summary = e.to_string(),
+                }
+            },
+        );
+        cx.notify()
+    }
+    pub fn run(&mut self, action: Op, cx: &mut Context<Self>) {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.info("正在执行 Git 操作…");
+        let changes_history = !matches!(
+            action,
+            Op::Stage(..)
+                | Op::Unstage(..)
+                | Op::StageAll
+                | Op::UnstageAll
+                | Op::Patch { .. }
+                | Op::Lines { .. }
+                | Op::Discard { .. }
+                | Op::IgnoreFile(_)
+                | Op::Ignore { .. }
+                | Op::Resolve { .. }
+        );
+        let after_filter = match &action {
+            Op::RenameBranch { from, to } if self.branch_filter == format!("refs/heads/{from}") => {
+                Some(format!("refs/heads/{to}"))
+            }
+            Op::DeleteTag { name, .. } if self.branch_filter == format!("refs/tags/{name}") => {
+                Some(String::new())
+            }
+            Op::DeleteBranch(name) if self.branch_filter == format!("refs/heads/{name}") => {
+                Some(String::new())
+            }
+            Op::Track { local, .. } => Some(format!("refs/heads/{local}")),
+            _ => None,
+        };
+        let restores = matches!(action, Op::ApplyStash(_) | Op::PopStash(_));
+        let can_conflict = matches!(
+            action,
+            Op::Merge(_)
+                | Op::Rebase(_)
+                | Op::CherryPick(_)
+                | Op::Revert(_)
+                | Op::Continue(_)
+                | Op::Skip(_)
+        );
+        let is_commit = matches!(action, Op::Commit { .. });
+        worker(
+            cx,
+            move || repo.execute(&action),
+            move |s, res, cx| {
+                s.busy = false;
+                let recovery = can_conflict && res.is_err();
+                match res {
+                    Ok(out) => {
+                        if let Some(filter) = after_filter {
+                            s.branch_filter = filter
+                        }
+                        s.info(if out.is_empty() {
+                            "操作成功".to_owned()
+                        } else {
+                            out
+                        });
+                        if is_commit {
+                            s.amend = None;
+                            if let Some(g) = &s.repo {
+                                s.drafts.remove(g.path());
+                            }
+                        }
+                    }
+                    Err(e) => s.fail(format!("{e:#}")),
+                }
+                if restores || recovery {
+                    s.enter_files(cx)
+                }
+                s.refresh(changes_history, cx);
+            },
+        );
+        cx.notify()
+    }
+}
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.stop()
+    }
+}
