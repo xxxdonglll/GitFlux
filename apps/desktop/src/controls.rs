@@ -4,11 +4,12 @@ use git_model::{Integration, SyncRequest as Request};
 impl Desktop {
     pub fn trigger(&mut self, id: &'static str, w: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
+        self.keys_state.clear_menu();
         cx.notify();
         if self.busy || self.form.is_some() || self.organizer.is_some() {
             return;
         }
-        if self.commands.get(id).is_some_and(|c| c.needs_repo) && self.repo.is_none() {
+        if !self.command_enabled(id) {
             return;
         }
         let path = self
@@ -145,6 +146,7 @@ impl Desktop {
                 )
             }
             "commit" => {
+                self.focus.focus(w, cx);
                 self.enter_files(cx);
                 return;
             }
@@ -156,6 +158,7 @@ impl Desktop {
                 return;
             }
             "history" => {
+                self.focus.focus(w, cx);
                 self.history_for(
                     if self.history_view.current {
                         "HEAD".into()
@@ -394,6 +397,14 @@ impl Desktop {
         .detach();
     }
     pub(super) fn accept(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|f| f.fields.iter().any(|field| field.read(cx).is_composing()))
+        {
+            return;
+        }
+        self.keys_state.confirm = false;
         self.active_panel = None;
         let Some(f) = self.form.take() else { return };
         self.focus.focus(w, cx);
@@ -567,6 +578,7 @@ impl Desktop {
             return self.options_modal(form, cx);
         }
         let mut body = col()
+            .max_h(relative(0.96))
             .w(px(480.))
             .gap(px(14.))
             .rounded(px(6.))
@@ -611,6 +623,7 @@ impl Desktop {
             body = body.child(line);
         }
         let footer = row()
+            .flex_shrink_0()
             .gap(px(8.))
             .justify_end()
             .when(form.id != "about", |r| {
@@ -649,6 +662,9 @@ impl Desktop {
                 };
                 r.child(
                     button("accept", label, true)
+                        .when(self.keys_state.confirm, |b| {
+                            b.border_2().border_color(rgb(INK))
+                        })
                         .on_click(cx.listener(|s, _, w, cx| s.accept(w, cx))),
                 )
             });
@@ -723,6 +739,13 @@ impl Desktop {
     }
     pub fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        if self.composing(w, cx) {
+            return;
+        }
+        if self.overlay_key(e, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if k.key == "escape" && self.sync.task.is_some() {
             self.cancel_transfer(cx);
             return;
@@ -780,6 +803,15 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        if self.form.is_none()
+            && self.organizer.is_none()
+            && !self.busy
+            && self.focus.is_focused(w)
+            && self.list_key(e, w, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         if self.form.is_some() || self.organizer.is_some() || self.busy || e.is_held {
             return;
         }
@@ -795,6 +827,7 @@ impl Desktop {
                 Some(menu)
             };
             self.context = None;
+            self.keys_state.clear_menu();
             self.focus.focus(w, cx);
             cx.stop_propagation();
             cx.notify();
@@ -816,12 +849,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.page == Page::Files
-            && self.focus.is_focused(w)
-            && matches!(k.key.as_str(), "up" | "down")
-        {
-            self.next_file(k.key == "down", m.shift, cx);
-            cx.stop_propagation();
+        if !m.control && !m.alt && !k.key.starts_with('f') {
             return;
         }
         let key = format!(

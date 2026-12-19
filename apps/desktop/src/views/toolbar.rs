@@ -8,6 +8,7 @@ struct Key {
     badges: [usize; 3],
     enabled: u32,
     scale: f32,
+    compact: bool,
 }
 pub(crate) struct Cached(Key, Entity<Toolbar>);
 struct Toolbar(WeakEntity<Desktop>);
@@ -28,8 +29,8 @@ impl Desktop {
             &["clone", "open", "create", "~", "settings"]
         } else {
             &[
-                "commit", "|", "pull", "push", "fetch", "|", "branch", "merge", "stash", "discard",
-                "tag", "~", "remote", "terminal", "explorer", "settings",
+                "commit", "|", "pull", "push", "fetch", "|", "branch", "merge", "|", "stash",
+                "discard", "tag", "~", "remote", "terminal", "explorer", "settings",
             ]
         }
     }
@@ -44,6 +45,7 @@ impl Desktop {
     pub(super) fn toolbar_element(
         &mut self,
         scale: f32,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ids = self.toolbar_ids();
@@ -56,6 +58,7 @@ impl Desktop {
             badges: ["commit", "pull", "push"].map(|id| self.toolbar_badge(id)),
             enabled,
             scale,
+            compact,
         };
         // A different entity prevents a stale listener even on the first frame
         // after an operation disables an action.
@@ -95,6 +98,7 @@ impl Desktop {
                 }
                 _ => {}
             }
+            let compact = f32::from(width) < 960.;
             let c = self.commands.get(id).unwrap();
             let label = match id {
                 "settings" => "设置",
@@ -109,7 +113,9 @@ impl Desktop {
                 .id(("tool", id_index(&self.commands, id)))
                 .h(px(54.))
                 .w(px(if matches!(id, "explorer" | "terminal") {
-                    75.
+                    if compact { 68. } else { 75. }
+                } else if compact {
+                    48.
                 } else {
                     55.
                 }))

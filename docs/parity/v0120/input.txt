@@ -1,0 +1,15 @@
+viewport_1200x800_100pct
+ime_composition_verified
+ime_filter_verified
+keyboard_verified
+dpi_100
+dpi_125
+viewport_1200x800_125pct
+dpi_150
+viewport_1200x800_150pct
+dpi_175
+viewport_1200x740_175pct
+dpi_200
+viewport_1200x650_200pct
+dpi_100
+viewport_1200x800_100pct

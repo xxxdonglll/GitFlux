@@ -635,6 +635,7 @@ impl Desktop {
         self.epoch.details += 1;
         self.details_token.cancel();
         self.details = Default::default();
+        self.detail_files.reset();
         self.preview(None, cx)
     }
     pub fn select_commit(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -695,30 +696,14 @@ impl Desktop {
                 }
                 match r {
                     Ok(details) => {
-                        let selected = retained_path
-                            .as_deref()
-                            .or(matched_path.as_deref())
-                            .and_then(|p| {
-                                details
-                                    .files
-                                    .iter()
-                                    .find(|f| f.path == p || f.old_path.as_deref() == Some(p))
-                            })
-                            .or(details.files.first())
-                            .cloned();
-                        if let Some(f) = selected.as_ref()
-                            && let Some(i) = details.files.iter().position(|v| v == f)
-                        {
-                            s.file_scroll[Side::Commit as usize]
-                                .scroll_to_item(i, ScrollStrategy::Nearest)
-                        }
+                        let selected = retained_path.or(matched_path);
                         timings::mark(if s.compare_base.is_some() {
                             "comparison_ready"
                         } else {
                             "commit_details_ready"
                         });
                         s.details = details;
-                        s.preview(selected, cx)
+                        s.refresh_detail_files(selected, cx)
                     }
                     Err(e) => s.fail(e),
                 }

@@ -3,7 +3,7 @@ mod files;
 mod log;
 mod stash;
 pub(super) mod toolbar;
-const MENUS: [&str; 7] = ["文件", "编辑", "查看", "仓库", "操作", "工具", "帮助"];
+pub(super) const MENUS: [&str; 7] = ["文件", "编辑", "查看", "仓库", "操作", "工具", "帮助"];
 const KEYS: [&str; 7] = ["F", "E", "V", "R", "A", "T", "H"];
 const BAR: u32 = 0x0e459f;
 pub(super) fn menu_key(key: &str) -> Option<&'static str> {
@@ -20,7 +20,8 @@ impl Desktop {
             .bg(rgb(BAR))
             .text_color(rgb(PAPER))
             .text_size(px(12.))
-            .child(icon("git-fork", 17., PAPER));
+            .child(icon("git-fork", 17., PAPER))
+            .child(div().w(px(10.)));
         for (index, menu) in MENUS.into_iter().enumerate() {
             line = line.child(
                 row()
@@ -31,7 +32,9 @@ impl Desktop {
                     .cursor_pointer()
                     .when(self.menu == Some(menu), |r| r.bg(rgb(0x336abd)))
                     .hover(|r| r.bg(rgb(0x265ca9)))
-                    .on_click(cx.listener(move |s, _, _, cx| {
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.focus.focus(w, cx);
+                        s.keys_state.clear_menu();
                         s.menu = if s.menu == Some(menu) {
                             None
                         } else {
@@ -47,12 +50,13 @@ impl Desktop {
         let menu_id = MENUS.iter().position(|m| *m == menu).unwrap_or(0);
         let mut popup = col()
             .id("menu-panel")
+            .track_scroll(&self.keys_state.menu_scroll)
             .max_h(px(456.))
             .overflow_y_scroll()
             .absolute()
             .occlude()
             .top(px(29.))
-            .left(px(26. + 54. * menu_id as f32))
+            .left(px(36. + 54. * menu_id as f32))
             .w(px(302.))
             .p(px(4.))
             .bg(rgb(PAPER))
@@ -63,9 +67,16 @@ impl Desktop {
                 s.menu = None;
                 cx.notify()
             }));
-        for command in self.commands.commands().iter().filter(|c| c.menu == menu) {
+        for (i, command) in self
+            .commands
+            .commands()
+            .iter()
+            .filter(|c| c.menu == menu)
+            .enumerate()
+        {
             let view = row()
                 .id(format!("menu-{}", command.id))
+                .when(self.keys_state.cursor == Some(i), |r| r.bg(rgb(0xcfe5ff)))
                 .w_full()
                 .h(px(30.))
                 .flex_shrink_0()
@@ -326,29 +337,7 @@ impl Desktop {
         }
     }
     pub(super) fn filter_refs(&mut self, cx: &mut Context<Self>) {
-        let q = self.ref_filter.read(cx).value().trim().to_lowercase();
-        let mut filtered = HashMap::new();
-        if !q.is_empty() {
-            for key in ["branches", "tags", "remotes", "backups"] {
-                filtered.insert(
-                    key,
-                    self.group_items(key)
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, name)| name.to_lowercase().contains(&q).then_some(i))
-                        .collect(),
-                );
-            }
-            filtered.insert(
-                "stashes",
-                self.refs
-                    .stashes
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, e)| e.label.to_lowercase().contains(&q).then_some(i))
-                    .collect(),
-            );
-        }
+        let filtered = refs::matching_refs(&self.refs, &self.ref_filter.read(cx).value());
         if filtered.is_empty() {
             for key in ["branches", "remotes"] {
                 let names = if key == "branches" {
@@ -611,7 +600,7 @@ impl Desktop {
             .bg(rgb(0xf5f5f5))
             .child(
                 row()
-                    .px(px(20.))
+                    .px(px(28.))
                     .gap(px(6.))
                     .h(px(28.))
                     .child(icon("monitor", 16., MUTED))
@@ -628,10 +617,10 @@ impl Desktop {
                     .id(("workspace", page as usize))
                     .h(px(25.))
                     .mx(px(9.))
-                    .pl(px(36.))
+                    .pl(px(45.))
                     .pr(px(6.))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(rgb(0x337dcc)).text_color(rgb(PAPER)))
+                    .when(active, |d| d.bg(rgb(0x268cef)).text_color(rgb(PAPER)))
                     .when(!active, |d| d.hover(|d| d.bg(rgb(EDGE))))
                     .child(title)
                     .child(flex())
@@ -802,6 +791,10 @@ impl Render for Desktop {
             w.on_next_frame(move |_, _| timings::frame(staged, unstaged));
         }
         if std::mem::take(&mut self.reset_inputs) {
+            self.detail_files
+                .input
+                .update(cx, |v, c| v.set_value("", w, c));
+            self.detail_files.order = workspace::Order::Status;
             self.browser.input.update(cx, |v, c| v.set_value("", w, c));
             self.ref_filter.update(cx, |v, c| v.set_value("", w, c));
             self.author_filter.update(cx, |v, c| v.set_value("", w, c));
@@ -835,6 +828,16 @@ impl Render for Desktop {
             );
         }
         self.probe_frame(w, cx);
+        if (self.menu.is_some()
+            || self.context.is_some()
+            || self.form.as_ref().is_some_and(|f| f.fields.is_empty()))
+            && !self.focus.is_focused(w)
+        {
+            self.focus.focus(w, cx);
+        }
+        if self.form.is_none() {
+            self.keys_state.confirm = false;
+        }
         let body = if self.page == Page::Home {
             self.home_view(cx)
         } else {
@@ -920,7 +923,11 @@ impl Render for Desktop {
             }))
             .child(self.menubar(cx))
             .child(self.tabs_bar(cx))
-            .child(self.toolbar_element(w.scale_factor(), cx))
+            .child(self.toolbar_element(
+                w.scale_factor(),
+                f32::from(w.viewport_size().width) < 960.,
+                cx,
+            ))
             .child(body)
             .when(self.full_footer(), |d| d.child(self.footer(cx)))
             .when_some(self.menu, |r, m| r.child(self.menu_popup(m, cx)))

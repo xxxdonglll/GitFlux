@@ -154,6 +154,17 @@ impl Listing {
     }
 }
 impl FileView {
+    /// History views share the same ordering and path matching without borrowing
+    /// the worktree filters or its two sets of folded directories.
+    pub fn commit_files(items: &[Change], needle: &str, order: Order) -> Listing {
+        Self {
+            needle: needle.into(),
+            order,
+            layout: FileLayout::Single,
+            ..Default::default()
+        }
+        .list(items, Side::Commit)
+    }
     pub fn build(&self, status: &Status) -> [Listing; 2] {
         [
             self.list(&status.staged, Side::Index),
@@ -367,6 +378,21 @@ mod tests {
                 .visible_in(&status.unstaged, "a")
                 .is_empty()
         );
+    }
+    #[test]
+    fn commit_filter_checks_both_rename_paths_and_preserves_input_order() {
+        let mut rename = Change::from_path("moved/z.rs".into(), 'R', Side::Commit);
+        rename.old_path = Some("旧目录/测试.RS".into());
+        let files = [
+            rename,
+            Change::from_path("moved/a.rs".into(), 'A', Side::Commit),
+        ];
+        let filtered = FileView::commit_files(&files, r"旧目录\测试.rs", Order::Path);
+        assert_eq!(filtered.count, 1);
+        assert_eq!(filtered.file(&files, 0).unwrap().path, "moved/z.rs");
+        let all = FileView::commit_files(&files, "moved", Order::Name);
+        assert_eq!(all.file(&files, 0).unwrap().path, "moved/a.rs");
+        assert_eq!(files[0].path, "moved/z.rs");
     }
     #[test]
     fn filter_by_code_unicode_and_windows_path() {

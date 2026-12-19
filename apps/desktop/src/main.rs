@@ -4,13 +4,16 @@ mod commit;
 mod conflicts;
 mod context_menu;
 mod controls;
+mod detail_files;
 mod diagnostics;
 mod engine;
 mod external;
 mod file_browser;
 mod history_edit;
 mod ignore;
+mod keyboard;
 mod layout;
+mod monitor;
 mod navigation;
 mod options;
 mod sync;
@@ -110,6 +113,7 @@ struct Desktop {
     refs: Refs,
     stash: Option<git_model::StashEntry>,
     details: Arc<Details>,
+    detail_files: detail_files::Files,
     selected: Option<Change>,
     diff: Entity<DiffState>,
     raw: Arc<str>,
@@ -119,6 +123,7 @@ struct Desktop {
     drafts: HashMap<PathBuf, Entity<TextareaState>>,
     draft: Entity<TextareaState>,
     menu: Option<&'static str>,
+    keys_state: keyboard::KeyState,
     form: Option<Form>,
     organizer: Option<refs::Draft>,
     organizer_scroll: UniformListScrollHandle,
@@ -181,6 +186,8 @@ fn registered_commands() -> Registry {
 impl Desktop {
     fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let commands = registered_commands();
+        Self::install_keys(window, cx);
+        monitor::observe(window, cx);
         if timings::enabled() && std::env::var_os("GITFLUX_UI_PROBE").is_some() {
             // Sample the foreground executor only in an explicit import benchmark.
             cx.spawn(async move |this, cx| {
@@ -197,7 +204,10 @@ impl Desktop {
         }
         let query =
             cx.new(|cx| InputState::new(window, cx).placeholder("输入关键词，按 Enter 搜索"));
-        cx.subscribe(&query, |this, _, e: &InputEvent, cx| {
+        cx.subscribe(&query, |this, input, e: &InputEvent, cx| {
+            if input.read(cx).is_composing() || this.page != Page::Search || this.form.is_some() {
+                return;
+            }
             if matches!(e, InputEvent::PressEnter { .. }) {
                 this.find(cx)
             }
@@ -210,15 +220,15 @@ impl Desktop {
         let [sidebar, list_width, history_height] = desired;
         let ref_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索分支、标签和贮藏"));
-        cx.subscribe(&ref_filter, |s, _, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::Change) {
+        cx.subscribe(&ref_filter, |s, input, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) && !input.read(cx).is_composing() {
                 s.filter_refs(cx)
             }
         })
         .detach();
         let author_filter = cx.new(|cx| InputState::new(window, cx).placeholder("作者姓名或邮箱"));
         cx.subscribe(&author_filter, |s, input, e: &InputEvent, cx| {
-            if s.page != Page::History {
+            if s.page != Page::History || input.read(cx).is_composing() || s.form.is_some() {
                 return;
             }
             let text = input.read(cx).value().trim().to_owned();
@@ -299,6 +309,7 @@ impl Desktop {
             refs: Refs::default(),
             stash: None,
             details: Default::default(),
+            detail_files: detail_files::Files::new(window, cx),
             selected: None,
             diff: cx.new(|cx| DiffState::new(vec![], cx)),
             raw: "".into(),
@@ -308,6 +319,7 @@ impl Desktop {
             drafts: HashMap::new(),
             draft: new_draft(window, cx),
             menu: None,
+            keys_state: Default::default(),
             form: None,
             organizer: None,
             organizer_scroll: Default::default(),
@@ -366,13 +378,17 @@ fn main() {
             }
         })
         .detach();
-        let minimum = size(px(960.), px(650.));
+        let minimum = size(px(layout::MIN[0]), px(layout::MIN[1]));
         let compact = std::env::args_os().skip(2).any(|arg| arg == "--compact");
         let area = cx
             .primary_display()
             .map(|display| display.visible_bounds().size);
         let [width, height] =
-            layout::initial_size(area.map(|a| [a.width.into(), a.height.into()]), compact);
+            if timings::enabled() && std::env::var("GITFLUX_CASE").as_deref() == Ok("small") {
+                layout::MIN
+            } else {
+                layout::initial_size(area.map(|a| [a.width.into(), a.height.into()]), compact)
+            };
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -1,7 +1,8 @@
-//! Summary of the original, unmodified patch. Only the active hunk page gets UI buttons.
+//! Summary of the original, unmodified patch. Keep line coordinates independent of GPUI.
 #[derive(Default, Debug)]
 pub struct PatchInfo {
     pub starts: Vec<usize>,
+    pub ends: Vec<git_model::Line>,
     pub added: usize,
     pub deleted: usize,
     pub binary: bool,
@@ -11,6 +12,12 @@ pub struct PatchInfo {
     special: bool,
 }
 
+fn hunk_range(text: &str) -> Option<(usize, usize)> {
+    let mut values = text.get(1..)?.split(',');
+    let start = values.next()?.parse().ok()?;
+    let count = values.next().unwrap_or("1").parse().ok()?;
+    Some((start, count))
+}
 impl PatchInfo {
     pub fn inspect(source: &str) -> Self {
         let mut info = Self::default();
@@ -20,14 +27,19 @@ impl PatchInfo {
                 break;
             }
             if line.starts_with("@@ ") {
-                let start = line
-                    .split_ascii_whitespace()
-                    .nth(2)
-                    .and_then(|n| n.strip_prefix('+'))
-                    .and_then(|range| range.split(',').next())
-                    .and_then(|n| n.parse().ok());
-                if let Some(start) = start {
-                    info.starts.push(start);
+                let mut spans = line.split_ascii_whitespace().skip(1);
+                if let (Some((old, removed)), Some((new, added))) = (
+                    spans.next().and_then(hunk_range),
+                    spans.next().and_then(hunk_range),
+                ) {
+                    info.starts.push(if added > 0 { new } else { old });
+                    info.ends.push(if added > 0 {
+                        git_model::Line::New(new.saturating_add(added - 1))
+                    } else {
+                        git_model::Line::Old(old.saturating_add(removed.saturating_sub(1)))
+                    });
+                } else {
+                    info.special = true;
                 }
             } else if info.starts.is_empty() {
                 info.binary |= line.starts_with("Binary files ") || line == "GIT binary patch";
@@ -42,7 +54,7 @@ impl PatchInfo {
             }
         }
         if let Some((header, _)) = source.split_once("\n@@ ") {
-            info.special = !git_model::regular_patch_header(header);
+            info.special |= !git_model::regular_patch_header(header);
         }
         info
     }
@@ -65,6 +77,15 @@ impl PatchInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hunk_anchors_use_the_available_side() {
+        use git_model::Line::*;
+        let p = PatchInfo::inspect(
+            "@@ -1,2 +0,0 @@\n-x\n-y\n@@ -8 +6,2 @@\n-x\n+y\n+z\n@@ -20 +19 @@\n-x\n+y\n",
+        );
+        assert_eq!(p.starts, [1, 6, 19]);
+        assert_eq!(p.ends, [Old(2), New(7), New(19)]);
+    }
     #[test]
     fn skips_headers_and_keeps_hunks_beyond_128() {
         let mut raw = String::from("--- a/file\n+++ b/file\n");

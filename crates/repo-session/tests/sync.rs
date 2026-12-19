@@ -324,6 +324,9 @@ fn cancelling_an_inflight_fetch_releases_the_socket_and_write_lock() {
         }
         thread::sleep(Duration::from_millis(10));
     };
+    // Winsock may inherit nonblocking mode from the polling listener. Wait for
+    // the actual request with the existing timeout before testing cancellation.
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();

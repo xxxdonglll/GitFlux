@@ -77,7 +77,9 @@ pub fn module() -> Module {
 
 pub fn status_color(c: char) -> u32 {
     match c {
-        'A' | '?' => 0x178754,
+        'A' => 0x15834e,
+        '?' => 0x6452c1,
+        'M' => 0xe29412,
         'D' | 'U' => 0xcf4343,
         'R' => 0x916bba,
         _ => 0x1467c9,

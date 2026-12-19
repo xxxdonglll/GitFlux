@@ -47,7 +47,7 @@ impl Desktop {
             )))
         }
         let hint = |t: &'static str| div().text_color(rgb(MUTED)).child(t);
-        let mut body = col().gap(px(10.)).py(px(10.)).min_h(px(292.));
+        let mut body = col().gap(px(10.)).py(px(10.));
         match o.tab {
             Panel::Git => {
                 body=body.child(Self::setting_row(form,GitPath,"Git 程序",cx))
@@ -131,6 +131,7 @@ impl Desktop {
             }
         }
         let footer = row()
+            .flex_shrink_0()
             .gap(px(8.))
             .justify_end()
             .child(
@@ -144,6 +145,7 @@ impl Desktop {
                 button("save", "保存", true).on_click(cx.listener(|s, _, w, cx| s.accept(w, cx))),
             );
         let panel = col()
+            .max_h(relative(0.96))
             .w(px(646.))
             .p(px(20.))
             .gap(px(10.))
@@ -157,7 +159,12 @@ impl Desktop {
                     .child("选项"),
             )
             .child(tabs)
-            .child(body.id("option-body").max_h(px(340.)).overflow_y_scroll())
+            .child(
+                body.id("option-body")
+                    .min_h(px(172.))
+                    .max_h(px(340.))
+                    .overflow_y_scroll(),
+            )
             .when(!o.error.is_empty(), |p| {
                 p.child(
                     div()

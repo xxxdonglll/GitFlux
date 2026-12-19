@@ -14,7 +14,10 @@ impl Browser {
     pub fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选文件或路径"));
         cx.subscribe(&input, |s, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) && s.page == Page::Files {
+            if matches!(event, InputEvent::Change)
+                && s.page == Page::Files
+                && !input.read(cx).is_composing()
+            {
                 let text = input.read(cx).value().trim().to_owned();
                 if text != s.browser.view.needle {
                     s.browser.view.needle = text;
@@ -205,31 +208,41 @@ impl Desktop {
         if view.file(items, row).is_none() {
             return;
         }
+        self.keys_state.file_row = Some(row);
         let selection = self.files_selected.click(items, view, row, ctrl, shift);
         self.preview(selection, cx);
         cx.notify()
     }
-    pub fn next_file(&mut self, down: bool, shift: bool, cx: &mut Context<Self>) {
+    pub fn move_file(&mut self, key: &str, shift: bool, w: &Window, cx: &mut Context<Self>) {
         let Some(current) = self.selected.as_ref() else {
             return;
         };
         let side = current.side;
+        if side == Side::Commit || self.browser.pending {
+            return;
+        }
         let items = if side == Side::Index {
             &self.status.staged
         } else {
             &self.status.unstaged
         };
         let view = &self.browser.lists[side as usize];
-        let Some(index) = (0..view.rows.len()).find(|&i| view.file(items, i) == Some(current))
+        let Some(index) = self
+            .keys_state
+            .file_row
+            .filter(|&i| i < view.rows.len() && view.file(items, i) == Some(current))
+            .or_else(|| (0..view.rows.len()).find(|&i| view.file(items, i) == Some(current)))
         else {
             return;
         };
-        let next = if down {
-            (index + 1..view.rows.len()).find(|&i| view.file(items, i).is_some())
-        } else {
-            (0..index).rev().find(|&i| view.file(items, i).is_some())
-        };
+        let step = ((f32::from(w.viewport_size().height) - 360.) / 2. / crate::layout::FILE_ROW)
+            .floor()
+            .max(1.) as usize;
+        let next = crate::keyboard::file_target(key, index, view.rows.len(), step, |i| {
+            view.file(items, i).is_some()
+        });
         if let Some(row) = next {
+            self.keys_state.file_row = Some(row);
             if shift && self.files_selected.count(side) == 0 {
                 self.files_selected.click(items, view, index, false, false);
             }

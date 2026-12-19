@@ -4,6 +4,19 @@
 
 当前只提供本地便携预览。在项目根目录用 PowerShell 7 运行 `./tools/verify.ps1` 和 `./packaging/windows/portable.ps1`。已缓存依赖时，两者均可加 `-Offline`。压缩包位于 `dist/`，含可执行程序、说明、构建信息和第三方清单。打包脚本不上传文件。每次修改后需要重新解压，核对 SHA-256 并实际启动程序。预览使用系统 Git，尚未签名。
 
+## 0.12.0 界面与输入预览构建
+
+2026-12-19，Windows x64，未签名。Rust 1.100.1，Git for Windows 2.54.0。基于 0.11.0 的 `39745da3` 开发。压缩包和解压目录只保存在本机 `dist/`，仓库包含源代码、构建脚本及验收记录。
+
+- 工作区格式、全功能全目标 Clippy、[105 项测试](../parity/v0120/tests.txt)与 Release 构建通过。便携包解压后逐个比较程序、说明、依赖清单与构建信息的 SHA-256。
+- 使用解压出的程序复验合并和变基冲突恢复、[界面与输入](../parity/v0120.md)及[桌面历史](../performance/v0120/README.md)。安装、签名与升级尚未进入验收。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| GitFlux-0.12.0-preview-win-x64.zip | `7BFEFAE4664E2C7DFE3703DBE826EC5FBB0E697C30914322A88A7C7664C67778` |
+| GitFlux.exe | `EE59B75544F7ECB35E9A4AA4B94B7CC00AC476BAEA55ECC77E63EA79E9453E44` |
+| Cargo.lock（本机构建时） | `D23D8509CA6A50064BA61519A90D222AE12BA822A0A98DE7D22F8DA3AD3C2DC4` |
+
 ## 0.11.0 日常功能预览构建
 
 2026-12-19，Windows x64，未签名。Rust 1.100.1，Git for Windows 2.54.0。工作区没有可引用的 Git 提交。保留上一版压缩包供对照。

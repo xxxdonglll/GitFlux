@@ -318,3 +318,16 @@ impl Desktop {
         );
     }
 }
+impl Options {
+    pub(super) fn focus_order(&self, has_repo: bool) -> Vec<usize> {
+        let fields: &[Field] = match self.tab {
+            Panel::Git => &[GitPath],
+            Panel::Display if self.local => &[RepoFont, RepoSize],
+            Panel::Display => &[Font, Size],
+            Panel::Tools => &[Editor, Compare, CompareArgs, Merge, MergeArgs],
+            Panel::Repository if has_repo => &[Remote, Minutes],
+            Panel::Repository => &[],
+        };
+        fields.iter().map(|&v| v as usize).collect()
+    }
+}

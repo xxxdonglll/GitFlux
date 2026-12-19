@@ -2,9 +2,16 @@
 
 ## 当前实现
 
-目前工作区有 18 个包。应用程序位于 `apps/desktop`，窗口装配在 `main.rs`，异步查询和结果版本检查在 `engine.rs`，命令、对话框和快捷键在 `controls.rs`，带目标对象的右键操作在 `context_menu.rs`，主视图在 `views.rs` 和 `views/`。公共样式在 `crates/ui-kit`，图标由 GPUI Kit 内嵌。仓库集成测试位于 `crates/repo-session/tests`。
+目前工作区有 18 个包。应用程序位于 `apps/desktop`，窗口装配在 `main.rs`，异步查询和结果版本检查在 `engine.rs`，命令与对话框在 `controls.rs`，键盘路由在 `keyboard.rs`，带目标对象的右键操作在 `context_menu.rs`，主视图在 `views.rs` 和 `views/`。公共样式在 `crates/ui-kit`，图标由 GPUI Kit 内嵌。仓库集成测试位于 `crates/repo-session/tests`。
 
 七个常规模块声明面板和菜单，`features/history` 维护历史列表和图布局进度，`features/workspace` 维护文件展示规则和按路径记录的多选范围。`git-read` 解析提交比较与逐行归属信息，`repo-session` 负责跨分页恢复选中提交。`features/stats` 是按需编译的可插拔只读面板。更复杂的面板目前仍需在桌面端实现绘制和命令分发。下文描述目标职责，独立资源目录、共享 UI 基准、凭据服务和完整插件生命周期尚待实现。
+
+## 0.12.0 的交互与显示
+
+- [键盘事件](../../apps/desktop/src/keyboard.rs)先检查当前窗口、焦点与组合输入，再处理菜单、对话框和列表。快捷键和鼠标复用命令及右键目标。输入框保留剪贴板和文本移动行为。[输入回归](../../apps/desktop/src/diagnostics/input.rs)只在显式开启计时并选择 ime 场景时运行，模拟按键只发往当前 GPUI 窗口。
+- [详情文件](../../apps/desktop/src/detail_files.rs)复用[文件列表](../../features/workspace/src/browser.rs)的匹配和排序规则，维护独立输入和排序。1500 项起在后台计算，等待 25 毫秒合并快速输入。新提交或更新筛选时丢弃过期计算结果。工作区、提交和比较均在原始数据上按下标选择。分支搜索由 [refs](../../features/refs/src/filter.rs) 处理。
+- [区块解析](../../features/workspace/src/patch.rs)记录原文件和目标文件的行号，删除整段时以原文件为准。桌面端只渲染当前差异对应的操作，保留预览版本检查，最终写入仍由仓库层核实原始补丁。
+- [布局](../../apps/desktop/src/layout.rs)只计算逻辑尺寸和像素对齐。[显示器变化](../../apps/desktop/src/monitor.rs)终止旧拖动、关闭失效菜单，按新的工作区调整普通窗口。Win32 句柄、任务栏和负坐标屏幕约束留在平台条件编译内，Git 模型没有窗口依赖。
 
 ## 0.11.0 的新增边界
 

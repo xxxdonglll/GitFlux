@@ -71,11 +71,17 @@ impl Columns {
         let narrow = space < 815.;
         Self {
             graph: (lanes as f32 * 13. + 16.).clamp(
-                if narrow { 66. } else { 80. },
+                if narrow { 66. } else { 78. },
                 if narrow { 100. } else { 190. },
             ),
-            date: if narrow { 94. } else { 126. },
-            author: if narrow { 87. } else { 94. },
+            date: if narrow { 102. } else { 145. },
+            author: if space >= 1200. {
+                218.
+            } else if narrow {
+                92.
+            } else {
+                124.
+            },
             refs: if space >= 1200. { 156. } else { 0. },
         }
     }
@@ -109,8 +115,10 @@ impl Desktop {
             .min_w_0()
             .overflow_hidden()
             .cursor_pointer()
-            .text_size(px(12.5))
-            .when(selected, |d| d.bg(rgb(0x51a3fa)))
+            .text_size(px(12.))
+            .when(selected, |d| {
+                d.bg(rgb(0x399bfb)).font_weight(FontWeight::SEMIBOLD)
+            })
             .when(!selected, |d| d.hover(|d| d.bg(rgb(OVER))))
             .child(
                 div()
@@ -138,6 +146,8 @@ impl Desktop {
         for tag in refs.by_ref().take(if cols.refs > 0. { 2 } else { 1 }) {
             let tagtype = if tag.starts_with("tag: ") {
                 0x925d00
+            } else if self.refs.branch_info.contains_key(tag) && tag.contains('/') {
+                0xad4055
             } else if tag.contains('/') {
                 0x397a4e
             } else {
@@ -185,14 +195,21 @@ impl Desktop {
         };
         line = line.child(msg.child(ellipsis(title).flex_1()));
         line.child(cell(
-            if cols.date < 100. {
+            if cols.date < 120. {
                 c.date.get(..10).unwrap_or(&c.date)
             } else {
                 &c.date
             },
             cols.date,
         ))
-        .child(cell(&c.author, cols.author))
+        .child(owned_cell(
+            if cols.author >= 200. && !c.email.is_empty() {
+                format!("{} <{}>", c.author, c.email)
+            } else {
+                c.author.clone()
+            },
+            cols.author,
+        ))
         .child(cell(&c.id[..8], 82.).font_family("Consolas"))
         .on_mouse_down(
             MouseButton::Right,
@@ -229,10 +246,12 @@ impl Desktop {
         let cols = Columns::new(space, self.timeline.lanes);
         let width = cols.graph;
         let mut filters = row()
+            .id("log-filters")
+            .overflow_x_scroll()
             .gap(px(5.))
             .w_full()
-            .h(px(if self.page == Page::History { 27. } else { 34. }))
-            .px(px(9.))
+            .h(px(if self.page == Page::History { 26. } else { 34. }))
+            .px(px(4.))
             .border_b_1()
             .border_color(rgb(EDGE))
             .flex_shrink_0()
@@ -389,14 +408,14 @@ impl Desktop {
                 );
         }
         let headers = row()
-            .h(px(21.))
-            .bg(rgb(0xf8f9fb))
+            .h(px(20.))
+            .bg(rgb(PAPER))
             .flex_shrink_0()
             .text_size(px(12.))
             .text_color(rgb(MUTED))
             .border_b_1()
             .border_color(rgb(EDGE))
-            .child(cell("图谱", width))
+            .child(cell("图谱", width).text_center())
             .when(cols.refs > 0., |r| r.child(cell("分支 / 标签", cols.refs)))
             .child(
                 div()
@@ -404,11 +423,12 @@ impl Desktop {
                     .pl(px(9.))
                     .border_l_1()
                     .border_color(rgb(EDGE))
+                    .text_center()
                     .child("描述"),
             )
-            .child(cell("日期", cols.date))
-            .child(cell("作者", cols.author))
-            .child(cell("提交", 82.));
+            .child(cell("日期", cols.date).text_center())
+            .child(cell("作者", cols.author).text_center())
+            .child(cell("提交", 82.).text_center());
         let mut upper = col().h(px(px_height)).flex_shrink_0().child(filters);
         if self.page == Page::Search
             && (self.nav.criteria.active()
@@ -602,14 +622,9 @@ impl Desktop {
                             )),
                     );
             }
-            let initial = c
-                .author
-                .chars()
-                .next()
-                .unwrap_or('?')
-                .to_uppercase()
-                .to_string();
             meta = meta
+                .child(self.detail_bar(cx))
+                .child(divider())
                 .child(
                     col()
                         .id("commit-metadata")
@@ -617,70 +632,38 @@ impl Desktop {
                             - layout::HEADER
                             - px_height
                             - 30.)
-                            * 0.55)
-                            .clamp(85., 218.)))
+                            * 0.53)
+                            .clamp(86., 190.)))
                         .overflow_y_scroll()
-                        .p(px(12.))
-                        .gap(px(6.))
+                        .px(px(5.))
+                        .py(px(4.))
+                        .text_size(px(12.))
+                        .line_height(px(16.))
                         .child(
                             row()
-                                .gap(px(10.))
-                                .child(
-                                    row()
-                                        .size(px(35.))
-                                        .rounded_full()
-                                        .bg(rgb(0xdce9fa))
-                                        .justify_center()
-                                        .text_color(rgb(BLUE))
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(initial),
-                                )
-                                .child(
-                                    col()
-                                        .flex_1()
-                                        .child(
-                                            ellipsis(format!("{}  <{}>", c.author, c.email))
-                                                .text_size(px(12.)),
-                                        )
-                                        .child(
-                                            ellipsis(c.date.clone())
-                                                .text_size(px(12.))
-                                                .text_color(rgb(MUTED)),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            row()
-                                .gap(px(8.))
+                                .gap(px(5.))
                                 .child("提交")
                                 .child(
                                     ellipsis(c.id.clone())
                                         .font_family("Consolas")
                                         .text_color(rgb(BLUE))
-                                        .text_size(px(12.))
                                         .flex_1(),
                                 )
                                 .child(
                                     row()
                                         .id("copy-id")
                                         .cursor_pointer()
-                                        .child(icon("copy", 14., MUTED))
+                                        .child(icon("copy", 13., MUTED))
                                         .on_click(
                                             cx.listener(|s, _, w, cx| s.trigger("copy", w, cx)),
                                         ),
                                 ),
                         )
-                        .when(!c.refs.is_empty(), |d| {
-                            d.child(
-                                ellipsis(c.refs.clone())
-                                    .text_color(rgb(BLUE))
-                                    .text_size(px(12.)),
-                            )
-                        })
                         .when(!c.parents.is_empty(), |d| {
                             let mut links = row()
                                 .id("parents")
-                                .h(px(24.))
+                                .h(px(19.))
+                                .flex_shrink_0()
                                 .gap(px(5.))
                                 .overflow_x_scroll()
                                 .child("父提交");
@@ -688,8 +671,9 @@ impl Desktop {
                                 let parent = id.clone();
                                 links = links.child(
                                     button(("parent", n), id[..8].to_owned(), false)
-                                        .h(px(22.))
-                                        .px(px(6.))
+                                        .h(px(18.))
+                                        .text_size(px(12.))
+                                        .px(px(5.))
                                         .font_family("Consolas")
                                         .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                                             if e.modifiers().control
@@ -704,8 +688,15 @@ impl Desktop {
                             }
                             d.child(links)
                         })
+                        .child(ellipsis(format!("作者  {} <{}>", c.author, c.email)))
+                        .child(ellipsis(format!("日期  {}", c.date)))
+                        .when(!c.refs.is_empty(), |d| {
+                            d.child(ellipsis(format!("引用  {}", c.refs)).text_color(rgb(BLUE)))
+                        })
                         .child(
                             div()
+                                .mt(px(7.))
+                                .mb(px(7.))
                                 .id("message")
                                 .max_h(px(65.))
                                 .overflow_y_scroll()
@@ -715,16 +706,6 @@ impl Desktop {
                                     self.details.message.clone()
                                 }),
                         ),
-                )
-                .child(divider())
-                .child(
-                    row()
-                        .flex_shrink_0()
-                        .h(px(30.))
-                        .bg(rgb(SOFT))
-                        .px(px(11.))
-                        .text_color(rgb(MUTED))
-                        .child(format!("已更改的文件  ({})", self.details.files.len())),
                 )
                 .child(divider())
                 .child(self.file_list(Side::Commit, cx));

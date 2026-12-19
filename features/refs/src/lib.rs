@@ -1,4 +1,6 @@
 use extension_api::{Command, Module};
+mod filter;
+pub use filter::matching_refs;
 mod tree;
 pub use tree::{BranchRow, BranchTrees};
 mod history_edit;

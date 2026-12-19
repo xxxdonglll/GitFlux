@@ -15,14 +15,14 @@ foreach($key in 'GITFLUX_HOME','GITFLUX_TIMINGS','GITFLUX_DPI_TEST','GITFLUX_CAS
 }
 try{
 $env:GITFLUX_TIMINGS='1'
-foreach($case in 'files','history','select-file','search','options','display','tools','sync-options','compact','home'){
+foreach($case in 'ime','files','history','select-file','search','options','display','tools','sync-options','compact','home','small'){
     $env:GITFLUX_HOME=(New-Item -ItemType Directory -Path (Join-Path $qa $case)).FullName
     $env:GITFLUX_CASE=$case
-    $scale=$case -in 'files','history'
+    $scale=$case -in 'files','history','ime'
     $env:GITFLUX_DPI_TEST=if($scale){'1'}else{$null}
     $flags=@()
     if($case -ne 'home'){$flags+=$sample}
-    if($case -in 'files','select-file','compact'){$flags+='--files'}
+    if($case -in 'files','select-file','compact','small','ime'){$flags+='--files'}
     if($case -eq 'compact'){$flags+='--compact'}
     try{
         & $exe @flags
@@ -36,9 +36,14 @@ foreach($case in 'files','history','select-file','search','options','display','t
                 $p=Get-Process -Name GitFlux -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Select-Object -First 1
                 if(!$p -or !$p.MainWindowHandle){continue}
                 $trace=Join-Path $env:GITFLUX_HOME "timings-$($p.Id).csv"
-                $events=(Import-Csv $trace).event
+                if(!(Test-Path -LiteralPath $trace)){continue}
+                # A trace with only a header or one event is common during startup.
+                # Force collection semantics so a scalar $false cannot count as one match.
+                $events=@((Import-Csv $trace).event)
                 if($scale){
-                    $ready=@($events -like 'dpi_*').Count -gt $i
+                    $ready=@($events -like 'dpi_*').Count -gt $i -and
+                        'diff_next_frame' -in $events -and ($case -ne 'ime' -or 'keyboard_verified' -in $events)
+                    if($events -like 'input_probe_failed*'){throw "Input regression, inspect $trace"}
                 }else{
                     $event=if($case -eq 'home'){'window_next_frame'}else{'status_loaded'}
                     $ready=($event -in $events) -and ($timer.Elapsed.TotalSeconds -gt 1.4)
@@ -59,9 +64,14 @@ foreach($case in 'files','history','select-file','search','options','display','t
                 }finally{$bitmap.Dispose()}
             }
         }
+        $events=(Import-Csv $trace).event
+        if($case -eq 'ime' -and ('ime_composition_verified' -notin $events -or 'ime_filter_verified' -notin $events -or 'keyboard_verified' -notin $events)){
+            throw "IME or keyboard regression, inspect $trace"
+        }
+        if($case -eq 'small' -and !($events -like 'viewport_820x480_*')){throw "Wrong compact bounds"}
         "$case " + ((Import-Csv $trace).event -like 'viewport_*' -join ',')
     }finally{
-        Get-Process -Name GitFlux -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process
+        Get-Process -Name GitFlux -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | ForEach-Object { $_.Kill(); $_.WaitForExit() }
     }
 }
 $qa

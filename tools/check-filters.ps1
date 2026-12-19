@@ -1,4 +1,4 @@
-# Isolated test window, native 100% DPI. -Daily creates a local commit only in the fresh fixture.
+# Isolated test window, native 100% DPI. -Daily stages a hunk and commits only in the fresh fixture.
 param([Parameter(Mandatory)][string]$Executable,[switch]$Daily)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -62,7 +62,7 @@ function Save-ProbeWindow([string]$Name) {
 function Get-ProbeState {
     @(
         git -C $sample for-each-ref '--format=%(refname) %(objectname)'
-        git -C $sample status --porcelain=v2 --branch -uall
+        git --no-optional-locks -C $sample status --porcelain=v2 --branch -uall
         git -C $sample ls-files --stage
     ) -join [Environment]::NewLine
 }
@@ -70,7 +70,7 @@ if($Daily) {
     foreach($key in 'GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY'){
         if(Test-Path "Env:$key"){throw "Run from a clean shell without $key"}
     }
-    foreach($case in 'ignore','rebase'){
+    foreach($case in 'ignore','blocks','rebase'){
         if($case -eq 'rebase'){
             git -C $sample -c core.hooksPath=no-hooks -c commit.gpgsign=false commit -qam '预览普通变基'
             if($LASTEXITCODE){throw 'Cannot prepare clean fixture'}
@@ -92,6 +92,34 @@ if($Daily) {
                 Save-ProbeWindow 'ignore-options'
                 Select-ProbeInput 420 588 ''
                 Save-ProbeWindow 'ignore-preview'
+            }elseif($case -eq 'blocks'){
+                $file=Join-Path $sample 'src/config.rs'
+                $initial=(Get-FileHash -LiteralPath $file).Hash
+                Select-ProbeInput 1150 332 ''
+                Save-ProbeWindow 'discard-confirm'
+                # Enter alone must not accept an unfocused destructive confirmation.
+                Send-ProbeMessage 256 13 0x001c0001
+                Send-ProbeMessage 257 13 0xc01c0001
+                Start-Sleep -Milliseconds 180
+                Send-ProbeMessage 256 27 0x00010001
+                Send-ProbeMessage 257 27 0xc0010001
+                Start-Sleep -Milliseconds 250
+                if($before -cne (Get-ProbeState) -or $initial -ne (Get-FileHash -LiteralPath $file).Hash){throw 'Discard changed the fixture'}
+                Save-ProbeWindow 'after-cancel'
+                Select-ProbeInput 1083 332 ''
+                $timer=[Diagnostics.Stopwatch]::StartNew()
+                do {
+                    Start-Sleep -Milliseconds 120
+                    $index=git --no-optional-locks -C $sample diff --cached --unified=0 -- src/config.rs
+                }while(!$index -and $timer.Elapsed.TotalSeconds -lt 4)
+                Save-ProbeWindow 'stage-result'
+                $work=git --no-optional-locks -C $sample diff --unified=0 -- src/config.rs
+                if(!($index -match '^\+.*BUILD') -or ($index -match '^\+.*CACHE') -or
+                   !($work -match '^\+.*CACHE') -or ($work -match '^\+.*BUILD') -or
+                   $initial -ne (Get-FileHash -LiteralPath $file).Hash){throw 'Incorrect partial staging'}
+                Start-Sleep -Milliseconds 500
+                Save-ProbeWindow 'staged-one-block'
+                continue
             }else{
                 Show-ProbeMenu 79 342
                 Save-ProbeWindow 'branch-options'
@@ -121,6 +149,12 @@ try{
     Start-Sleep -Milliseconds 850
     & "$PSScriptRoot/capture-window.ps1" -ProcessId $p.Id -File "$qa/filters.png"
     if(@((Import-Csv $trace).event -eq 'history_rows_next_frame').Count -le $before){throw 'Filter did not reload history'}
+    if($Daily){
+        $original=Get-ProbeState
+        Select-ProbeInput 477 487 '不存在'
+        Save-ProbeWindow 'history-file-filter'
+        if($original -cne (Get-ProbeState)){throw 'Filtering changed the fixture'}
+    }
     $expectedCount=if($Daily){2}else{4}
     if((git -C $sample status --porcelain -uall|Measure-Object).Count -ne $expectedCount){throw 'Unexpected worktree'}
     $qa

@@ -71,7 +71,10 @@ pub fn empty(label: &str) -> Div {
         .child(label.to_owned())
 }
 pub fn cell(label: &str, w: f32) -> Div {
-    ellipsis(label.to_owned())
+    owned_cell(label.to_owned(), w)
+}
+pub fn owned_cell(label: impl Into<SharedString>, w: f32) -> Div {
+    ellipsis(label)
         .w(px(w))
         .flex_shrink_0()
         .px(px(9.))

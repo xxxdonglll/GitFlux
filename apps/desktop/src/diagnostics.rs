@@ -1,4 +1,5 @@
 //! Opt-in, read-only benchmark driver. No synthetic input reaches another app.
+mod input;
 use super::*;
 use std::time::Instant;
 
@@ -71,6 +72,13 @@ impl Desktop {
             return;
         }
         match self.diagnostics.scenario.as_str() {
+            "ime"
+                if self.page == Page::Files
+                    && !self.browser.pending
+                    && (self.diagnostics.iteration > 0 || !self.raw.is_empty()) =>
+            {
+                self.input_probe(w, cx)
+            }
             "diff" | "select-file"
                 if self.page == Page::Files && !self.browser.pending && !self.raw.is_empty() =>
             {

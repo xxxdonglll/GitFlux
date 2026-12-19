@@ -1,4 +1,22 @@
 use super::*;
+use gpui_kit::component::diff::{DiffAnnotation, DiffHunkSeparator, DiffLinePosition, DiffSide};
+
+fn badge(code: char) -> Div {
+    let b = row()
+        .flex_shrink_0()
+        .size(px(14.))
+        .rounded(px(3.))
+        .justify_center()
+        .bg(rgb(workspace::status_color(code)))
+        .text_color(rgb(PAPER))
+        .text_size(px(11.))
+        .font_weight(FontWeight::BOLD);
+    if code == 'M' {
+        b.child(icon("pencil", 11., PAPER))
+    } else {
+        b.child(code.to_string())
+    }
+}
 impl Desktop {
     fn entries(&self, side: Side) -> &[Change] {
         match side {
@@ -9,7 +27,11 @@ impl Desktop {
     }
     pub(super) fn file_list(&self, side: Side, cx: &mut Context<Self>) -> Div {
         let n = if side == Side::Commit {
-            self.entries(side).len()
+            if self.page == Page::Stash {
+                self.entries(side).len()
+            } else {
+                self.detail_files.list.count
+            }
         } else {
             self.browser.lists[side as usize].rows.len()
         };
@@ -19,13 +41,17 @@ impl Desktop {
             Side::Commit => "changed",
         };
         if n == 0 {
-            return flex().child(empty(if self.browser.pending && side != Side::Commit {
-                "正在整理文件…"
-            } else if self.entries(side).is_empty() {
-                "没有文件"
-            } else {
-                "没有匹配的文件"
-            }));
+            return flex().child(empty(
+                if (self.browser.pending && side != Side::Commit)
+                    || (side == Side::Commit && self.detail_files.pending)
+                {
+                    "正在整理文件…"
+                } else if self.entries(side).is_empty() {
+                    "没有文件"
+                } else {
+                    "没有匹配的文件"
+                },
+            ));
         }
         let list = uniform_list(
             key,
@@ -39,7 +65,14 @@ impl Desktop {
                             s.browser.view.layout
                         };
                         let (file_index, depth) = if side == Side::Commit {
-                            (i, 0)
+                            if s.page == Page::Stash {
+                                (i, 0)
+                            } else {
+                                match s.detail_files.list.rows.get(i)? {
+                                    workspace::FileRow::File { index, .. } => (*index, 0),
+                                    _ => return None,
+                                }
+                            }
                         } else {
                             match s.browser.lists[side as usize].rows.get(i)? {
                                 workspace::FileRow::Folder {
@@ -104,29 +137,20 @@ impl Desktop {
                         } else {
                             s.selected.as_ref() == Some(f)
                         };
-                        let mark = workspace::status_color(f.code);
                         let file = f.clone();
                         let mut line = row()
                             .id((key, i))
                             .w_full()
-                            .h(px(27.))
-                            .gap(px(7.))
+                            .h(px(layout::FILE_ROW))
+                            .gap(px(8.))
                             .px(px(10.))
                             .pl(px(10. + depth.min(10) as f32 * 14.))
                             .cursor_pointer()
-                            .when(selected, |d| d.bg(rgb(0xcfe5ff)))
+                            .when(selected, |d| {
+                                d.bg(rgb(0xcce9f7)).border_1().border_color(rgb(0x3cb1e6))
+                            })
                             .when(!selected, |d| d.hover(|d| d.bg(rgb(OVER))))
-                            .child(
-                                row()
-                                    .flex_shrink_0()
-                                    .size(px(16.))
-                                    .justify_center()
-                                    .text_color(rgb(mark))
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(f.code.to_string()),
-                            )
-                            .child(icon("file-text", 14., MUTED))
+                            .child(badge(f.code))
                             .child(
                                 ellipsis(if layout != workspace::FileLayout::Single {
                                     workspace::leaf(&f.path).into()
@@ -153,7 +177,8 @@ impl Desktop {
                             line = line.child(
                                 row()
                                     .id((if side == Side::Index { "-" } else { "+" }, i))
-                                    .size(px(21.))
+                                    .size(px(17.))
+                                    .bg(rgb(0xeeeeee))
                                     .rounded_sm()
                                     .justify_center()
                                     .hover(|d| d.bg(rgb(PAPER)))
@@ -201,7 +226,7 @@ impl Desktop {
             .child(list)
             .child(Scrollbar::vertical(&self.file_scroll[side as usize]))
     }
-    fn stage_file(&mut self, f: Change, cx: &mut Context<Self>) {
+    pub(crate) fn stage_file(&mut self, f: Change, cx: &mut Context<Self>) {
         if f.code == 'U' {
             self.conflict_action(&f.path, "mark", cx);
             cx.notify()
@@ -220,13 +245,13 @@ impl Desktop {
         };
         let mut top = row()
             .flex_shrink_0()
-            .px(px(12.))
-            .h(px(32.))
+            .px(px(6.))
+            .h(px(30.))
             .gap(px(7.))
             .bg(rgb(SOFT))
             .border_b_1()
             .border_color(rgb(EDGE))
-            .child(icon("file-diff", 16., MUTED))
+            .child(badge(f.code))
             .child(
                 ellipsis(if let Some(old) = &f.old_path {
                     format!("{old} → {}", f.path)
@@ -333,7 +358,7 @@ impl Desktop {
             );
         }
         let narrow = f32::from(w.viewport_size().width) - self.sidebar - self.list_width < 445.;
-        let mut controls = row().gap(px(if narrow { 4. } else { 7. })).flex_shrink_0();
+        let mut controls = row().gap(px(if narrow { 3. } else { 6. })).flex_shrink_0();
         let pad = px(if narrow { 4. } else { 6. });
         use gpui_kit::component::diff::DiffMode;
         let split = self.diff.read(cx).mode() == DiffMode::Split;
@@ -447,7 +472,16 @@ impl Desktop {
                 ),
             );
         }
-        if self.patch_info.can_stage_content(f) {
+        let mut diff = Diff::new(&self.diff).header_visible(false).size_full();
+        let inline = self.patch_info.can_stage_content(f)
+            && self.patch_info.starts.len() <= 64
+            && !self.patch_info.missing_newline
+            && f.old_path.is_none()
+            && !self.patch_info.mode_change
+            && self.diff.read(cx).files().len() == 1;
+        if inline {
+            diff = self.hunk_actions(f, diff, cx);
+        } else if self.patch_info.can_stage_content(f) {
             let mut actions = row()
                 .id("hunks")
                 .flex_shrink_0()
@@ -559,12 +593,106 @@ impl Desktop {
             }
             view = view.child(actions)
         }
-        view.child(
-            flex()
-                .w_full()
-                .overflow_hidden()
-                .child(Diff::new(&self.diff).header_visible(false).size_full()),
-        )
+        view.child(flex().w_full().overflow_hidden().child(diff))
+    }
+    fn hunk_actions(&self, file: &Change, diff: Diff, cx: &mut Context<Self>) -> Diff {
+        let original = self.raw.clone();
+        let f = file.clone();
+        let index = f.side == Side::Index;
+        let path = self.diff.read(cx).files()[0].path().clone();
+        let markers = self.patch_info.ends.iter().enumerate().map(|(i, end)| {
+            let (side, n) = match *end {
+                git_model::Line::Old(n) => (DiffSide::Original, n),
+                git_model::Line::New(n) => (DiffSide::Modified, n),
+            };
+            DiffAnnotation::line(
+                ("hunk-action", i),
+                DiffLinePosition::new(path.clone(), side, n),
+            )
+        });
+        let weak = cx.weak_entity();
+        let generation = self.epoch.diff;
+        let starts = self.patch_info.starts.clone();
+        diff.hunk_separator(DiffHunkSeparator::Simple)
+            .annotations(markers)
+            .render_annotation(move |annotation, _, _| {
+                let ElementId::NamedInteger(_, num) = annotation.id() else {
+                    return row();
+                };
+                let i = *num as usize;
+                let Some(&start) = starts.get(i) else {
+                    return row();
+                };
+                let end = annotation.position().map_or(start, |p| p.line());
+                let target = f.clone();
+                let patch = original.clone();
+                let view = weak.clone();
+                let label = if start > 0 && end >= start {
+                    format!("块 {} · 第 {start}–{end} 行", i + 1)
+                } else {
+                    format!("块 {}", i + 1)
+                };
+                let strip = row()
+                    .w_full()
+                    .h(px(27.))
+                    .px(px(5.))
+                    .gap(px(5.))
+                    .bg(rgb(SOFT))
+                    .child(
+                        ellipsis(label)
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .flex_1(),
+                    )
+                    .child(
+                        button(
+                            ("stage-block", i),
+                            if index {
+                                "取消暂存区块"
+                            } else {
+                                "暂存区块"
+                            },
+                            false,
+                        )
+                        .px(px(5.))
+                        .h(px(22.))
+                        .text_size(px(12.))
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |s, cx| {
+                                if generation == s.epoch.diff && !s.busy && s.form.is_none() {
+                                    s.run(
+                                        Op::Patch {
+                                            file: target.clone(),
+                                            original: patch.clone(),
+                                            hunks: vec![i],
+                                        },
+                                        cx,
+                                    );
+                                }
+                            });
+                        }),
+                    );
+                if index {
+                    return strip;
+                }
+                let target = f.clone();
+                let patch = original.clone();
+                let view = weak.clone();
+                strip.child(
+                    button(("discard-block", i), "丢弃区块", false)
+                        .px(px(5.))
+                        .h(px(22.))
+                        .text_size(px(12.))
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |s, cx| {
+                                if generation == s.epoch.diff && !s.busy && s.form.is_none() {
+                                    s.discard(target.clone(), patch.clone(), Some(i));
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                )
+            })
     }
     fn file_filters(&self, cx: &mut Context<Self>) -> Div {
         let view = &self.browser.view;
@@ -607,9 +735,29 @@ impl Desktop {
         bar.child(flex()).child(
             div()
                 .min_w(px(120.))
-                .w(px(230.))
+                .w(px(248.))
                 .child(Input::new(&self.browser.input).small().cleanable(true)),
         )
+    }
+    pub(crate) fn apply_selected(&mut self, side: Side, cx: &mut Context<Self>) {
+        if self.busy || self.browser.pending || self.page != Page::Files || side == Side::Commit {
+            return;
+        }
+        let marked: Vec<_> = self.browser.lists[side as usize]
+            .visible(self.entries(side))
+            .filter(|f| self.files_selected.includes(f))
+            .cloned()
+            .collect();
+        if !marked.is_empty() {
+            self.run(
+                if side == Side::Index {
+                    Op::Unstage(marked)
+                } else {
+                    Op::Stage(marked)
+                },
+                cx,
+            )
+        }
     }
     pub(super) fn files_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let mut files = col().w(px(self.list_width)).flex_shrink_0().h_full();
@@ -641,7 +789,7 @@ impl Desktop {
                     row()
                         .px(px(10.))
                         .flex_shrink_0()
-                        .h(px(31.))
+                        .h(px(30.))
                         .bg(rgb(SOFT))
                         .border_b_1()
                         .border_color(rgb(EDGE))
@@ -703,21 +851,7 @@ impl Desktop {
                                         if s.busy || selected == 0 {
                                             return;
                                         }
-                                        let marked: Vec<_> = s.browser.lists[side as usize]
-                                            .visible(s.entries(side))
-                                            .filter(|f| s.files_selected.includes(f))
-                                            .cloned()
-                                            .collect();
-                                        if !marked.is_empty() {
-                                            s.run(
-                                                if side == Side::Index {
-                                                    Op::Unstage(marked)
-                                                } else {
-                                                    Op::Stage(marked)
-                                                },
-                                                cx,
-                                            )
-                                        }
+                                        s.apply_selected(side, cx);
                                     },
                                 )),
                             )
@@ -757,15 +891,21 @@ impl Desktop {
             col()
                 .flex_shrink_0()
                 .px(px(10.))
-                .pt(px(9.))
-                .pb(px(6.))
+                .pt(px(11.))
+                .pb(px(8.))
                 .gap(px(4.))
                 .bg(rgb(SOFT))
                 .child(
                     row()
                         .gap(px(7.))
                         .h(px(23.))
-                        .child(icon("user", 17., MUTED))
+                        .child(
+                            row()
+                                .size(px(23.))
+                                .justify_center()
+                                .bg(rgb(0xd4d4d4))
+                                .child(icon("user", 19., PAPER)),
+                        )
                         .child(
                             ellipsis(self.author_line.clone().unwrap_or_default())
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -779,13 +919,15 @@ impl Desktop {
                         ),
                 )
                 .child(
-                    Textarea::new(&self.draft)
-                        .h(px(if f32::from(w.viewport_size().height) < 720. {
-                            43.
-                        } else {
-                            54.
-                        }))
-                        .disabled(self.busy),
+                    div().pl(px(30.)).child(
+                        Textarea::new(&self.draft)
+                            .h(px(if f32::from(w.viewport_size().height) < 720. {
+                                43.
+                            } else {
+                                54.
+                            }))
+                            .disabled(self.busy),
+                    ),
                 )
                 .child(
                     row()
@@ -815,6 +957,8 @@ impl Desktop {
                         )
                         .child(
                             button("commit-button", "提交", true)
+                                .w(px(70.))
+                                .h(px(25.))
                                 .when(!enabled, |d| d.opacity(0.5))
                                 .on_click(cx.listener(|s, _, _, cx| s.submit_commit(cx))),
                         ),
