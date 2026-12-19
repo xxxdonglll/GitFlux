@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod appearance;
 mod assets_workflow;
 mod commit;
 mod conflicts;
@@ -85,6 +86,7 @@ struct Desktop {
     blame_scroll: UniformListScrollHandle,
     last_title: String,
     prefs: native::Preferences,
+    appearance: appearance::Appearance,
     options: options::Options,
     schedule: Option<Task<()>>,
     identity: Option<(repo_session::Scope, repo_session::Identity)>,
@@ -188,6 +190,8 @@ fn registered_commands() -> Registry {
 
 impl Desktop {
     fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let prefs = native::Preferences::load();
+        let appearance = appearance::Appearance::new(prefs.theme, window, cx);
         let commands = registered_commands();
         Self::install_keys(window, cx);
         monitor::observe(window, cx);
@@ -218,7 +222,6 @@ impl Desktop {
         .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let prefs = native::Preferences::load();
         let desired = layout::preferences(prefs.layout);
         let [sidebar, list_width, history_height] = desired;
         let ref_filter =
@@ -288,6 +291,7 @@ impl Desktop {
             blame_scroll: Default::default(),
             last_title: String::new(),
             prefs,
+            appearance,
             options: Default::default(),
             schedule: None,
             identity: None,
@@ -405,9 +409,9 @@ fn main() {
             window_min_size: Some(minimum),
             titlebar: Some(TitlebarOptions {
                 title: Some("GitFlux".into()),
-                ..Default::default()
+                ..component::TitleBar::title_bar_options()
             }),
-            ..Default::default()
+            ..component::TitleBar::window_options()
         };
         gpui_kit::open_window(opts, cx, move |w, cx| {
             #[cfg(windows)]

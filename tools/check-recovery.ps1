@@ -1,5 +1,5 @@
 # Verify a local preview using only disposable repositories and isolated preferences.
-param([string]$Version='0.13.0')
+param([string]$Version='0.13.1')
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$false
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected version" }

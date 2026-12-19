@@ -169,18 +169,18 @@ impl Desktop {
                             .gap(px(7.))
                             .px(px(10.))
                             .border_b_1()
-                            .border_color(rgb(EDGE))
-                            .hover(|v| v.bg(rgb(SOFT)))
+                            .border_color(rgb(palette().border))
+                            .hover(|v| v.bg(rgb(palette().panel)))
                             .child(
                                 div()
                                     .w(px(27.))
-                                    .text_color(rgb(MUTED))
+                                    .text_color(rgb(palette().muted))
                                     .child((i + 1).to_string()),
                             )
                             .child(
                                 div()
                                     .font_family("Consolas")
-                                    .text_color(rgb(BLUE))
+                                    .text_color(rgb(palette().link))
                                     .child(first.id[..8].to_string()),
                             )
                             .child(ellipsis(first.subject().to_owned()).flex_1());
@@ -188,7 +188,7 @@ impl Desktop {
                             line = line.child(
                                 div()
                                     .text_size(px(12.))
-                                    .text_color(rgb(BLUE))
+                                    .text_color(rgb(palette().link))
                                     .child(format!("合计 {} 条", group.len())),
                             );
                         }
@@ -234,14 +234,14 @@ impl Desktop {
             .w(px(760.))
             .h(px(490.))
             .rounded(px(6.))
-            .bg(rgb(PAPER))
+            .bg(rgb(palette().surface))
             .shadow_lg()
             .p(px(20.))
             .gap(px(11.))
             .child(
                 row()
                     .gap(px(9.))
-                    .child(icon("git-commit-horizontal", 20., BLUE))
+                    .child(icon("git-commit-horizontal", 20., palette().link))
                     .child(
                         div()
                             .text_size(px(18.))
@@ -249,15 +249,15 @@ impl Desktop {
                             .child("整理本地提交"),
                     )
                     .child(flex())
-                    .child(ellipsis(title).text_color(rgb(MUTED))),
+                    .child(ellipsis(title).text_color(rgb(palette().muted))),
             )
-            .child(ellipsis(info).text_color(rgb(MUTED)))
+            .child(ellipsis(info).text_color(rgb(palette().muted)))
             .child(
                 flex()
                     .relative()
                     .overflow_hidden()
                     .border_1()
-                    .border_color(rgb(EDGE))
+                    .border_color(rgb(palette().border))
                     .child(rows)
                     .child(Scrollbar::vertical(&self.organizer_scroll)),
             )
@@ -290,9 +290,10 @@ impl Desktop {
         row()
             .absolute()
             .inset_0()
+            .top(px(layout::TITLE))
             .occlude()
             .justify_center()
-            .bg(rgba(0x15274452))
+            .bg(rgba(palette().scrim))
             .child(body)
     }
 }

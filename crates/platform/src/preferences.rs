@@ -1,6 +1,26 @@
 use super::*;
 use std::ffi::OsString;
 
+/// A single application preference, independent of per-repository display settings.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    Light,
+    System,
+    #[default]
+    #[serde(other)]
+    Dark,
+}
+impl ThemePreference {
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::Dark => true,
+            Self::Light => false,
+            Self::System => system_dark,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Display {
@@ -230,6 +250,28 @@ fn launch(exe: &Path, template: &str, files: &[(&str, &Path)]) -> Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn themes_are_global_and_old_settings_default_to_dark() {
+        use ThemePreference::*;
+        let mut prefs: Preferences =
+            serde_json::from_str(r#"{"projects":{"repo":{"display":{"font":"Test","size":15}}}}"#)
+                .unwrap();
+        assert_eq!(prefs.theme, Dark);
+        for mode in [Light, Dark, System] {
+            prefs.theme = mode;
+            let saved: Preferences =
+                serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+            assert_eq!(saved.theme, mode);
+            assert_eq!(saved.display_for(Some(Path::new("repo"))).size, 15);
+            assert_eq!(mode.is_dark(false), mode == Dark);
+            assert_eq!(mode.is_dark(true), mode != Light);
+        }
+        let unknown: Preferences =
+            serde_json::from_str(r#"{"theme":"future","bookmarks":["kept"]}"#).unwrap();
+        assert_eq!(unknown.theme, Dark);
+        assert_eq!(unknown.bookmarks.len(), 1);
+    }
+
     use super::*;
     #[test]
     fn tool_parameters_keep_paths_literal() {

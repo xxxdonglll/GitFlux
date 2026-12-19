@@ -5,65 +5,89 @@ mod stash;
 pub(super) mod toolbar;
 pub(super) const MENUS: [&str; 7] = ["文件", "编辑", "查看", "仓库", "操作", "工具", "帮助"];
 const KEYS: [&str; 7] = ["F", "E", "V", "R", "A", "T", "H"];
-const BAR: u32 = 0x0e459f;
 pub(super) fn menu_key(key: &str) -> Option<&'static str> {
     KEYS.iter()
         .position(|k| k.eq_ignore_ascii_case(key))
         .map(|i| MENUS[i])
 }
 impl Desktop {
-    fn menubar(&self, cx: &mut Context<Self>) -> Div {
+    fn menubar(&self, cx: &mut Context<Self>) -> component::TitleBar {
         let mut line = row()
-            .h(px(29.))
-            .px(px(9.))
+            .h_full()
             .flex_shrink_0()
-            .bg(rgb(BAR))
-            .text_color(rgb(PAPER))
+            .text_color(rgb(palette().on_fill))
             .text_size(px(12.))
-            .child(icon("git-fork", 17., PAPER))
-            .child(div().w(px(10.)));
+            .child(row().w(px(layout::MENU_START)).justify_center().child(icon(
+                "git-fork",
+                17.,
+                palette().on_fill,
+            )));
+        let blocked = self.form.is_some() || self.organizer.is_some();
         for (index, menu) in MENUS.into_iter().enumerate() {
             line = line.child(
                 row()
                     .id(menu)
+                    // Block the parent caption hitbox here, but leave the unused
+                    // portion of the bar to native dragging and double clicks.
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                     .h_full()
-                    .px(px(7.))
+                    .w(px(layout::MENU_WIDTH))
+                    .justify_center()
                     .child(format!("{menu}({})", KEYS[index]))
-                    .cursor_pointer()
-                    .when(self.menu == Some(menu), |r| r.bg(rgb(0x336abd)))
-                    .hover(|r| r.bg(rgb(0x265ca9)))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.focus.focus(w, cx);
-                        s.keys_state.clear_menu();
-                        s.menu = if s.menu == Some(menu) {
-                            None
-                        } else {
-                            Some(menu)
-                        };
-                        cx.notify();
-                    })),
+                    .when(blocked, |r| r.opacity(0.5))
+                    .when(!blocked, |r| {
+                        r.cursor_pointer()
+                            .when(self.menu == Some(menu), |r| {
+                                r.bg(rgb(palette().menu_active))
+                            })
+                            .hover(|r| r.bg(rgb(palette().menu_hover)))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.focus.focus(w, cx);
+                                s.keys_state.clear_menu();
+                                s.menu = if s.menu == Some(menu) {
+                                    None
+                                } else {
+                                    Some(menu)
+                                };
+                                cx.notify();
+                            }))
+                    }),
             );
         }
-        line
+        component::TitleBar::new()
+            .h(px(layout::TITLE))
+            .pl(px(0.))
+            .bg(rgb(palette().title))
+            .text_color(rgb(palette().on_fill))
+            .child(line)
     }
-    fn menu_popup(&self, menu: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn menu_popup(&self, menu: &'static str, w: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let menu_id = MENUS.iter().position(|m| *m == menu).unwrap_or(0);
         let mut popup = col()
             .id("menu-panel")
             .track_scroll(&self.keys_state.menu_scroll)
-            .max_h(px(456.))
+            .max_h((w.viewport_size().height - px(layout::TITLE + 4.)).min(px(456.)))
             .overflow_y_scroll()
             .absolute()
             .occlude()
-            .top(px(29.))
-            .left(px(36. + 54. * menu_id as f32))
+            .top(px(layout::TITLE))
+            .left(px(layout::MENU_START + layout::MENU_WIDTH * menu_id as f32))
             .w(px(302.))
             .p(px(4.))
-            .bg(rgb(PAPER))
+            .bg(rgb(palette().surface))
             .shadow_lg()
             .border_1()
-            .border_color(rgb(EDGE))
-            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+            .border_color(rgb(palette().border))
+            .on_mouse_down_out(cx.listener(|s, event: &MouseDownEvent, _, cx| {
+                // The bar handles switching and toggling its own menu.
+                if event.position.y < px(layout::TITLE)
+                    && event.position.x >= px(layout::MENU_START)
+                    && event.position.x
+                        < px(layout::MENU_START + layout::MENU_WIDTH * MENUS.len() as f32)
+                {
+                    return;
+                }
                 s.menu = None;
                 cx.notify()
             }));
@@ -76,18 +100,20 @@ impl Desktop {
         {
             let view = row()
                 .id(format!("menu-{}", command.id))
-                .when(self.keys_state.cursor == Some(i), |r| r.bg(rgb(0xcfe5ff)))
+                .when(self.keys_state.cursor == Some(i), |r| {
+                    r.bg(rgb(palette().menu_selection))
+                })
                 .w_full()
                 .h(px(30.))
                 .flex_shrink_0()
                 .px(px(9.))
                 .gap(px(10.))
-                .child(icon(command.icon, 15., MUTED))
+                .child(icon(command.icon, 15., palette().muted))
                 .child(ellipsis(command.label).flex_1())
                 .child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(palette().muted))
                         .child(command.shortcut.replace('-', "+").to_uppercase()),
                 );
             popup = popup.child(self.command_link(command.id, view, cx));
@@ -96,11 +122,11 @@ impl Desktop {
     }
     fn tabs_bar(&self, cx: &mut Context<Self>) -> Div {
         let mut tabs = row()
-            .h(px(27.))
+            .h(px(layout::TABS))
             .pt(px(2.))
             .px(px(6.))
             .gap(px(3.))
-            .bg(rgb(BAR))
+            .bg(rgb(palette().tabs))
             .flex_shrink_0();
         tabs = tabs.child(
             row()
@@ -109,10 +135,14 @@ impl Desktop {
                 .h_full()
                 .justify_center()
                 .rounded_t(px(4.))
-                .bg(rgb(if self.repo.is_none() { PAPER } else { 0xd7e6fa }))
+                .bg(rgb(if self.repo.is_none() {
+                    palette().surface
+                } else {
+                    palette().home_tab
+                }))
                 .cursor_pointer()
-                .hover(|r| r.bg(rgb(SOFT)))
-                .child(icon("folders", 18., BLUE))
+                .hover(|r| r.bg(rgb(palette().panel)))
+                .child(icon("folders", 18., palette().link))
                 .on_click(cx.listener(|s, _, _, cx| s.home(cx))),
         );
         let mut strip = row()
@@ -137,9 +167,21 @@ impl Desktop {
                 .gap(px(8.))
                 .rounded_t(px(4.))
                 .cursor_pointer()
-                .bg(rgb(if active { PAPER } else { 0xf0f3f7 }))
-                .hover(|r| r.bg(rgb(PAPER)))
-                .child(icon("folder-git-2", 16., if active { BLUE } else { MUTED }))
+                .bg(rgb(if active {
+                    palette().surface
+                } else {
+                    palette().inactive_tab
+                }))
+                .hover(|r| r.bg(rgb(palette().surface)))
+                .child(icon(
+                    "folder-git-2",
+                    16.,
+                    if active {
+                        palette().link
+                    } else {
+                        palette().muted
+                    },
+                ))
                 .child(ellipsis(repositories::tab_label(p, &self.prefs.tabs)).flex_1())
                 .on_mouse_down(
                     MouseButton::Right,
@@ -153,8 +195,8 @@ impl Desktop {
                         .justify_center()
                         .size(px(19.))
                         .rounded_sm()
-                        .hover(|r| r.bg(rgb(EDGE)))
-                        .child(icon("x", 13., MUTED))
+                        .hover(|r| r.bg(rgb(palette().border)))
+                        .child(icon("x", 13., palette().muted))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             cx.stop_propagation();
                             s.close_tab(&close, cx)
@@ -175,8 +217,8 @@ impl Desktop {
                 .justify_center()
                 .w(px(34.))
                 .h_full()
-                .hover(|r| r.bg(rgb(SOFT)))
-                .child(icon("plus", 17., PAPER))
+                .hover(|r| r.bg(rgb(palette().panel)))
+                .child(icon("plus", 17., palette().on_fill))
                 .on_click(cx.listener(|s, _, _, cx| s.home(cx))),
         )
     }
@@ -212,9 +254,9 @@ impl Desktop {
                         row()
                             .mt(px(18.))
                             .h(px(30.))
-                            .bg(rgb(SOFT))
+                            .bg(rgb(palette().panel))
                             .px(px(12.))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(palette().muted))
                             .child(label),
                     );
                     header = true;
@@ -229,16 +271,19 @@ impl Desktop {
                         .h(px(62.))
                         .px(px(12.))
                         .border_b_1()
-                        .border_color(rgb(EDGE))
+                        .border_color(rgb(palette().border))
                         .cursor_pointer()
-                        .hover(|r| r.bg(rgb(OVER)))
-                        .child(icon("folder-git-2", 21., BLUE))
+                        .hover(|r| r.bg(rgb(palette().hover)))
+                        .child(icon("folder-git-2", 21., palette().link))
                         .child(
                             col()
                                 .flex_1()
                                 .gap(px(3.))
                                 .child(ellipsis(repo_title(path)).font_weight(FontWeight::SEMIBOLD))
-                                .child(ellipsis(path.display().to_string()).text_color(rgb(MUTED))),
+                                .child(
+                                    ellipsis(path.display().to_string())
+                                        .text_color(rgb(palette().muted)),
+                                ),
                         )
                         .child(
                             button(
@@ -264,8 +309,8 @@ impl Desktop {
                                     .size(px(25.))
                                     .justify_center()
                                     .rounded_sm()
-                                    .hover(|r| r.bg(rgb(EDGE)))
-                                    .child(icon("x", 15., MUTED))
+                                    .hover(|r| r.bg(rgb(palette().border)))
+                                    .child(icon("x", 15., palette().muted))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         cx.stop_propagation();
                                         s.prefs.recent.retain(|p| p != &forget);
@@ -283,7 +328,7 @@ impl Desktop {
             panel = panel.child(
                 div()
                     .p(px(18.))
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(palette().muted))
                     .child("没有匹配的仓库"),
             );
         }
@@ -303,22 +348,22 @@ impl Desktop {
                             .h(px(70.))
                             .px(px(14.))
                             .border_t_1()
-                            .border_color(rgb(EDGE))
-                            .child(icon(cmd.icon, 22., BLUE))
+                            .border_color(rgb(palette().border))
+                            .child(icon(cmd.icon, 22., palette().link))
                             .child(
                                 col()
                                     .gap(px(4.))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                                    .child(div().text_color(rgb(MUTED)).child(desc)),
+                                    .child(div().text_color(rgb(palette().muted)).child(desc)),
                             )
                             .child(flex())
-                            .child(icon("chevron-right", 16., MUTED)),
+                            .child(icon("chevron-right", 16., palette().muted)),
                         cx,
                     ),
                 );
             }
         }
-        flex().w_full().bg(rgb(PAPER)).child(
+        flex().w_full().bg(rgb(palette().surface)).child(
             div()
                 .id("home-scroll")
                 .size_full()
@@ -397,7 +442,7 @@ impl Desktop {
                                     .px(px(9.))
                                     .gap(px(6.))
                                     .cursor_pointer()
-                                    .hover(|d| d.bg(rgb(OVER)))
+                                    .hover(|d| d.bg(rgb(palette().hover)))
                                     .child(icon(
                                         if hide {
                                             "chevron-right"
@@ -405,9 +450,9 @@ impl Desktop {
                                             "chevron-down"
                                         },
                                         13.,
-                                        MUTED,
+                                        palette().muted,
                                     ))
-                                    .child(icon(ico, 16., MUTED))
+                                    .child(icon(ico, 16., palette().muted))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         if !s.hidden.remove(key) {
@@ -445,7 +490,7 @@ impl Desktop {
                                             .pl(px(17. + (*level).min(6) as f32 * 12.))
                                             .gap(px(5.))
                                             .cursor_pointer()
-                                            .hover(|r| r.bg(rgb(OVER)))
+                                            .hover(|r| r.bg(rgb(palette().hover)))
                                             .child(icon(
                                                 if *collapsed {
                                                     "chevron-right"
@@ -453,9 +498,9 @@ impl Desktop {
                                                     "chevron-down"
                                                 },
                                                 13.,
-                                                MUTED,
+                                                palette().muted,
                                             ))
-                                            .child(icon("folder", 14., MUTED))
+                                            .child(icon("folder", 14., palette().muted))
                                             .child(ellipsis(name).flex_1())
                                             .on_click(cx.listener(move |s, _, _, cx| {
                                                 let names = if key == "branches" {
@@ -502,11 +547,14 @@ impl Desktop {
                             .pl(px(33. + depth.min(6) as f32 * 12.))
                             .pr(px(9.))
                             .cursor_pointer()
-                            .when(active, |r| r.bg(rgb(0xd5e6fb)).text_color(rgb(0x1058af)))
-                            .when(!active, |r| r.hover(|r| r.bg(rgb(0xe7ecf3))));
+                            .when(active, |r| {
+                                r.bg(rgb(palette().ref_active))
+                                    .text_color(rgb(palette().ref_text))
+                            })
+                            .when(!active, |r| r.hover(|r| r.bg(rgb(palette().ref_hover))));
                         if curr {
                             item = item
-                                .child(icon("check", 14., BLUE))
+                                .child(icon("check", 14., palette().link))
                                 .font_weight(FontWeight::SEMIBOLD)
                         }
                         let label = if depth == 0 {
@@ -534,11 +582,11 @@ impl Desktop {
                                 item = item.child(
                                     div()
                                         .text_size(px(11.))
-                                        .text_color(rgb(BLUE))
+                                        .text_color(rgb(palette().link))
                                         .child(format!("↑{} ↓{}", s.status.ahead, s.status.behind)),
                                 );
                             } else if !curr && !info.worktree.is_empty() {
-                                item = item.child(icon("folder", 13., MUTED));
+                                item = item.child(icon("folder", 13., palette().muted));
                             }
                         }
                         if matches!(key, "branches" | "remotes" | "tags") {
@@ -596,13 +644,13 @@ impl Desktop {
             .h_full()
             .flex_shrink_0()
             .pt(px(6.))
-            .bg(rgb(0xf5f5f5))
+            .bg(rgb(palette().chrome))
             .child(
                 row()
                     .px(px(28.))
                     .gap(px(6.))
                     .h(px(28.))
-                    .child(icon("monitor", 16., MUTED))
+                    .child(icon("monitor", 16., palette().muted))
                     .child("工作副本"),
             );
         for (id, title, page) in [
@@ -619,8 +667,11 @@ impl Desktop {
                     .pl(px(45.))
                     .pr(px(6.))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(rgb(0x268cef)).text_color(rgb(PAPER)))
-                    .when(!active, |d| d.hover(|d| d.bg(rgb(EDGE))))
+                    .when(active, |d| {
+                        d.bg(rgb(palette().nav_active))
+                            .text_color(rgb(palette().on_fill))
+                    })
+                    .when(!active, |d| d.hover(|d| d.bg(rgb(palette().border))))
                     .child(title)
                     .child(flex())
                     .when(page == Page::Files && self.status.changed_paths > 0, |d| {
@@ -650,10 +701,10 @@ impl Desktop {
         div()
             .id(("split", id as usize))
             .flex_shrink_0()
-            .bg(rgb(EDGE))
+            .bg(rgb(palette().border))
             .when(id == 2, |d| d.h(px(4.)).w_full().cursor_row_resize())
             .when(id != 2, |d| d.w(px(3.)).h_full().cursor_col_resize())
-            .hover(|d| d.bg(rgb(0x739edb)))
+            .hover(|d| d.bg(rgb(palette().splitter_hover)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -688,16 +739,28 @@ impl Desktop {
             .flex_shrink_0()
             .px(px(10.))
             .gap(px(7.))
-            .bg(rgb(if self.error { 0xffeeee } else { SOFT }))
+            .bg(rgb(if self.error {
+                palette().error_bg
+            } else {
+                palette().panel
+            }))
             .border_t_1()
-            .border_color(rgb(EDGE))
-            .text_color(rgb(if self.error { RED } else { MUTED }))
+            .border_color(rgb(palette().border))
+            .text_color(rgb(if self.error {
+                palette().danger
+            } else {
+                palette().muted
+            }))
             .text_size(px(12.))
             .cursor_pointer()
             .child(icon(
                 if self.error { "info" } else { "circle-dot" },
                 13.,
-                if self.error { RED } else { BLUE },
+                if self.error {
+                    palette().danger
+                } else {
+                    palette().link
+                },
             ))
             .child(ellipsis(note).flex_1())
             .when(transmitting, |bar| {
@@ -706,8 +769,8 @@ impl Desktop {
                         div()
                             .w(px(120.))
                             .h(px(5.))
-                            .bg(rgb(EDGE))
-                            .child(div().h_full().w(px(n as f32 * 1.2)).bg(rgb(BLUE))),
+                            .bg(rgb(palette().border))
+                            .child(div().h_full().w(px(n as f32 * 1.2)).bg(rgb(palette().link))),
                     )
                 })
                 .when(progress.cancellable && !progress.cancelled, |bar| {
@@ -716,7 +779,7 @@ impl Desktop {
                             .id("stop-transfer")
                             .cursor_pointer()
                             .px(px(8.))
-                            .text_color(rgb(BLUE))
+                            .text_color(rgb(palette().link))
                             .child("取消传输  Esc")
                             .on_click(cx.listener(|s, _, _, cx| {
                                 cx.stop_propagation();
@@ -727,7 +790,7 @@ impl Desktop {
             })
             .when_some(self.repo.as_ref().filter(|_| self.full_footer()), |d, g| {
                 d.child(ellipsis(g.path().display().to_string()).max_w(px(335.)))
-                    .child(icon("git-branch", 13., MUTED))
+                    .child(icon("git-branch", 13., palette().muted))
                     .child(ellipsis(self.status.branch.clone()).max_w(px(185.)))
             })
             .on_click(cx.listener(|s, _, _, cx| {
@@ -871,8 +934,8 @@ impl Render for Desktop {
             .track_focus(&self.focus)
             .font_family(display.font.clone())
             .text_size(px(display.size as f32))
-            .text_color(rgb(INK))
-            .bg(rgb(PAPER))
+            .text_color(rgb(palette().text))
+            .bg(rgb(palette().surface))
             .on_key_down(cx.listener(Self::keys))
             .on_mouse_up(
                 MouseButton::Left,
@@ -899,8 +962,10 @@ impl Render for Desktop {
                 match s.splitter {
                     Some(1) => s.sidebar = f32::from(e.position.x).clamp(145., 340.),
                     Some(2) => {
-                        s.history_height = (f32::from(e.position.y) - layout::HEADER)
-                            .clamp(135., (f32::from(w.viewport_size().height) - 375.).max(135.))
+                        s.history_height = (f32::from(e.position.y) - layout::HEADER).clamp(
+                            135.,
+                            (f32::from(w.viewport_size().height) - layout::RESERVED).max(135.),
+                        )
                     }
                     Some(3) => {
                         s.list_width = (f32::from(e.position.x) - s.sidebar - 3.).clamp(
@@ -929,7 +994,7 @@ impl Render for Desktop {
             ))
             .child(body)
             .when(self.full_footer(), |d| d.child(self.footer(cx)))
-            .when_some(self.menu, |r, m| r.child(self.menu_popup(m, cx)))
+            .when_some(self.menu, |r, m| r.child(self.menu_popup(m, w, cx)))
             .when_some(self.context.as_ref(), |r, m| {
                 r.child(self.context_menu(m, w, cx))
             })

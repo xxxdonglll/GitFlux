@@ -12,7 +12,7 @@ fn graph(data: Arc<git_history::Row>, width: f32, lanes: usize, merge: bool) -> 
                 (&data.bottom, mid, bounds.bottom()),
             ] {
                 for edge in segments {
-                    let color = rgb(LANES[edge.color % LANES.len()]);
+                    let color = rgb(palette().lanes[edge.color % palette().lanes.len()]);
                     if edge.a == edge.b {
                         // Most visible edges are straight. Avoid tessellating a path
                         // and resolve both ends to the same physical row boundary.
@@ -41,15 +41,15 @@ fn graph(data: Arc<git_history::Row>, width: f32, lanes: usize, merge: bool) -> 
                 Bounds::new(center - point(px(4.5), px(4.5)), size(px(9.), px(9.))),
                 px(5.),
                 if merge {
-                    rgb(PAPER)
+                    rgb(palette().surface)
                 } else {
-                    rgb(LANES[data.color % LANES.len()])
+                    rgb(palette().lanes[data.color % palette().lanes.len()])
                 },
                 px(if merge { 2.5 } else { 1. }),
                 if merge {
-                    rgb(LANES[data.color % LANES.len()])
+                    rgb(palette().lanes[data.color % palette().lanes.len()])
                 } else {
-                    rgb(PAPER)
+                    rgb(palette().surface)
                 },
                 Default::default(),
             ));
@@ -95,7 +95,7 @@ impl Desktop {
                 .h(px(ROW))
                 .w_full()
                 .justify_center()
-                .text_color(rgb(BLUE))
+                .text_color(rgb(palette().link))
                 .cursor_pointer()
                 .child(if self.reading {
                     "加载中…"
@@ -117,9 +117,10 @@ impl Desktop {
             .cursor_pointer()
             .text_size(px(12.))
             .when(selected, |d| {
-                d.bg(rgb(0x399bfb)).font_weight(FontWeight::SEMIBOLD)
+                d.bg(rgb(palette().row_active))
+                    .font_weight(FontWeight::SEMIBOLD)
             })
-            .when(!selected, |d| d.hover(|d| d.bg(rgb(OVER))))
+            .when(!selected, |d| d.hover(|d| d.bg(rgb(palette().hover))))
             .child(
                 div()
                     .w(px(width))
@@ -145,13 +146,13 @@ impl Desktop {
         let badged = refs.peek().is_some();
         for tag in refs.by_ref().take(if cols.refs > 0. { 2 } else { 1 }) {
             let tagtype = if tag.starts_with("tag: ") {
-                0x925d00
+                palette().tag
             } else if self.refs.branch_info.contains_key(tag) && tag.contains('/') {
-                0xad4055
+                palette().remote
             } else if tag.contains('/') {
-                0x397a4e
+                palette().branch
             } else {
-                0x1b61ad
+                palette().head
             };
             labels = labels.child(
                 row()
@@ -160,7 +161,7 @@ impl Desktop {
                     .rounded(px(3.))
                     .max_w(px(146.))
                     .h(px(17.))
-                    .bg(rgb(PAPER))
+                    .bg(rgb(palette().surface))
                     .border_1()
                     .border_color(rgb(tagtype))
                     .text_size(px(11.))
@@ -173,7 +174,7 @@ impl Desktop {
             );
         }
         if refs.peek().is_some() {
-            labels = labels.child(div().text_color(rgb(MUTED)).child("…"))
+            labels = labels.child(div().text_color(rgb(palette().muted)).child("…"))
         }
         if cols.refs > 0. {
             line = line.child(
@@ -183,7 +184,7 @@ impl Desktop {
                     .px(px(5.))
                     .flex_shrink_0()
                     .border_l_1()
-                    .border_color(rgb(EDGE)),
+                    .border_color(rgb(palette().border)),
             );
         } else if badged {
             msg = msg.child(labels.max_w(px(126.)))
@@ -224,7 +225,7 @@ impl Desktop {
     pub(super) fn log_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let px_height = self
             .history_height
-            .min((f32::from(w.viewport_size().height) - 375.).max(135.));
+            .min((f32::from(w.viewport_size().height) - layout::RESERVED).max(135.));
         let selected = self.timeline.selected();
         let space = f32::from(w.viewport_size().width) - self.sidebar;
         let cols = Columns::new(space, self.timeline.lanes);
@@ -237,16 +238,19 @@ impl Desktop {
             .h(px(if self.page == Page::History { 26. } else { 34. }))
             .px(px(4.))
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().border))
             .flex_shrink_0()
-            .bg(rgb(SOFT));
+            .bg(rgb(palette().panel));
         if let Some(anchor) = &self.nav.anchor {
             filters = filters
                 .child(
                     button("return-anchor", "返回原列表", false)
                         .on_click(cx.listener(|s, _, _, cx| s.leave_jump(cx))),
                 )
-                .child(ellipsis(format!("从 {} 向前追溯", &anchor[..8])).text_color(rgb(BLUE)));
+                .child(
+                    ellipsis(format!("从 {} 向前追溯", &anchor[..8]))
+                        .text_color(rgb(palette().link)),
+                );
         } else if self.page == Page::Search {
             for (i, scope) in history::SearchScope::ALL.into_iter().enumerate() {
                 filters = filters.child(
@@ -305,11 +309,11 @@ impl Desktop {
                         .h(px(27.))
                         .cursor_pointer()
                         .rounded_sm()
-                        .hover(|r| r.bg(rgb(OVER)))
+                        .hover(|r| r.bg(rgb(palette().hover)))
                         .child(icon(
                             if checked { "square-check" } else { "square" },
                             14.,
-                            BLUE,
+                            palette().link,
                         ))
                         .child(div().text_size(px(12.)).child(title))
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -342,7 +346,8 @@ impl Desktop {
                 })),
             );
             if !self.branch_filter.is_empty() && self.branch_filter != "HEAD" {
-                filters = filters.child(ellipsis(self.branch_filter.clone()).text_color(rgb(BLUE)))
+                filters = filters
+                    .child(ellipsis(self.branch_filter.clone()).text_color(rgb(palette().link)))
             }
         }
         if self.page == Page::History && self.nav.anchor.is_none() {
@@ -375,7 +380,7 @@ impl Desktop {
                 .when(space > 1130., |b| {
                     b.child(
                         ellipsis(format!("已加载 {} 条", self.timeline.rows.len()))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(palette().muted))
                             .text_size(px(12.)),
                     )
                 })
@@ -386,19 +391,19 @@ impl Desktop {
                         .justify_center()
                         .rounded_md()
                         .cursor_pointer()
-                        .hover(|r| r.bg(rgb(EDGE)))
-                        .child(icon("search", 16., MUTED))
+                        .hover(|r| r.bg(rgb(palette().border)))
+                        .child(icon("search", 16., palette().muted))
                         .on_click(cx.listener(|s, _, w, cx| s.trigger("search", w, cx))),
                 );
         }
         let headers = row()
             .h(px(20.))
-            .bg(rgb(PAPER))
+            .bg(rgb(palette().surface))
             .flex_shrink_0()
             .text_size(px(12.))
-            .text_color(rgb(MUTED))
+            .text_color(rgb(palette().muted))
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().border))
             .child(cell("图谱", width).text_center())
             .when(cols.refs > 0., |r| r.child(cell("分支 / 标签", cols.refs)))
             .child(
@@ -406,7 +411,7 @@ impl Desktop {
                     .flex_1()
                     .pl(px(9.))
                     .border_l_1()
-                    .border_color(rgb(EDGE))
+                    .border_color(rgb(palette().border))
                     .text_center()
                     .child("描述"),
             )
@@ -444,7 +449,7 @@ impl Desktop {
                     .h(px(33.))
                     .px(px(9.))
                     .flex_shrink_0()
-                    .bg(rgb(TINT))
+                    .bg(rgb(palette().tint))
                     .child(ellipsis(rules.join("   ·   ")).flex_1())
                     .child(
                         button(
@@ -482,8 +487,8 @@ impl Desktop {
                     .items_center()
                     .justify_center()
                     .gap(px(6.))
-                    .text_color(rgb(MUTED))
-                    .child(icon("git-graph", 32., 0x8b9bb0))
+                    .text_color(rgb(palette().muted))
+                    .child(icon("git-graph", 32., palette().muted))
                     .child(tip)
                     .when(!self.reading && self.page != Page::Search, |d| {
                         d.child(
@@ -513,22 +518,25 @@ impl Desktop {
                                     .w_full()
                                     .h(px(ROW))
                                     .cursor_pointer()
-                                    .bg(rgb(0xf5f9ff))
-                                    .hover(|v| v.bg(rgb(TINT)))
+                                    .bg(rgb(palette().uncommitted))
+                                    .hover(|v| v.bg(rgb(palette().tint)))
                                     .child(row().w(px(width)).pl(px(7.)).child(icon(
                                         "circle-dashed",
                                         14.,
-                                        MUTED,
+                                        palette().muted,
                                     )))
                                     .child(
                                         div()
                                             .pl(px(9.))
-                                            .text_color(rgb(BLUE))
+                                            .text_color(rgb(palette().link))
                                             .child("未提交的更改"),
                                     )
                                     .child(flex())
                                     .child(
-                                        div().pr(px(12.)).text_color(rgb(MUTED)).child("工作副本"),
+                                        div()
+                                            .pr(px(12.))
+                                            .text_color(rgb(palette().muted))
+                                            .child("工作副本"),
                                     )
                                     .on_click(cx.listener(|s, _, w, cx| s.trigger("commit", w, cx)))
                             } else {
@@ -558,7 +566,7 @@ impl Desktop {
                         .h(px(34.))
                         .flex_shrink_0()
                         .px(px(10.))
-                        .bg(rgb(TINT))
+                        .bg(rgb(palette().tint))
                         .child(ellipsis(format!("{} → {}", &base[..8], &c.id[..8])).flex_1())
                         .child(
                             button("swap", "反向", false)
@@ -589,7 +597,7 @@ impl Desktop {
                             .flex_shrink_0()
                             .gap(px(5.))
                             .px(px(6.))
-                            .bg(rgb(TINT))
+                            .bg(rgb(palette().tint))
                             .child(ellipsis(format!("基准 {}", &base[..8])).flex_1())
                             .when(diff, |b| {
                                 b.child(
@@ -630,14 +638,14 @@ impl Desktop {
                                 .child(
                                     ellipsis(c.id.clone())
                                         .font_family("Consolas")
-                                        .text_color(rgb(BLUE))
+                                        .text_color(rgb(palette().link))
                                         .flex_1(),
                                 )
                                 .child(
                                     row()
                                         .id("copy-id")
                                         .cursor_pointer()
-                                        .child(icon("copy", 13., MUTED))
+                                        .child(icon("copy", 13., palette().muted))
                                         .on_click(
                                             cx.listener(|s, _, w, cx| s.trigger("copy", w, cx)),
                                         ),
@@ -678,7 +686,10 @@ impl Desktop {
                             d.child(ellipsis(format!("提交者  {}", self.details.committer)))
                         })
                         .when(!c.refs.is_empty(), |d| {
-                            d.child(ellipsis(format!("引用  {}", c.refs)).text_color(rgb(BLUE)))
+                            d.child(
+                                ellipsis(format!("引用  {}", c.refs))
+                                    .text_color(rgb(palette().link)),
+                            )
                         })
                         .child(
                             div()

@@ -1,12 +1,12 @@
 # GitFlux
 
-用 Rust、GPUI 0.3.0 和 GPUI Kit 1.0.0 开发的 Git 桌面客户端。首版面向 Windows x64。界面以 Sourcetree for Windows 3.4.33 简体中文版为参照，当前为 **0.13.0 本地开发预览**。
+用 Rust、GPUI 0.3.0 和 GPUI Kit 1.0.0 开发的 Git 桌面客户端。首版面向 Windows x64。界面以 Sourcetree for Windows 3.4.33 简体中文版为参照，当前为 **0.13.1 本地开发预览**。
 
-拉取遇到分叉时可以先预览本地独有提交，再备份并变基。历史详情区分作者和提交者，中文输入在缩放切换时保留组合文本。本机七项性能目标通过，滚动按平均实际显示至少 60 FPS 和帧间停顿验收。详见[功能与验证记录](docs/parity/v0130.md)、[操作说明](packaging/windows/START.md)和[性能对照](docs/performance/v0130/README.md)。
+默认使用深色主题。按 Ctrl+, 打开「外观与差异」，可预览浅色、深色或跟随系统。保存后所有仓库共用所选主题，取消或按 Esc 恢复。窗口菜单和标题栏合并为一行，拖动菜单右侧的空白区可移动窗口，双击可最大化或还原。详见[功能与验证记录](docs/parity/v0131.md)、[操作说明](packaging/windows/START.md)和[性能复测](docs/performance/v0131/README.md)。
 
 ## 启动
 
-本机可直接运行 `dist\GitFlux\GitFlux.exe`，也可以解压 `dist\GitFlux-0.13.0-preview-win-x64.zip` 后启动。预览包未签名，使用已安装的 Git for Windows。首次打开可以选择「添加」「创建」或「克隆」。应用会恢复标签顺序，启动时只加载上次活动仓库。打开仓库前请确认其来源可信，Git 操作可能触发本机配置、过滤器、钩子与凭据助手。
+本机可直接运行 `dist\GitFlux\GitFlux.exe`，也可以解压 `dist\GitFlux-0.13.1-preview-win-x64.zip` 后启动。预览包未签名，使用已安装的 Git for Windows。首次打开可以选择「添加」「创建」或「克隆」。应用会恢复标签顺序，启动时只加载上次活动仓库。打开仓库前请确认其来源可信，Git 操作可能触发本机配置、过滤器、钩子与凭据助手。
 
 下面的命令在项目根目录执行。示例仓库位于忽略目录，包含合并历史、已暂存文件、两处未暂存的文本修改和两个未跟踪文件。它可以用于练习真实 Git 操作。
 
@@ -75,8 +75,8 @@ cargo run --release --locked -p gitflux --features diagnostics -- .
 
 ## 实现与限制
 
-- [开发手册](docs/README.md) 和 [后续开发计划](docs/milestones.md) 记录按 GitHub Desktop 日常流程精简后的范围和版本顺序。[预览版覆盖清单](docs/parity/v0130.md) 记录 0.13.0 的验证结果。
+- [开发手册](docs/README.md) 和 [后续开发计划](docs/milestones.md) 记录按 GitHub Desktop 日常流程精简后的范围和版本顺序。[预览版覆盖清单](docs/parity/v0131.md) 记录 0.13.1 的验证结果。
 - [工程结构](docs/architecture/README.md) 和 [扩展示例](docs/extensions/README.md) 说明 18 个 Cargo 包的职责和内置模块接入方法。Git 引擎和扩展接口不依赖 GPUI。
-- [性能基准](docs/performance/v0130/README.md) 提供测试命令、原始数据和计时边界。本版处在 M11 回归阶段，完整验收仍有待办项。
+- [性能基准](docs/performance/v0131/README.md) 提供测试命令、原始数据和计时边界。本版处在 M11 回归阶段，完整验收仍有待办项。
 - 当前只支持 Git 工作树。普通文本按 UTF-8 预览，单文件补丁限 2 MiB 和 3 万行。支持处理末行无换行符的差异。按行或区块处理已暂存重命名和可执行权限变化时只改变文本内容。纯改名、纯权限变化及特殊文件请按整个文件操作。区块栏按每页六项显示。
 - GitHub.com、GitHub Enterprise 和其他远端均按 URL 克隆，通过系统 Git 使用 HTTPS 或 SSH 同步。GitFlux 不管理托管平台账户。后续计划包括保留功能回归、性能验收、安装签名与升级验证。简体中文布局尚未逐屏完成高 DPI 对照。

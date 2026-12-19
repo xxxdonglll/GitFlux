@@ -46,12 +46,12 @@ impl Desktop {
                 },
             )))
         }
-        let hint = |t: &'static str| div().text_color(rgb(MUTED)).child(t);
+        let hint = |t: &'static str| div().text_color(rgb(palette().muted)).child(t);
         let mut body = col().gap(px(10.)).py(px(10.));
         match o.tab {
             Panel::Git => {
                 body=body.child(Self::setting_row(form,GitPath,"Git 程序",cx))
-                    .child(div().text_color(rgb(MUTED)).child(form.prompt.clone()))
+                    .child(div().text_color(rgb(palette().muted)).child(form.prompt.clone()))
                     .child(hint("修改提交姓名和邮箱请先保存选项，再从「工具」选择「当前仓库提交身份」或「全局 Git 提交身份」。仅在打开仓库后可用。"));
             }
             Panel::Display => {
@@ -74,9 +74,25 @@ impl Desktop {
                         }),
                     ))
                 }
-                body=body.child(scope).child(hint("选择全局默认并保存将移除当前仓库的外观覆盖。默认页面在下次打开仓库时生效。"))
-                    .child(Self::setting_row(form,if o.local{RepoFont}else{Font},"界面字体",cx))
-                    .child(Self::setting_row(form,if o.local{RepoSize}else{Size},"字号  11–16",cx));
+                body = body
+                    .child(self.theme_picker(cx))
+                    .child(divider())
+                    .child(scope)
+                    .child(hint(
+                        "下方设置可按仓库保存。切回全局默认会清除当前仓库的独立设置。",
+                    ))
+                    .child(Self::setting_row(
+                        form,
+                        if o.local { RepoFont } else { Font },
+                        "界面字体",
+                        cx,
+                    ))
+                    .child(Self::setting_row(
+                        form,
+                        if o.local { RepoSize } else { Size },
+                        "字号  11–16",
+                        cx,
+                    ));
                 for (label, a, b, chosen, mode) in [
                     ("差异显示", "统一", "并排", d.split, true),
                     ("默认页面", "历史记录", "文件状态", d.files, false),
@@ -136,6 +152,7 @@ impl Desktop {
             .justify_end()
             .child(
                 button("cancel", "取消", false).on_click(cx.listener(|s, _, w, cx| {
+                    s.cancel_theme_preview(cx);
                     s.form = None;
                     s.focus.focus(w, cx);
                     cx.notify()
@@ -150,7 +167,7 @@ impl Desktop {
             .p(px(20.))
             .gap(px(10.))
             .rounded(px(6.))
-            .bg(rgb(PAPER))
+            .bg(rgb(palette().surface))
             .shadow_lg()
             .child(
                 div()
@@ -171,7 +188,7 @@ impl Desktop {
                         .id("settings-error")
                         .max_h(px(48.))
                         .overflow_y_scroll()
-                        .text_color(rgb(0xb42318))
+                        .text_color(rgb(palette().danger))
                         .child(o.error.clone()),
                 )
             })
@@ -179,9 +196,10 @@ impl Desktop {
         row()
             .absolute()
             .inset_0()
+            .top(px(layout::TITLE))
             .occlude()
             .justify_center()
-            .bg(rgba(0x15274452))
+            .bg(rgba(palette().scrim))
             .child(panel)
     }
 }

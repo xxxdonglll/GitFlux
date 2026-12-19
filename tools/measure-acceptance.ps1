@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [ValidateRange(1,120)][int]$Rounds=30,
     [string]$PresentMon,
+    [ValidateSet('dark','light','system')][string]$Theme,
     [switch]$RepeatViews,
     [ValidateSet('latency','diff','scroll','memory','all')][string]$Test='all'
 )
@@ -57,6 +58,7 @@ function Invoke-DesktopProbe([string]$Scenario,[int]$Run){
     $sample=switch($Scenario){'diff'{'daily'} 'memory'{'large'} 'scroll'{'million'} default{$Scenario}}
     $env:GITFLUX_CASE=$Scenario
     $env:GITFLUX_HOME=(New-Item -ItemType Directory -Path "$qa/$Scenario-$Run").FullName
+    if($Theme){@{theme=$Theme}|ConvertTo-Json|Set-Content -LiteralPath "$env:GITFLUX_HOME/settings.json"}
     $flags=@("$root\target\examples\$sample")
     if($Scenario -in 'diff','large'){$flags+='--files'}
     $finish=switch($Scenario){

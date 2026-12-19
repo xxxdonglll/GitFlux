@@ -3,6 +3,8 @@
 0.3.0 之后保留已有能力，新增功能以 [GitHub Desktop](https://docs.github.com/zh/desktop) 的日常流程为参照。保留功能沿用 Sourcetree for Windows 3.4.33 简体中文版的默认布局。首发 Windows，保留跨平台边界。用户数据和项目仓库不属于安装包。
 
 - [当前预览版与开发入口](../README.md)
+- [0.13.1 全局主题与一体化标题栏](parity/v0131.md)
+- [0.13.1 七项复测与深浅主题滚动对照](performance/v0131/README.md)
 - [0.13.0 拉取变基保护、键盘与中文输入回归](parity/v0130.md)
 - [0.13.0 七项性能验收和双版本对照](performance/v0130/README.md)
 - [0.12.0 简体中文布局、键盘与缩放回归](parity/v0120.md)

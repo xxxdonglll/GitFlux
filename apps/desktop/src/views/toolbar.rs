@@ -73,18 +73,18 @@ impl Desktop {
         cached.1.clone().cached(
             StyleRefinement::default()
                 .w_full()
-                .h(px(60.))
+                .h(px(layout::TOOLBAR))
                 .flex_shrink_0(),
         )
     }
     fn toolbar(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         let mut bar = row()
             .w(width)
-            .h(px(60.))
+            .h(px(layout::TOOLBAR))
             .px(px(6.))
-            .bg(rgb(0xf5f5f5))
+            .bg(rgb(palette().chrome))
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().border))
             .flex_shrink_0();
         for &id in self.toolbar_ids() {
             match id {
@@ -128,9 +128,9 @@ impl Desktop {
                     c.icon,
                     20.,
                     if matches!(id, "terminal" | "explorer" | "settings" | "remote") {
-                        MUTED
+                        palette().muted
                     } else {
-                        BLUE
+                        palette().link
                     },
                 ))
                 .child(div().text_size(px(12.)).child(label))
@@ -140,8 +140,8 @@ impl Desktop {
                             .absolute()
                             .top(px(1.))
                             .right_0()
-                            .bg(rgb(BLUE))
-                            .text_color(rgb(PAPER))
+                            .bg(rgb(palette().primary))
+                            .text_color(rgb(palette().on_fill))
                             .rounded_full()
                             .px(px(4.))
                             .text_size(px(10.))

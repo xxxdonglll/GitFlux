@@ -8,11 +8,11 @@ fn badge(code: char) -> Div {
         .rounded(px(3.))
         .justify_center()
         .bg(rgb(workspace::status_color(code)))
-        .text_color(rgb(PAPER))
+        .text_color(rgb(palette().on_fill))
         .text_size(px(11.))
         .font_weight(FontWeight::BOLD);
     if code == 'M' {
-        b.child(icon("pencil", 11., PAPER))
+        b.child(icon("pencil", 11., palette().on_fill))
     } else {
         b.child(code.to_string())
     }
@@ -90,7 +90,7 @@ impl Desktop {
                                             .gap(px(5.))
                                             .pl(px(8. + (*depth).min(10) as f32 * 14.))
                                             .cursor_pointer()
-                                            .hover(|r| r.bg(rgb(OVER)))
+                                            .hover(|r| r.bg(rgb(palette().hover)))
                                             .child(icon(
                                                 if *closed {
                                                     "chevron-right"
@@ -98,12 +98,12 @@ impl Desktop {
                                                     "chevron-down"
                                                 },
                                                 13.,
-                                                MUTED,
+                                                palette().muted,
                                             ))
                                             .child(icon(
                                                 if *closed { "folder" } else { "folder-open" },
                                                 15.,
-                                                0xba7a1a,
+                                                palette().folder,
                                             ))
                                             .child(
                                                 ellipsis(workspace::leaf(path).to_string())
@@ -147,9 +147,11 @@ impl Desktop {
                             .pl(px(10. + depth.min(10) as f32 * 14.))
                             .cursor_pointer()
                             .when(selected, |d| {
-                                d.bg(rgb(0xcce9f7)).border_1().border_color(rgb(0x3cb1e6))
+                                d.bg(rgb(palette().file_active))
+                                    .border_1()
+                                    .border_color(rgb(palette().focus))
                             })
-                            .when(!selected, |d| d.hover(|d| d.bg(rgb(OVER))))
+                            .when(!selected, |d| d.hover(|d| d.bg(rgb(palette().hover))))
                             .child(badge(f.code))
                             .child(
                                 ellipsis(if layout != workspace::FileLayout::Single {
@@ -166,10 +168,10 @@ impl Desktop {
                                 ellipsis(parent.to_owned())
                                     .flex_1()
                                     .border_l_1()
-                                    .border_color(rgb(EDGE))
+                                    .border_color(rgb(palette().border))
                                     .pl(px(6.))
                                     .text_size(px(12.))
-                                    .text_color(rgb(MUTED)),
+                                    .text_color(rgb(palette().muted)),
                             );
                         }
                         if side != Side::Commit {
@@ -178,14 +180,14 @@ impl Desktop {
                                 row()
                                     .id((if side == Side::Index { "-" } else { "+" }, i))
                                     .size(px(17.))
-                                    .bg(rgb(0xeeeeee))
+                                    .bg(rgb(palette().raised))
                                     .rounded_sm()
                                     .justify_center()
-                                    .hover(|d| d.bg(rgb(PAPER)))
+                                    .hover(|d| d.bg(rgb(palette().surface)))
                                     .child(icon(
                                         if side == Side::Index { "minus" } else { "plus" },
                                         15.,
-                                        BLUE,
+                                        palette().link,
                                     ))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         cx.stop_propagation();
@@ -248,9 +250,9 @@ impl Desktop {
             .px(px(6.))
             .h(px(30.))
             .gap(px(7.))
-            .bg(rgb(SOFT))
+            .bg(rgb(palette().panel))
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().border))
             .child(badge(f.code))
             .child(
                 ellipsis(if let Some(old) = &f.old_path {
@@ -269,12 +271,12 @@ impl Desktop {
                     .flex_shrink_0()
                     .child(
                         div()
-                            .text_color(rgb(0x168454))
+                            .text_color(rgb(palette().success))
                             .child(format!("+{}", self.patch_info.added)),
                     )
                     .child(
                         div()
-                            .text_color(rgb(RED))
+                            .text_color(rgb(palette().danger))
                             .child(format!("−{}", self.patch_info.deleted)),
                     ),
             );
@@ -307,15 +309,17 @@ impl Desktop {
                                     .w_full()
                                     .text_size(px(12.))
                                     .cursor_pointer()
-                                    .hover(|r| r.bg(rgb(TINT)))
+                                    .hover(|r| r.bg(rgb(palette().tint)))
                                     .child(
                                         cell(&oid[..8], 82.)
                                             .font_family("Consolas")
-                                            .text_color(rgb(BLUE)),
+                                            .text_color(rgb(palette().link)),
                                     )
-                                    .child(cell(&l.author, 102.).text_color(rgb(MUTED)))
+                                    .child(cell(&l.author, 102.).text_color(rgb(palette().muted)))
                                     .when(wide, |r| {
-                                        r.child(cell(&l.summary, 152.).text_color(rgb(MUTED)))
+                                        r.child(
+                                            cell(&l.summary, 152.).text_color(rgb(palette().muted)),
+                                        )
                                     })
                                     .child(
                                         cell(
@@ -326,7 +330,7 @@ impl Desktop {
                                             },
                                             82.,
                                         )
-                                        .text_color(rgb(MUTED)),
+                                        .text_color(rgb(palette().muted)),
                                     )
                                     .child(
                                         ellipsis(l.text.clone()).font_family("Consolas").flex_1(),
@@ -346,7 +350,7 @@ impl Desktop {
                 row()
                     .px(px(10.))
                     .h(px(28.))
-                    .bg(rgb(SOFT))
+                    .bg(rgb(palette().panel))
                     .child("行号 ← 原行号 · 单击定位原提交及文件"),
             );
             return view.child(
@@ -454,7 +458,7 @@ impl Desktop {
             col()
                 .flex_shrink_0()
                 .child(top)
-                .child(controls.h(px(36.)).px(px(6.)).bg(rgb(SOFT)))
+                .child(controls.h(px(36.)).px(px(6.)).bg(rgb(palette().panel)))
         } else {
             top.child(controls)
         };
@@ -467,7 +471,7 @@ impl Desktop {
                 flex().child(
                     div()
                         .p(px(18.))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(palette().muted))
                         .child(self.summary.clone()),
                 ),
             );
@@ -489,11 +493,11 @@ impl Desktop {
                 .px(px(10.))
                 .gap(px(6.))
                 .h(px(37.))
-                .bg(rgb(0xf1f6fb))
+                .bg(rgb(palette().hunk))
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(palette().muted))
                         .text_size(px(12.))
                         .child(if index {
                             "取消暂存区块"
@@ -578,7 +582,7 @@ impl Desktop {
                     div()
                         .flex_shrink_0()
                         .text_size(px(12.))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(palette().muted))
                         .child("按行或区块仅处理内容，保留文件名和权限"),
                 );
             }
@@ -587,7 +591,7 @@ impl Desktop {
                     div()
                         .flex_shrink_0()
                         .text_size(px(12.))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(palette().muted))
                         .child("末行无换行符，替换时请同时选中两侧"),
                 );
             }
@@ -637,11 +641,11 @@ impl Desktop {
                     .h(px(27.))
                     .px(px(5.))
                     .gap(px(5.))
-                    .bg(rgb(SOFT))
+                    .bg(rgb(palette().panel))
                     .child(
                         ellipsis(label)
                             .text_size(px(11.))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(palette().muted))
                             .flex_1(),
                     )
                     .child(
@@ -702,9 +706,9 @@ impl Desktop {
             .flex_shrink_0()
             .px(px(10.))
             .gap(px(7.))
-            .bg(rgb(SOFT))
+            .bg(rgb(palette().panel))
             .border_b_1()
-            .border_color(rgb(EDGE));
+            .border_color(rgb(palette().border));
         for (id, label, action) in [
             (
                 "status-filter",
@@ -726,7 +730,7 @@ impl Desktop {
                 button(id, label, false)
                     .h(px(24.))
                     .px(px(8.))
-                    .child(icon("chevron-down", 13., MUTED))
+                    .child(icon("chevron-down", 13., palette().muted))
                     .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                         s.popup(action.clone(), e.position(), cx)
                     })),
@@ -790,9 +794,9 @@ impl Desktop {
                         .px(px(10.))
                         .flex_shrink_0()
                         .h(px(30.))
-                        .bg(rgb(SOFT))
+                        .bg(rgb(palette().panel))
                         .border_b_1()
-                        .border_color(rgb(EDGE))
+                        .border_color(rgb(palette().border))
                         .child(
                             ellipsis(format!(
                                 "{}  ({count} 文件)",
@@ -894,7 +898,7 @@ impl Desktop {
                 .pt(px(11.))
                 .pb(px(8.))
                 .gap(px(4.))
-                .bg(rgb(SOFT))
+                .bg(rgb(palette().panel))
                 .child(
                     row()
                         .gap(px(7.))
@@ -903,8 +907,8 @@ impl Desktop {
                             row()
                                 .size(px(23.))
                                 .justify_center()
-                                .bg(rgb(0xd4d4d4))
-                                .child(icon("user", 19., PAPER)),
+                                .bg(rgb(palette().avatar))
+                                .child(icon("user", 19., palette().on_fill)),
                         )
                         .child(
                             ellipsis(self.author_line.clone().unwrap_or_default())
@@ -944,7 +948,7 @@ impl Desktop {
                                         "square"
                                     },
                                     15.,
-                                    BLUE,
+                                    palette().link,
                                 ))
                                 .child("修改最后一次提交")
                                 .when(self.status.head.is_none() || self.busy, |r| r.opacity(0.5))
@@ -953,7 +957,11 @@ impl Desktop {
                         .child(
                             ellipsis(format!("{scope} · 提交至 {}", self.status.branch))
                                 .flex_1()
-                                .text_color(rgb(if alert { 0x955310 } else { MUTED })),
+                                .text_color(rgb(if alert {
+                                    palette().warning
+                                } else {
+                                    palette().muted
+                                })),
                         )
                         .child(
                             button("commit-button", "提交", true)

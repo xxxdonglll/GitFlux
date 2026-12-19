@@ -137,6 +137,7 @@ impl Desktop {
         }
         if let Some(form) = &self.form {
             if key == "escape" {
+                self.cancel_theme_preview(cx);
                 self.cancel_sync_dialog();
                 self.form = None;
                 self.active_panel = None;

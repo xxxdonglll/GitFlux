@@ -109,9 +109,9 @@ impl Desktop {
             .gap(px(9.))
             .px(px(11.))
             .py(px(10.))
-            .bg(rgb(0xfff7df))
+            .bg(rgb(palette().warning_bg))
             .flex_shrink_0()
-            .child(div().text_color(rgb(0x805117)).child(hint));
+            .child(div().text_color(rgb(palette().warning)).child(hint));
         let mut buttons = row().gap(px(5.)).flex_wrap();
         for (key, title) in [
             ("ours", format!("采用{}…", side_text(file, 1, labels[0]))),
@@ -147,7 +147,7 @@ impl Desktop {
             .h(px(40.))
             .px(px(10.))
             .gap(px(7.))
-            .bg(rgb(0xfff2cf))
+            .bg(rgb(palette().warning_panel))
             .child(ellipsis(format!("{label}{progress}   ·   {unresolved} 个冲突待解决")).flex_1());
         if unresolved > 0 {
             strip = strip.child(

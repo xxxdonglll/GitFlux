@@ -2,10 +2,16 @@
 //! through temporary resizes and snap splitter positions to physical pixels.
 pub const MIN: [f32; 2] = [820., 480.];
 pub const FILE_ROW: f32 = 24.;
-pub const HEADER: f32 = 116.;
+pub const TITLE: f32 = 34.;
+pub const TABS: f32 = 27.;
+pub const TOOLBAR: f32 = 60.;
+pub const HEADER: f32 = TITLE + TABS + TOOLBAR;
+pub const RESERVED: f32 = HEADER + 259.;
+pub const MENU_START: f32 = 36.;
+pub const MENU_WIDTH: f32 = 56.;
 pub const DEFAULT: [f32; 3] = [210., 492., 354.];
 
-/// Reserve room for the native title bar and resize borders. Input is the
+/// Allow for resize borders and desktop margins. Input is the
 /// visible work area in logical pixels (already adjusted by GPUI for DPI).
 pub fn initial_size(area: Option<[f32; 2]>, compact: bool) -> [f32; 2] {
     let max = if compact { [960., 650.] } else { [1200., 800.] };
@@ -32,7 +38,7 @@ pub fn fit(size: [f32; 2], dpi: f32, desired: [f32; 3]) -> [f32; 3] {
     let [s, l, h] = preferences(Some(desired));
     let sidebar = s.min((width - 666.).clamp(145., 340.));
     let list = l.min((width - sidebar - 348.).max(228.));
-    let history = h.min((height - 375.).max(135.));
+    let history = h.min((height - RESERVED).max(135.));
     [snap(sidebar), snap(list), snap(history)]
 }
 

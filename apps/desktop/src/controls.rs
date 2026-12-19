@@ -583,7 +583,7 @@ impl Desktop {
             .w(px(480.))
             .gap(px(14.))
             .rounded(px(6.))
-            .bg(rgb(PAPER))
+            .bg(rgb(palette().surface))
             .shadow_lg()
             .p(px(22.))
             .child(
@@ -594,7 +594,7 @@ impl Desktop {
             )
             .child(
                 div()
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(palette().muted))
                     .id("modal-prompt")
                     .max_h(px(305.))
                     .overflow_y_scroll()
@@ -632,7 +632,7 @@ impl Desktop {
                     button("cancel", "取消", false)
                         .when(
                             form.id == "sync-diverged" && self.keys_state.integration == Some(2),
-                            |b| b.border_2().border_color(rgb(INK)),
+                            |b| b.border_2().border_color(rgb(palette().text)),
                         )
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.cancel_sync_dialog();
@@ -647,7 +647,7 @@ impl Desktop {
                 r.child(
                     button("merge-upstream", "合并", false)
                         .when(self.keys_state.integration == Some(0), |b| {
-                            b.border_2().border_color(rgb(INK))
+                            b.border_2().border_color(rgb(palette().text))
                         })
                         .on_click(
                             cx.listener(|s, _, w, cx| s.integrate_pull(Integration::Merge, w, cx)),
@@ -656,7 +656,7 @@ impl Desktop {
                 .child(
                     button("rebase-upstream", "预览变基…", false)
                         .when(self.keys_state.integration == Some(1), |b| {
-                            b.border_2().border_color(rgb(INK))
+                            b.border_2().border_color(rgb(palette().text))
                         })
                         .on_click(cx.listener(|s, _, w, cx| s.preview_pull(w, cx))),
                 )
@@ -681,7 +681,7 @@ impl Desktop {
                 r.child(
                     button("accept", label, true)
                         .when(self.keys_state.confirm, |b| {
-                            b.border_2().border_color(rgb(INK))
+                            b.border_2().border_color(rgb(palette().text))
                         })
                         .on_click(cx.listener(|s, _, w, cx| s.accept(w, cx))),
                 )
@@ -689,9 +689,10 @@ impl Desktop {
         row()
             .absolute()
             .inset_0()
+            .top(px(layout::TITLE))
             .occlude()
             .justify_center()
-            .bg(rgba(0x15274452))
+            .bg(rgba(palette().scrim))
             .child(body.child(footer))
     }
     pub fn action_available(&self, id: &str) -> bool {
@@ -752,12 +753,22 @@ impl Desktop {
             return view.opacity(0.42);
         }
         view.cursor_pointer()
-            .hover(|v| v.bg(rgb(TINT)))
+            .hover(|v| v.bg(rgb(palette().tint)))
             .on_click(cx.listener(move |s, _, w, cx| s.trigger(id, w, cx)))
     }
     pub fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         if self.composing(w, cx) {
+            return;
+        }
+        if self.form.as_ref().is_some_and(|f| f.id == "settings")
+            && self.options.tab == ::settings::Page::Display
+            && self.focus.is_focused(w)
+            && k.modifiers == Modifiers::default()
+            && matches!(k.key.as_str(), "left" | "right")
+        {
+            self.cycle_theme(k.key == "left", cx);
+            cx.stop_propagation();
             return;
         }
         if self.overlay_key(e, w, cx) {
@@ -779,6 +790,7 @@ impl Desktop {
                 self.nav.paused = true;
                 self.info("历史读取已取消，可按 F5 重试");
             }
+            self.cancel_theme_preview(cx);
             self.context = None;
             self.organizer = None;
             self.form = None;

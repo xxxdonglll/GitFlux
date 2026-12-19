@@ -1,5 +1,5 @@
 # Run in a dedicated pwsh process. This script creates a disposable fixture and home.
-param([Parameter(Mandatory)][string]$Executable)
+param([Parameter(Mandatory)][string]$Executable,[ValidateSet('dark','light','system')][string]$Theme)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $qa=(New-Item -ItemType Directory -Path (Join-Path $root ("target\layout-"+[guid]::NewGuid()))).FullName
@@ -17,6 +17,7 @@ try{
 $env:GITFLUX_TIMINGS='1'
 foreach($case in 'ime','files','history','select-file','search','options','display','tools','sync-options','compact','home','small'){
     $env:GITFLUX_HOME=(New-Item -ItemType Directory -Path (Join-Path $qa $case)).FullName
+    if($Theme){@{theme=$Theme}|ConvertTo-Json|Set-Content -LiteralPath "$env:GITFLUX_HOME/settings.json"}
     $env:GITFLUX_CASE=$case
     $scale=$case -in 'files','history','ime'
     $env:GITFLUX_DPI_TEST=if($scale){'1'}else{$null}

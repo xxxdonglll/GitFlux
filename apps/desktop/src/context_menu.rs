@@ -236,9 +236,9 @@ impl Desktop {
             )
             .w(px(226.))
             .p(px(4.))
-            .bg(rgb(PAPER))
+            .bg(rgb(palette().surface))
             .border_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(palette().border))
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                 s.context = None;
@@ -266,13 +266,17 @@ impl Desktop {
             menu = menu.child(
                 row()
                     .id(("context-entry", i))
-                    .when(checked, |r| r.bg(rgb(TINT)).text_color(rgb(BLUE)))
-                    .when(self.keys_state.cursor == Some(i), |r| r.bg(rgb(0xcfe5ff)))
+                    .when(checked, |r| {
+                        r.bg(rgb(palette().tint)).text_color(rgb(palette().link))
+                    })
+                    .when(self.keys_state.cursor == Some(i), |r| {
+                        r.bg(rgb(palette().menu_selection))
+                    })
                     .w_full()
                     .h(px(30.))
                     .px(px(12.))
                     .cursor_pointer()
-                    .hover(|r| r.bg(rgb(TINT)))
+                    .hover(|r| r.bg(rgb(palette().tint)))
                     .child(label)
                     .on_click(cx.listener(move |s, _, w, cx| s.activate_context(i, w, cx))),
             )

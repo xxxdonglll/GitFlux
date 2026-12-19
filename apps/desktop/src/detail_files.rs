@@ -113,7 +113,7 @@ impl Desktop {
             .h(px(26.))
             .w_full()
             .flex_shrink_0()
-            .bg(rgb(SOFT))
+            .bg(rgb(palette().panel))
             .px(px(4.))
             .gap(px(6.))
             .child(
@@ -121,7 +121,7 @@ impl Desktop {
                     .h(px(22.))
                     .text_size(px(12.))
                     .px(px(5.))
-                    .child(icon("arrow-down-up", 13., MUTED))
+                    .child(icon("arrow-down-up", 13., palette().muted))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         let i = Order::ALL
                             .iter()

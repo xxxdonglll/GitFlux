@@ -61,8 +61,8 @@ impl Desktop {
             .flex_shrink_0()
             .px(px(12.))
             .gap(px(8.))
-            .bg(rgb(SOFT))
-            .child(icon("archive", 17., BLUE))
+            .bg(rgb(palette().panel))
+            .child(icon("archive", 17., palette().link))
             .child(
                 ellipsis(entry.label.clone())
                     .font_weight(FontWeight::SEMIBOLD)
@@ -72,7 +72,7 @@ impl Desktop {
             let target = entry.clone();
             tools = tools.child(
                 button(id, label, id == "apply")
-                    .when(id == "drop", |b| b.text_color(rgb(RED)))
+                    .when(id == "drop", |b| b.text_color(rgb(palette().danger)))
                     .when(self.busy, |b| b.opacity(0.45))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if !s.busy {
@@ -90,12 +90,12 @@ impl Desktop {
                 row()
                     .px(px(12.))
                     .h(px(37.))
-                    .bg(rgb(SOFT))
+                    .bg(rgb(palette().panel))
                     .flex_shrink_0()
                     .child(
                         ellipsis(format!("{}  ·  {}", entry.selector(), &entry.oid[..8]))
                             .flex_1()
-                            .text_color(rgb(MUTED)),
+                            .text_color(rgb(palette().muted)),
                     )
                     .child(format!("{} 个文件", self.details.files.len())),
             )

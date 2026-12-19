@@ -315,8 +315,8 @@ impl Desktop {
             choices = choices.child(
                 row()
                     .id(format!("choose-remote-{name}"))
-                    .bg(rgb(TINT))
-                    .text_color(rgb(BLUE))
+                    .bg(rgb(palette().tint))
+                    .text_color(rgb(palette().link))
                     .px(px(7.))
                     .py(px(3.))
                     .rounded(px(4.))

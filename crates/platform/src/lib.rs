@@ -11,6 +11,7 @@ use std::{
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub theme: ThemePreference,
     pub display: Display,
     pub projects: std::collections::BTreeMap<PathBuf, Project>,
     pub tools: Tools,

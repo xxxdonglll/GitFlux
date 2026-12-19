@@ -123,6 +123,7 @@ impl Desktop {
             Ok(d)
         };
         let mut p = self.prefs.clone();
+        p.theme = self.appearance.choice;
         p.git = value(GitPath).into();
         p.display = display(0, Font, Size)?;
         p.tools = native::Tools {
@@ -178,6 +179,8 @@ impl Desktop {
         let repo = self.repo.clone();
         let git = self.prefs.git.clone();
         let tools_changed = prefs.tools != self.prefs.tools;
+        let root = self.repo.as_ref().map(Repository::path);
+        let display_changed = prefs.display_for(root) != self.prefs.display_for(root);
         self.busy = true;
         self.info("正在验证选项…");
         engine::worker(
@@ -225,6 +228,7 @@ impl Desktop {
                     current.git = prefs.git;
                     current.projects = prefs.projects;
                     current.tools = prefs.tools;
+                    current.theme = prefs.theme;
                     current.display = prefs.display;
                     current.save()?;
                     s.prefs = current;
@@ -237,7 +241,10 @@ impl Desktop {
                         s.fail("选项未保存")
                     }
                     Ok(report) => {
-                        s.apply_display(cx);
+                        if display_changed {
+                            s.apply_display(cx);
+                        }
+                        timings::mark("settings_saved");
                         s.schedule_auto(cx);
                         if let Some(info) = report {
                             s.info(info.replace('\n', " · "));

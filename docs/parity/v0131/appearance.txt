@@ -1,0 +1,5 @@
+Verified menu, drag region, top edge, minimize, maximize and close hit tests
+Verified preview, Esc, save, restart, cancel, all three themes and repository override
+Verified global theme across two tabs and preserved window titles
+Verified caption maximize and restore
+Verified system close
