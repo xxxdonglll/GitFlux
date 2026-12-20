@@ -379,6 +379,19 @@ impl Desktop {
     }
 }
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--uninstall-current")
+    {
+        if let Err(e) = update_windows::setup::uninstall_current() {
+            if !std::env::args_os().any(|arg| arg == "--silent") {
+                update_windows::setup::error(&format!("GitFlux 卸载失败\n\n{e:#}"));
+            }
+            std::process::exit(1);
+        }
+        return;
+    }
     timings::init();
     // The installed and portable applications share preferences and AI credentials.
     // Hold this before loading preferences, through the last save on exit.

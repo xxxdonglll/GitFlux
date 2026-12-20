@@ -1,5 +1,15 @@
 # Windows 发布检查
 
+## 0.16.0 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.16.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.16.0/SHA256SUMS.txt) · [ChatGPT 订阅验证](../architecture/ai.md#9-chatgpt-订阅接入)
+
+0.16.0 沿用 0.14.4 和 0.15.0 的更新地址及签名公钥。安装版和便携版共用签名清单及便携更新包。请从发布附件验证旧版，0.15.0 的发行附件曾在同一版本号下更新。
+
+1. 核对两个发行包、清单、签名和 SHA256SUMS.txt。先用本地文件验证，再通过公开更新地址运行 `verify-release`，确认同版本不会重复提示。
+2. 在隔离配置中启动 0.14.4 和 0.15.0，确认自动检查和设置页手动检查都能发现 0.16.0。检查更新说明和「立即更新」按钮完整可见。更新后核对当前版本、程序摘要和保留的设置。
+3. 从旧版自动更新后，通过 Windows「已安装的应用」卸载。检查保留配置与清理 AI 凭据两个选项。使用独立测试配置和模拟凭据，避免影响个人安装。
+
 ## 0.15.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.15.0) · [发布提交](https://github.com/xxxdonglll/GitFlux/commit/698d691db2ffa2ab13efc99312a567f700dc6c5b) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/SHA256SUMS.txt) · [旧版更新界面](../showcase/updates.png)

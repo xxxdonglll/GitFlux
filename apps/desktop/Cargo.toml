@@ -14,6 +14,7 @@ embed-resource = "3"
 ai.workspace = true
 ai-core.workspace = true
 ai-deepseek.workspace = true
+ai-chatgpt.workspace = true
 updates.workspace = true
 update-windows.workspace = true
 update-core.workspace = true

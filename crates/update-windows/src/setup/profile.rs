@@ -26,7 +26,8 @@ pub(super) fn exclusive() -> Result<File> {
 }
 
 fn personal_file(name: &str) -> bool {
-    if name == "settings.json" {
+    use platform::subscription::{FILE, LOCK, TEMP};
+    if matches!(name, "settings.json" | FILE | LOCK | TEMP) {
         return true;
     }
     if let Some(pid) = name
@@ -160,11 +161,16 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().to_owned();
         let managed = [
+            "chatgpt.dpapi",
+            "chatgpt.dpapi.tmp",
+            "chatgpt.lock",
             "settings.json",
             "settings.137.tmp",
             "update-123456789abcdef0.json",
         ];
         let keep = [
+            "chatgpt.dpapi.bak",
+            "chatgpt.other",
             "settings.json.bak",
             "settings.old.tmp",
             "settings.0.tmp",

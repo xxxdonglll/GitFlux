@@ -6,6 +6,23 @@ use native::credentials::Vault;
 pub(super) fn profile(ai: &native::AiPreferences) -> anyhow::Result<Profile> {
     Profile::from_ids(ai.model.as_deref(), ai.reasoning_effort.as_deref())
 }
+fn provider(
+    ai: &native::AiPreferences,
+    stop: &Cancel,
+) -> anyhow::Result<Box<dyn ai_core::ModelProvider>> {
+    if let Some(chat) = ai.subscription() {
+        let choice = chat
+            .choices
+            .get(&chat.account)
+            .ok_or_else(|| anyhow::anyhow!("请在设置 → AI 中登录 ChatGPT 并选择模型"))?;
+        return Ok(Box::new(ai_chatgpt::ChatGpt::connect(
+            &chat.account,
+            choice.clone(),
+            &|| stop.cancelled(),
+        )?));
+    }
+    Ok(Box::new(DeepSeek::connect(&Vault, profile(ai)?)?))
+}
 struct Candidate {
     target: Arc<Status>,
     amend: bool,
@@ -73,8 +90,8 @@ impl Desktop {
         engine::worker(
             cx,
             move || {
-                let model = DeepSeek::connect(&Vault, profile(&selection)?)?;
-                let answer = repo.generate_message(&target, amend, &model, &c)?;
+                let model = provider(&selection, &c)?;
+                let answer = repo.generate_message(&target, amend, model.as_ref(), &c)?;
                 Ok(Candidate {
                     target,
                     amend,
@@ -175,6 +192,14 @@ impl Desktop {
         let enabled = waiting || self.can_commit() && self.status_current;
         row()
             .gap(px(5.))
+            .when(self.prefs.ai.subscription().is_some(), |row| {
+                row.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(palette().muted))
+                        .child("ChatGPT"),
+                )
+            })
             .when(self.ai.candidate.is_some(), |r| {
                 r.child(
                     button("ai-view", "查看结果", false)
@@ -215,16 +240,19 @@ impl Desktop {
                 );
         }
         if self.status.conflicts > 0 {
-            group = group
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .child("本次冲突片段将发送至 DeepSeek"),
-                )
-                .child(
-                    button("ai-solve", "AI 自动解决", true)
-                        .on_click(cx.listener(|s, _, _, cx| s.run_pull_task(true, cx))),
-                );
+            group =
+                group
+                    .child(div().text_size(px(12.)).child(
+                        if self.prefs.ai.subscription().is_some() {
+                            "本次冲突片段将发送至 ChatGPT"
+                        } else {
+                            "本次冲突片段将发送至 DeepSeek"
+                        },
+                    ))
+                    .child(
+                        button("ai-solve", "AI 自动解决", true)
+                            .on_click(cx.listener(|s, _, _, cx| s.run_pull_task(true, cx))),
+                    );
         } else if self.status.operation.is_none() {
             group = group
                 .child(
@@ -307,8 +335,8 @@ impl Desktop {
             cx,
             move || {
                 if solve {
-                    let model = DeepSeek::connect(&Vault, profile(&selection)?)?;
-                    repo.solve_pull(&id, &model, &c, |s| {
+                    let model = provider(&selection, &c)?;
+                    repo.solve_pull(&id, model.as_ref(), &c, |s| {
                         let _ = tx.try_send(s);
                     })
                 } else {

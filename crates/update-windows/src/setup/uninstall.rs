@@ -65,11 +65,10 @@ fn stage_versions(versions: &Path, current: &str, changes: &mut Changes) -> Resu
     Ok(dirs)
 }
 
-fn retire_launcher(dir: &Path, changes: &mut Changes) -> Result<()> {
+fn retire_image(dir: &Path, exe: &Path, changes: &mut Changes) -> Result<()> {
     // Windows permits a same-volume rename of the running image, but releases
     // it for deletion only after exit. Use a random name, never the live path.
-    let exe = dir.join("GitFlux.exe");
-    ensure!(profile::ordinary_file(&exe)?, "未找到安装入口");
+    ensure!(profile::ordinary_file(exe)?, "未找到安装入口");
     let temp = env::temp_dir();
     let location = if temp.starts_with(dir) || temp.components().next() != dir.components().next() {
         dir
@@ -82,7 +81,7 @@ fn retire_launcher(dir: &Path, changes: &mut Changes) -> Result<()> {
         .tempfile_in(location)?
         .into_temp_path();
     let path = backup.to_path_buf();
-    changes.stage_removal(&exe, backup)?;
+    changes.stage_removal(exe, backup)?;
     let powershell = PathBuf::from(env::var_os("SystemRoot").context("找不到 Windows 目录")?)
         .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     const CLEANUP: &str = r#"
@@ -145,11 +144,21 @@ pub(super) fn remove(installed: &Existing, purge: bool, step: impl Fn(usize)) ->
     shell::shortcuts(dir, Some(installed), false, false, &mut changes)?;
     step(2);
     let versions = dir.join("versions");
+    let desktop = versions.join(&current).join("GitFlux.exe");
+    let launcher = dir.join("GitFlux.exe");
+    let versioned = paths::same(&desktop, &env::current_exe()?);
+    if versioned {
+        retire_image(dir, &desktop, &mut changes)?;
+    }
     let dirs = stage_versions(&versions, &current, &mut changes)?;
     for name in ["current", FAILED, READY] {
         stage_file(&mut changes, &dir.join(name))?;
     }
-    retire_launcher(dir, &mut changes)?;
+    if versioned {
+        stage_file(&mut changes, &launcher)?;
+    } else {
+        retire_image(dir, &launcher, &mut changes)?;
+    }
     step(3);
     if let Some(data) = data {
         data.clear(|| platform::credentials::replace(None))?;

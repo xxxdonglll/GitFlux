@@ -75,10 +75,23 @@ impl Desktop {
         w.on_next_frame(move |_, app| {
             let _ = weak.update(app, |s, cx| {
                 let install = &s.updater.instance.as_ref().unwrap().install;
-                if install.ready().is_ok()
-                    && let Ok(path) = install.session()
-                {
-                    let _ = std::fs::remove_file(path);
+                if install.ready().is_ok() {
+                    if let Ok(path) = install.session() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    #[cfg(windows)]
+                    if std::env::var("GITFLUX_UPDATE_PROBE").as_deref() == Ok(VERSION) {
+                        let layout = install.clone();
+                        engine::worker(
+                            cx,
+                            move || update_windows::setup::ensure_cleanup_entry(&layout),
+                            |s, result, _| {
+                                if let Err(e) = result {
+                                    s.fail(format!("更新卸载入口失败，请使用新版安装程序修复。{e}"))
+                                }
+                            },
+                        );
+                    }
                 }
                 if matches!(s.updater.state, Phase::Idle) {
                     s.check_updates(true, cx)

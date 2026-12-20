@@ -176,6 +176,7 @@ impl Desktop {
                 let at = tabs.iter().position(|(p, _)| *p == self.options.tab);
                 if let Some(i) = cycle(tabs.len(), at, m.shift) {
                     self.options.tab = tabs[i].0;
+                    self.enter_ai_panel(w, cx);
                     self.focus.focus(w, cx);
                     cx.notify()
                 }

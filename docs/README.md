@@ -4,7 +4,7 @@
 
 - [下载 GitFlux 与源码构建](../README.md) · [操作指南](guide.md)
 - [自动更新与签名](architecture/auto-update.md) · [Windows 发行检查](release/README.md) · [0.15.0 性能复测](performance/v0150/README.md)
-- [0.15.0 AI 模块实现与本地验证](architecture/ai.md) · [使用 AI 助手](guide.md#使用-ai-助手)
+- [AI 模块实现与本地验证](architecture/ai.md) · [ChatGPT 订阅接入](architecture/ai.md#9-chatgpt-订阅接入) · [使用 AI 助手](guide.md#使用-ai-助手)
 - [0.14.3 逐次撤销本地提交与操作验证](parity/v0143.md)
 - [0.14.2 文件状态工具栏与双视图切换](parity/v0142.md)
 - [0.14.1 双栏列表、勾选与批量暂存](parity/v0141.md)

@@ -1,4 +1,5 @@
 use super::*;
+mod subscription;
 use ai_core::{Access, EntitlementProvider, ModelInfo, Secret};
 use ai_deepseek::{DeepSeek, Profile};
 use gpui_kit::component::{
@@ -7,12 +8,12 @@ use gpui_kit::component::{
 };
 
 #[derive(Clone)]
-struct Choice(&'static str, &'static str);
+struct Choice(String, String);
 
 impl SelectItem for Choice {
-    type Value = &'static str;
+    type Value = String;
     fn title(&self) -> SharedString {
-        self.1.into()
+        self.1.clone().into()
     }
     fn value(&self) -> &Self::Value {
         &self.0
@@ -23,8 +24,12 @@ type Picker = SelectState<Vec<Choice>>;
 pub(super) struct Selectors {
     model: Entity<Picker>,
     effort: Entity<Picker>,
-    triggers: [FocusHandle; 2],
-    current: &'static str,
+    triggers: [FocusHandle; 3],
+    current: String,
+    draft: native::AiPreferences,
+    account: Entity<Picker>,
+    accounts: Vec<ai_chatgpt::Account>,
+    initialized: bool,
     models: Vec<ModelInfo>,
     access: Option<Access>,
 }
@@ -37,17 +42,34 @@ fn effort_choices(model: &ModelInfo) -> Vec<Choice> {
         .map(|&id| {
             let title = match id {
                 "none" => "关闭",
+                "minimal" => "最低",
                 "low" => "低",
                 "medium" => "中",
                 "high" => "高",
+                "xhigh" => "超高",
                 "max" => "最高",
+                "default" => "模型默认",
                 other => other,
             };
-            Choice(id, title)
+            Choice(id.into(), title.into())
         })
         .collect()
 }
 
+fn selector(label: &'static str, id: &'static str, picker: &Entity<Picker>) -> Div {
+    row()
+        .gap(px(7.))
+        .child(div().w(px(88.)).child(label))
+        .child(
+            flex().child(
+                Select::new(picker)
+                    .id(id)
+                    .accessibility_label(label)
+                    .placeholder("请重新选择")
+                    .w_full(),
+            ),
+        )
+}
 impl Selectors {
     pub(super) fn new(
         ai: &native::AiPreferences,
@@ -55,22 +77,40 @@ impl Selectors {
         w: &mut Window,
         cx: &mut Context<Desktop>,
     ) -> Self {
-        let models = Profile::models();
+        let models = if ai.subscription().is_some() {
+            vec![]
+        } else {
+            Profile::models()
+        };
         let selected = ai.model.as_deref().unwrap_or(Profile::default().model());
         let current = models.iter().find(|m| m.id == selected);
         let level = assistant::profile(ai).ok().map(Profile::effort);
         let mut picker = |items: Vec<Choice>, value: Option<&str>| {
             let index = items
                 .iter()
-                .position(|item| Some(item.0) == value)
+                .position(|item| Some(item.0.as_str()) == value)
                 .map(|i| IndexPath::default().row(i));
             cx.new(|cx| SelectState::new(items, index, w, cx))
         };
         let model = picker(
-            models.iter().map(|m| Choice(m.id, m.name)).collect(),
+            models
+                .iter()
+                .map(|m| Choice(m.id.clone(), m.name.clone()))
+                .collect(),
             Some(selected),
         );
         let effort = picker(current.map(effort_choices).unwrap_or_default(), level);
+        let account = picker(vec![], None);
+        cx.subscribe_in(
+            &account,
+            w,
+            |s, _, event: &SelectEvent<Vec<Choice>>, w, cx| {
+                if let SelectEvent::Confirm(Some(id)) = event {
+                    s.pick_chat_account(id, w, cx);
+                }
+            },
+        )
+        .detach();
         cx.subscribe_in(
             &model,
             w,
@@ -98,10 +138,18 @@ impl Selectors {
         })
         .detach();
         Self {
-            triggers: [model.focus_handle(cx), effort.focus_handle(cx)],
+            triggers: [
+                model.focus_handle(cx),
+                effort.focus_handle(cx),
+                account.focus_handle(cx),
+            ],
+            draft: ai.clone(),
+            account,
+            accounts: vec![],
+            initialized: false,
             model,
             effort,
-            current: current.map_or("", |m| m.id),
+            current: current.map_or_else(String::new, |m| m.id.clone()),
             models,
             access: None,
         }
@@ -116,14 +164,14 @@ impl Selectors {
         else {
             return;
         };
-        let previous = self.effort.read(cx).selected_value().copied();
-        let selected = info.selected_effort(self.current, previous);
+        let previous = self.effort.read(cx).selected_value().map(String::as_str);
+        let selected = info.selected_effort(&self.current, previous);
         let choices = effort_choices(info);
         let index = choices
             .iter()
-            .position(|c| Some(c.0) == selected)
+            .position(|c| Some(c.0.as_str()) == selected)
             .map(|i| IndexPath::default().row(i));
-        self.current = info.id;
+        self.current = info.id.clone();
         self.effort.update(cx, |picker, cx| {
             picker.set_items(choices, w, cx);
             picker.set_selected_index(index, w, cx);
@@ -131,13 +179,35 @@ impl Selectors {
     }
 
     pub(super) fn validate(&self, cx: &App) -> Result<()> {
+        if self.chat() && !self.models.is_empty() {
+            let model = self
+                .models
+                .iter()
+                .find(|m| m.id == self.current)
+                .ok_or_else(|| anyhow!("请重新选择 ChatGPT 模型"))?;
+            anyhow::ensure!(
+                self.effort
+                    .read(cx)
+                    .selected_value()
+                    .is_some_and(|s| model.efforts.contains(&s.as_str())),
+                "请重新选择思考强度"
+            );
+        }
+        if self.chat() && self.models.is_empty() {
+            if let Some(a) = self.draft.subscription()
+                && a.choices.contains_key(&a.account)
+            {
+                return Ok(());
+            }
+            return Err(anyhow!("请先登录 ChatGPT 并选择模型"));
+        }
         if let Some(access) = &self.access {
             let effort = self
                 .effort
                 .read(cx)
                 .selected_value()
                 .ok_or_else(|| anyhow!("请在 AI 设置中重新选择思考强度"))?;
-            access.check_selection(self.current, effort)?;
+            access.check_selection(&self.current, effort)?;
         }
         Ok(())
     }
@@ -156,20 +226,27 @@ impl Desktop {
         if let Some(pickers) = &mut self.options.selectors
             && pickers.access.take().is_some()
         {
-            pickers.refresh_efforts(pickers.current, w, cx);
+            pickers.refresh_efforts(&pickers.current.clone(), w, cx);
         }
         self.connection_choice_changed(cx);
     }
 
     pub(super) fn ai_selection(&self, cx: &App) -> native::AiPreferences {
-        let mut selection = self.prefs.ai.clone();
-        if let Some(pickers) = &self.options.selectors {
-            if let Some(model) = pickers.model.read(cx).selected_value() {
-                selection.model = Some((*model).into());
+        let Some(p) = &self.options.selectors else {
+            return self.prefs.ai.clone();
+        };
+        let mut selection = p.draft.clone();
+        let model = p.model.read(cx).selected_value().cloned();
+        let effort = p.effort.read(cx).selected_value().cloned();
+        if p.chat() {
+            if let (Some(chat), Some(model), Some(effort)) = (&mut selection.chatgpt, model, effort)
+            {
+                chat.choices
+                    .insert(chat.account.clone(), native::ModelChoice { model, effort });
             }
-            if let Some(level) = pickers.effort.read(cx).selected_value() {
-                selection.reasoning_effort = Some((*level).into());
-            }
+        } else {
+            selection.model = model.or(selection.model);
+            selection.reasoning_effort = effort.or(selection.reasoning_effort);
         }
         selection
     }
@@ -188,13 +265,16 @@ impl Desktop {
         if key.modifiers.control {
             return None;
         }
-        let controls = [
+        let mut controls = vec![
             pickers.model.focus_handle(cx),
             pickers.effort.focus_handle(cx),
         ];
+        if pickers.chat() {
+            controls.push(pickers.account.focus_handle(cx));
+        }
         if key.key == "tab" {
             let mut handles = vec![];
-            if !self.options.remove_key && !self.options.checking {
+            if !pickers.chat() && !self.options.remove_key && !self.options.checking {
                 handles.push(form.fields[ApiKey as usize].focus_handle(cx));
             }
             handles.extend(controls);
@@ -323,6 +403,22 @@ impl Desktop {
     }
     pub(super) fn connection_panel(&self, form: &Form, cx: &mut Context<Self>) -> Div {
         let o = &self.options;
+        let pickers = o.selectors.as_ref().expect("settings selectors");
+        let chat = pickers.chat();
+        let status = row()
+            .gap(px(6.))
+            .child(div().w(px(89.)).child("服务商"))
+            .child(
+                button("provider-deepseek", "DeepSeek", !chat)
+                    .on_click(cx.listener(|s, _, w, cx| s.set_subscription(false, w, cx))),
+            )
+            .child(
+                button("provider-chatgpt", "ChatGPT 订阅", chat)
+                    .on_click(cx.listener(|s, _, w, cx| s.set_subscription(true, w, cx))),
+            );
+        if chat {
+            return self.subscription_panel(status, pickers, cx);
+        }
         let input = form.fields[ApiKey as usize].clone();
         let state = if o.remove_key {
             "保存后移除"
@@ -331,14 +427,12 @@ impl Desktop {
         } else {
             "未绑定"
         };
-        let status = row()
-            .gap(px(10.))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("DeepSeek"))
+        let status = status
             .child(div().text_color(rgb(palette().link)).child(state))
             .child(
                 div()
                     .text_color(rgb(palette().muted))
-                    .child("提交说明与冲突解决共用此配置"),
+                    .child("两项 AI 功能共用"),
             );
         let key = row()
             .gap(px(7.))
@@ -369,24 +463,6 @@ impl Desktop {
             s.forget_model_access(w, cx);
         }));
         let hint = |msg: &'static str| div().text_color(rgb(palette().muted)).child(msg);
-        let pickers = o
-            .selectors
-            .as_ref()
-            .expect("AI selectors initialized by open_options");
-        let selector = |label: &'static str, id: &'static str, picker: &Entity<Picker>| {
-            row()
-                .gap(px(7.))
-                .child(div().w(px(88.)).child(label))
-                .child(
-                    flex().child(
-                        Select::new(picker)
-                            .id(id)
-                            .accessibility_label(label)
-                            .placeholder("请重新选择")
-                            .w_full(),
-                    ),
-                )
-        };
         col().gap(px(9.)).child(status).child(key)
             .child(selector("模型", "deepseek-model", &pickers.model))
             .child(selector("思考强度", "deepseek-effort", &pickers.effort))
@@ -406,19 +482,19 @@ mod tests {
         for model in &deepseek {
             let items = effort_choices(model);
             assert_eq!(
-                items.iter().map(|c| c.1).collect::<Vec<_>>(),
+                items.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(),
                 ["关闭", "低", "高", "最高"]
             );
             assert_eq!(items[2].0, "high");
         }
         let other = ModelInfo {
-            id: "example",
-            name: "Example",
+            id: "example".into(),
+            name: "Example".into(),
             efforts: vec!["low", "medium", "high"],
             default_effort: "medium",
         };
         let items = effort_choices(&other);
-        assert_eq!((items[1].0, items[1].1), ("medium", "中"));
+        assert_eq!((items[1].0.as_str(), items[1].1.as_str()), ("medium", "中"));
         assert_eq!(
             other.selected_effort("deepseek-flash", Some("high")),
             Some("medium")

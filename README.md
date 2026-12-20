@@ -6,9 +6,9 @@
 
 **用 Rust 和 GPUI 构建的高性能 Git 桌面客户端，专为大型仓库优化**
 
-Windows x64　·　简体中文　·　[v0.15.0](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.15.0)　·　[MIT](LICENSE)
+Windows x64　·　简体中文　·　[v0.16.0](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.16.0)　·　[MIT](LICENSE)
 
-[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Portable.zip)　·　[性能报告](docs/performance/v0150/README.md)　·　[操作指南](docs/guide.md)
+[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.16.0/GitFlux-0.16.0-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.16.0/GitFlux-0.16.0-win-x64-Portable.zip)　·　[性能报告](docs/performance/v0150/README.md)　·　[操作指南](docs/guide.md)
 
 </div>
 
@@ -52,12 +52,16 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 </details>
 
-## v0.15.0 新增可选的 AI 辅助
+## v0.16.0 支持 ChatGPT 订阅和 DeepSeek
 
 - **起草提交说明。** 暂存文件后，点击「AI 生成说明」。复核草稿、修改措辞，再自行提交。
 - **处理拉取冲突。** 拉取前自动保护已跟踪的本地修改。发生文本冲突时，点击「AI 自动解决」可连续处理分支整合和恢复本地修改两个阶段的冲突。推送前请检查结果并运行测试。
 
-在「设置 → AI」绑定 DeepSeek API Key，选择模型和思考强度。密钥保存在 Windows 凭据管理器中。使用 AI 会将相关代码差异或冲突片段发送到 DeepSeek，可能产生费用。请先确认项目允许发送代码。[了解发送范围和恢复方法](docs/guide.md#使用-ai-助手)
+在「设置 → AI」选择 **ChatGPT 订阅**，点击「使用 ChatGPT 继续」，在浏览器授权后选择模型和思考强度并保存。无需填写 OpenAI API Key。登录凭据由当前 Windows 用户加密保存，使用时按需续期。额度不足时会停止请求，保留现有草稿和已完成的合并。
+
+也可以继续使用 **DeepSeek API Key**。升级会保留已有配置。生成说明和处理冲突共用所选服务商及模型。
+
+使用 AI 会把相关差异或冲突片段发送给所选服务商，可能产生费用或消耗套餐用量。请先确认项目允许发送代码。[配置 AI、了解发送范围和恢复方法](docs/guide.md#使用-ai-助手)
 
 ## 安装与更新
 
@@ -65,19 +69,19 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 | 版本 | 使用方式 |
 | --- | --- |
-| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Setup.exe) | 四步向导仅为当前用户安装，可选择目录和快捷方式。再次运行可原地覆盖或修复同版本。从 Windows「已安装的应用」进入三步卸载向导。 |
-| [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
+| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.16.0/GitFlux-0.16.0-win-x64-Setup.exe) | 四步向导仅为当前用户安装，可选择目录和快捷方式。再次运行可原地覆盖或修复同版本。从 Windows「已安装的应用」进入三步卸载向导。 |
+| [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.16.0/GitFlux-0.16.0-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
 
-**卸载前请注意**　卸载向导默认清理 GitFlux 个人配置和本机 AI 密钥，使用同一配置的便携版也会受到影响。想保留这些数据，请在确认页取消勾选。仓库和未提交的修改始终保留。[查看卸载说明](packaging/windows/START.md#卸载与数据清理)
+**卸载前请注意**　卸载向导默认清理 GitFlux 个人配置和本机 AI 凭据，使用同一配置的便携版也会受到影响。想保留这些数据，请在确认页取消勾选。仓库和未提交的修改始终保留。[查看卸载说明](packaging/windows/START.md#卸载与数据清理)
 
 **从 0.14.3 及更早的预览版迁移**，请先保存提交草稿并关闭旧版，再安装新版或解压到新目录。两种发行包默认共用 `%LOCALAPPDATA%\GitFlux` 下的配置。
 
-**从 0.14.4 升级**，从开始菜单或便携包顶层启动 GitFlux，等待右上角的新版提示。也可按 <kbd>Ctrl</kbd> + <kbd>,</kbd>，打开「软件更新」手动检查。点击「立即更新」后，GitFlux 会下载并校验更新包，等 Git 任务结束后自动安装和重启。
+**从 0.14.4 或 0.15.0 升级**，从开始菜单或便携包顶层启动 GitFlux，等待右上角的新版提示。也可按 <kbd>Ctrl</kbd> + <kbd>,</kbd>，打开「软件更新」手动检查。点击「立即更新」后，GitFlux 会下载并校验更新包，等 Git 任务结束后自动安装和重启。
 
-> 本版尚无受信任的 Windows 发布者证书，系统可能提示未知发布者。请核对[官方发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.15.0)和 [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/SHA256SUMS.txt)。应用内更新另行验证 Ed25519 签名与 SHA-256 摘要。
+> 本版尚无受信任的 Windows 发布者证书，系统可能提示未知发布者。请核对[官方发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.16.0)和 [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.16.0/SHA256SUMS.txt)。应用内更新另行验证 Ed25519 签名与 SHA-256 摘要。
 
 <details>
-<summary>查看软件更新设置</summary>
+<summary>查看旧版检测更新的界面示例</summary>
 
 ![GitFlux 0.14.4 检测到 0.15.0，显示立即更新和检查更新按钮](docs/showcase/updates.png)
 

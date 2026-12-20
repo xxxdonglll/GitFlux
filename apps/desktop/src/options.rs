@@ -250,9 +250,7 @@ impl Desktop {
         let root = self.repo.as_ref().map(Repository::path);
         let display_changed = prefs.display_for(root) != self.prefs.display_for(root);
         let key_changed = secret.is_some();
-        if key_changed
-            || assistant::profile(&prefs.ai).ok() != assistant::profile(&self.prefs.ai).ok()
-        {
+        if key_changed || prefs.ai != self.prefs.ai {
             self.cancel_ai();
         }
         self.busy = true;

@@ -27,6 +27,122 @@ fn solve(f: &Fixture, model: &dyn ModelProvider) -> anyhow::Result<String> {
     let id = f.repo.active_pull().unwrap();
     f.repo.solve_pull(&id, model, &Cancel::default(), |_| {})
 }
+
+fn two_stage_fixture() -> Fixture {
+    let f = fixture();
+    let p = f.repo.path();
+    change(p, "width=20;height=10;margin=1;\n");
+    git(p, &["push", "team", "main"]);
+    git(&f.peer, &["pull", "--ff-only", "origin", "main"]);
+    change(p, "width=40;height=10;margin=1;\n");
+    change(&f.peer, "width=20;height=30;margin=1;\n");
+    send(&f);
+    fs::write(p.join("base"), "width=40;height=10;margin=5;\n").unwrap();
+    let SyncOutcome::Diverged(d) = run(&f.repo, pull()).unwrap() else {
+        panic!()
+    };
+    assert!(f.repo.integrate(&d, Integration::Merge).is_err());
+    f
+}
+
+#[test]
+fn quota_during_restore_keeps_merge_and_recovery_record() {
+    struct Limit;
+    impl ModelProvider for Limit {
+        fn generate(&self, q: Request<'_>, _: &Stop<'_>) -> anyhow::Result<Response> {
+            if q.data.contains("margin=5") {
+                anyhow::bail!("ChatGPT 额度不足")
+            }
+            Ok(Response {
+                json: answer("width=40;height=30;margin=1;"),
+                tokens: None,
+            })
+        }
+    }
+    let f = two_stage_fixture();
+    assert!(format!("{:#}", solve(&f, &Limit).unwrap_err()).contains("额度不足"));
+    assert!(f.repo.pull_pending());
+    let p = f.repo.path();
+    assert_eq!(
+        git(p, &["show", "HEAD:base"]),
+        "width=40;height=30;margin=1;"
+    );
+    let before = git(p, &["rev-parse", "HEAD"]);
+    assert!(
+        fs::read_to_string(p.join("base"))
+            .unwrap()
+            .contains("margin=5")
+    );
+    solve(&f, &Fake(|_: &str| answer("width=40;height=30;margin=5;"))).unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), before);
+    assert!(!f.repo.pull_pending());
+}
+
+#[test]
+#[ignore = "Requires explicit opt-in and an isolated profile. Uses ChatGPT plan allowance."]
+fn live_chatgpt_synthetic_only() -> anyhow::Result<()> {
+    use ai_core::EntitlementProvider;
+    anyhow::ensure!(
+        std::env::var("GITFLUX_SUBSCRIPTION_TEST").as_deref() == Ok("synthetic-only")
+            && std::env::var_os("GITFLUX_HOME").is_some(),
+        "需要授权并指定隔离的测试配置"
+    );
+    let prefs = platform::Preferences::load();
+    let chat = prefs
+        .ai
+        .subscription()
+        .ok_or_else(|| anyhow::anyhow!("尚未选择 ChatGPT"))?;
+    if chat.account.is_empty() {
+        let accounts = ai_chatgpt::accounts(&|| false)?;
+        let account = accounts
+            .iter()
+            .find(|a| a.enabled)
+            .ok_or_else(|| anyhow::anyhow!("此测试配置尚未授权套餐"))?;
+        let models = ai_chatgpt::ChatGpt::connect(&account.id, Default::default(), &|| false)?
+            .access(&|| false)?;
+        println!(
+            "Available models: {}. Native efforts: {:?}",
+            models.models.len(),
+            models.models.iter().map(|m| &m.efforts).collect::<Vec<_>>()
+        );
+        anyhow::bail!("请先保存模型设置")
+    }
+    let choice = chat
+        .choices
+        .get(&chat.account)
+        .ok_or_else(|| anyhow::anyhow!("请先保存模型设置"))?;
+    let model = ai_chatgpt::ChatGpt::connect(&chat.account, choice.clone(), &|| false)?;
+    model
+        .access(&|| false)?
+        .check_selection(&choice.model, &choice.effort)?;
+    println!("Account model and effort verified");
+    let f = fixture();
+    let p = f.repo.path();
+    fs::write(p.join("sample.txt"), "width=24\n")?;
+    git(p, &["add", "sample.txt"]);
+    let c = Cancel::default();
+    let summary = f
+        .repo
+        .generate_message(&f.repo.status(&c)?, false, &model, &c)?;
+    assert!(!summary.message.is_empty() && summary.omitted.is_empty());
+    println!("Staged message verified");
+    let f = two_stage_fixture();
+    solve(&f, &model)?;
+    let p = f.repo.path();
+    assert!(!f.repo.pull_pending());
+    assert_eq!(
+        git(p, &["show", "HEAD:base"]),
+        "width=40;height=30;margin=1;"
+    );
+    assert_eq!(
+        fs::read_to_string(p.join("base"))?
+            .replace('\r', "")
+            .trim_end(),
+        "width=40;height=30;margin=5;"
+    );
+    println!("Merge and restoration verified");
+    Ok(())
+}
 #[test]
 fn only_staged_secrets_excluded_and_stale_answers_discarded() {
     let f = fixture();

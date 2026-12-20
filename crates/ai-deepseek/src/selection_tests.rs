@@ -48,7 +48,7 @@ fn native_levels_and_defaults_are_per_model_in_provider_order() {
                 Some("high")
             );
             assert_eq!(
-                model.selected_effort(model.id, Some(previous)),
+                model.selected_effort(&model.id, Some(previous)),
                 Some(previous)
             );
         }
@@ -62,9 +62,9 @@ fn native_levels_and_defaults_are_per_model_in_provider_order() {
     let pro = &result.models[1];
     assert_eq!(flash.efforts, ["none", "high", "low"]);
     assert_eq!(pro.efforts, ["none", "high", "max"]);
-    assert_eq!(flash.selected_effort(pro.id, Some("high")), Some("low"));
-    assert_eq!(pro.selected_effort(flash.id, Some("high")), Some("max"));
-    assert_eq!(flash.selected_effort(flash.id, Some("max")), None);
+    assert_eq!(flash.selected_effort(&pro.id, Some("high")), Some("low"));
+    assert_eq!(pro.selected_effort(&flash.id, Some("high")), Some("max"));
+    assert_eq!(flash.selected_effort(&flash.id, Some("max")), None);
     assert!(
         Profile::parse_access(&json!({"data":[
             {"id":"deepseek-flash","effort":{"supported_levels":["low"],"default_level":"max"}}

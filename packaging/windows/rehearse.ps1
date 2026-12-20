@@ -1,6 +1,6 @@
 # Simulate an older install and a bad next launch under an ephemeral key.
 # The real signing key is never used. Run on a disposable Windows account.
-param([switch]$Installed)
+param([switch]$Installed,[string]$Payload='target/payload')
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $runId=[guid]::NewGuid().ToString("N")
@@ -71,6 +71,7 @@ try {
     Copy-Item Cargo.lock $test
     Set-TestIdentity 'crates/update-windows/src/setup.rs' '\Uninstall\GitFlux' "\Uninstall\GitFlux-QA-$runId"
     Set-TestIdentity 'crates/platform/src/credentials.rs' 'GitFlux/DeepSeek/default' $credential
+    Set-TestIdentity 'crates/update-windows/src/setup/profile.rs' 'GitFlux-user-profile.lock' "GitFlux-QA-$runId.lock"
     $env:CARGO_TARGET_DIR="$root\target\upgrade-build"
     $bin="$env:CARGO_TARGET_DIR\release"
     $tempKey=& target/release/flux-release.exe init
@@ -79,11 +80,33 @@ try {
     Set-Content "$test/crates/update-core/public.hex" $pub -Encoding ascii
     Set-Content "$test/Cargo.toml" $toml.Replace("version = ""$version""","version = ""$prior""")
     Invoke-TestBuild
-    Invoke-TestPack target/payload prior
+    Invoke-TestPack $Payload prior
     Set-Content "$test/Cargo.toml" $toml
     Invoke-TestBuild
-    Invoke-TestPack target/payload success
-    Copy-Item -Recurse target/payload "$test/bad"
+    Invoke-TestPack $Payload success
+    if ($Installed) {
+        # Exercise the same versioned cleanup entry under the throwaway receipt
+        # key and uninstall registration. Keep the production UI out of this test.
+        $entry = @'
+fn main() {
+    let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--qa-upgrade") {
+        let instance = update_windows::instance().unwrap().unwrap();
+        update_windows::setup::ensure_cleanup_entry(&instance.install).unwrap();
+        return;
+    }
+    if arg.as_deref() == Some("--uninstall-current") {
+        update_windows::setup::uninstall_current().unwrap();
+        return;
+    }
+'@
+        Set-TestIdentity 'apps/bootstrap/src/main.rs' 'fn main() {' $entry
+        Invoke-TestBuild
+        Copy-Item -Recurse $Payload "$test/cleanup"
+        Copy-Item "$bin/gitflux-bootstrap.exe" "$test/cleanup/GitFlux.exe" -Force
+        Invoke-TestPack "$test/cleanup" legacy
+    }
+    Copy-Item -Recurse $Payload "$test/bad"
     # Signed executable which exits without a ready signal.
     Set-Content "$test/failure.rs" '#![windows_subsystem="windows"] fn main() { std::process::exit(18) }'
     rustc "$test/failure.rs" -o "$test/bad/GitFlux.exe"
@@ -113,6 +136,8 @@ try {
             $profileFile=Join-Path $env:GITFLUX_HOME 'settings.json'
             Set-Content -LiteralPath $profileFile -Value '{"theme":"light"}' -Encoding utf8NoBOM
             $original=(Get-FileHash -LiteralPath $profileFile).Hash
+            $vault = Join-Path $env:GITFLUX_HOME 'chatgpt.dpapi'
+            Set-Content -LiteralPath $vault -Value 'synthetic only'
             cmdkey.exe "/generic:$credential" /user:GitFluxQA /pass:synthetic-only | Out-Null
             if($LASTEXITCODE){throw 'Test credential unavailable'}
             $seeded=$true
@@ -120,6 +145,7 @@ try {
             $p=Start-Process -FilePath "$dest/GitFlux.exe" -WindowStyle Hidden -ArgumentList '--uninstall','--silent' -PassThru -Wait
             if($p.ExitCode -or (Test-Path -LiteralPath $reg)){throw 'Uninstall failed'}
             if((Get-FileHash -LiteralPath $profileFile).Hash -ne $original -or !(Test-FixtureCredential)){throw 'Silent uninstall lost user data'}
+            if(!(Test-Path -LiteralPath $vault)){throw 'Silent uninstall lost the subscription'}
             $dest="$test\purge\GitFlux"
             $p=Start-Process -FilePath "$test/success/GitFlux-$version-win-x64-Setup.exe" -WindowStyle Hidden -ArgumentList '--silent','--install-dir',('"' + $dest + '"') -PassThru -Wait
             if($p.ExitCode -or (Get-ItemProperty $reg).InstallLocation -ne $dest){throw 'Reinstall failed'}
@@ -127,8 +153,21 @@ try {
             $p=Start-Process -FilePath "$dest/GitFlux.exe" -WindowStyle Hidden -ArgumentList '--uninstall','--silent','--purge-user-data' -PassThru -Wait
             if($p.ExitCode -or (Test-Path $reg) -or (Test-Path $profileFile) -or (Test-FixtureCredential)){throw 'Silent cleanup failed'}
             if((Get-Content "$env:GITFLUX_HOME\keep.txt") -ne 'keep'){throw 'Unrelated file removed'}
+            if(Test-Path -LiteralPath $vault){throw 'Subscription not removed'}
             $seeded=$false
             'Verified preservation and explicit purge with isolated Windows credentials'
+            $dest="$test\legacy-install\GitFlux"
+            $p=Start-Process -FilePath "$test/legacy/GitFlux-$version-win-x64-Setup.exe" -WindowStyle Hidden -ArgumentList '--silent','--install-dir',('"' + $dest + '"') -PassThru -Wait
+            if($p.ExitCode -or (Get-ItemProperty $reg).InstallLocation -ne $dest){throw 'Legacy fixture installation failed'}
+            Remove-ItemProperty -LiteralPath $reg -Name SubscriptionCleanup
+            $image="$dest\versions\$version\GitFlux.exe"
+            $p=Start-Process -FilePath $image -WindowStyle Hidden -ArgumentList '--qa-upgrade' -PassThru -Wait
+            $command=(Get-ItemProperty -LiteralPath $reg).QuietUninstallString
+            if($p.ExitCode -or $command -ne ('"' + $image + '" --uninstall-current --silent')){throw 'Legacy cleanup registration failed'}
+            Set-Content -LiteralPath $vault -Value 'synthetic only'
+            $p=Start-Process -FilePath $image -WindowStyle Hidden -ArgumentList '--uninstall-current','--silent','--purge-user-data' -PassThru -Wait
+            if($p.ExitCode -or (Test-Path $reg) -or (Test-Path $vault) -or (Test-Path $image) -or (Test-Path "$dest/GitFlux.exe")){throw 'Versioned uninstall failed'}
+            'Verified legacy uninstall registration and cleanup after upgrade'
         }
     }
 } finally {

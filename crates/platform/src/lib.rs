@@ -1,5 +1,6 @@
 pub mod credentials;
 mod preferences;
+pub mod subscription;
 use anyhow::{Context, Result, ensure};
 pub use preferences::*;
 use serde::{Deserialize, Serialize};
@@ -30,8 +31,32 @@ pub struct Preferences {
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chatgpt: Option<ChatPreferences>,
+    // Keep the original DeepSeek keys intact for upgrades.
     pub model: Option<String>,
     pub reasoning_effort: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ChatPreferences {
+    pub active: bool,
+    pub account: String,
+    pub choices: std::collections::BTreeMap<String, ModelChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ModelChoice {
+    pub model: String,
+    pub effort: String,
+}
+
+impl AiPreferences {
+    pub fn subscription(&self) -> Option<&ChatPreferences> {
+        self.chatgpt.as_ref().filter(|p| p.active)
+    }
 }
 
 #[test]
@@ -41,6 +66,7 @@ fn ai_settings_are_global_and_legacy_files_keep_their_preferences() {
             .unwrap();
     assert_eq!(prefs.ai, AiPreferences::default());
     prefs.ai = AiPreferences {
+        chatgpt: None,
         model: Some("deepseek-v4-pro".into()),
         reasoning_effort: Some("max".into()),
     };
@@ -54,6 +80,34 @@ fn ai_settings_are_global_and_legacy_files_keep_their_preferences() {
     assert_eq!(restored.ai, prefs.ai);
     assert!(restored.trusted(Path::new("example")));
     assert_eq!(restored.theme, ThemePreference::Light);
+}
+
+#[test]
+fn switching_providers_and_accounts_preserves_independent_model_choices() {
+    let mut ai: AiPreferences =
+        serde_json::from_str(r#"{"model":"deepseek-v4-pro","reasoning_effort":"high"}"#).unwrap();
+    assert!(ai.subscription().is_none());
+    let chat = ai.chatgpt.get_or_insert_default();
+    chat.active = true;
+    for (id, model, effort) in [("one", "first", "low"), ("two", "second", "medium")] {
+        chat.account = id.into();
+        chat.choices.insert(
+            id.into(),
+            ModelChoice {
+                model: model.into(),
+                effort: effort.into(),
+            },
+        );
+    }
+    let mut restored: AiPreferences =
+        serde_json::from_slice(&serde_json::to_vec(&ai).unwrap()).unwrap();
+    let selected = restored.subscription().unwrap();
+    assert_eq!(selected.choices[&selected.account].effort, "medium");
+    assert_eq!(selected.choices["one"].model, "first");
+    restored.chatgpt.as_mut().unwrap().active = false;
+    assert!(restored.subscription().is_none());
+    assert_eq!(restored.model.as_deref(), Some("deepseek-v4-pro"));
+    assert_eq!(restored.reasoning_effort.as_deref(), Some("high"));
 }
 #[derive(Default, Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]

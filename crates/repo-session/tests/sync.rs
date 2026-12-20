@@ -1,4 +1,5 @@
-//! All networks are local loopback, disposable repositories or an SSH stub.
+//! Default tests use local loopback, disposable repositories or an SSH stub.
+//! The explicitly gated, ignored subscription smoke test only sends generated fixtures.
 use git_model::{Integration, SyncRequest::*};
 use repo_session::{Cancel, Repository, SyncOutcome, Transfer};
 use std::{

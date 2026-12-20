@@ -35,8 +35,8 @@ impl Profile {
         ]
         .into_iter()
         .map(|(id, name)| ModelInfo {
-            id,
-            name,
+            id: id.into(),
+            name: name.into(),
             efforts: vec![Self::OFF, Self::LOW, Self::HIGH, Self::MAX],
             default_effort: Self::HIGH,
         })

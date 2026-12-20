@@ -92,6 +92,7 @@ fn register(options: &Options) -> Result<()> {
     reg.set_value("MenuShortcut", &u32::from(options.menu))?;
     reg.set_value("DisplayName", &"GitFlux")?;
     reg.set_value("DisplayVersion", &VERSION)?;
+    reg.set_value("SubscriptionCleanup", &1u32)?;
     reg.set_value("Publisher", &"GitFlux Contributors")?;
     reg.set_value("URLInfoAbout", &update_core::REPO)?;
     reg.set_value("InstallLocation", &dir.as_os_str())?;
@@ -120,6 +121,62 @@ pub fn refresh_version(dir: &Path, v: &str) -> Result<()> {
         key.set_value("DisplayVersion", &v)?;
     }
     Ok(())
+}
+
+// Legacy in-app upgrades only replace the version folder. Point Windows at
+// the signed desktop image that contains the new removal dialog. No changes
+// to portable copies, current installers or an unrelated installation.
+pub fn ensure_cleanup_entry(layout: &Install) -> Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey(REG) else {
+        return Ok(());
+    };
+    let root: PathBuf = key.get_value::<String, _>("InstallLocation")?.into();
+    if !paths::same(&root, &layout.0)
+        || key.get_value::<u32, _>("SubscriptionCleanup").ok() == Some(1)
+    {
+        return Ok(());
+    }
+    let _gate = setup_lock()?;
+    let exe = layout.version_dir(VERSION)?.join("GitFlux.exe");
+    ensure!(
+        layout.current()? == VERSION && paths::same(&exe, &env::current_exe()?),
+        "无法确认当前安装版本"
+    );
+    layout.verify_current()?;
+    let tx = winreg::transaction::Transaction::new()?;
+    let reg = hkcu.open_subkey_transacted_with_flags(REG, &tx, KEY_READ | KEY_WRITE)?;
+    ensure!(
+        paths::same(
+            Path::new(&reg.get_value::<String, _>("InstallLocation")?),
+            &root
+        ),
+        "安装目录已变化"
+    );
+    let command = format!("\"{}\" --uninstall-current", exe.display());
+    reg.set_value("UninstallString", &command)?;
+    reg.set_value("QuietUninstallString", &format!("{command} --silent"))?;
+    drop(reg);
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn uninstall_current() -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(2).collect();
+    let purge = uninstall::flags(&args)?;
+    let registered = paths::registered()?.context("没有找到已安装的 GitFlux")?;
+    let layout = Install(registered.dir.clone());
+    let exe = layout.version_dir(VERSION)?.join("GitFlux.exe");
+    ensure!(
+        registered.version == VERSION && paths::same(&exe, &env::current_exe()?),
+        "当前版本不是已登记的安装版本"
+    );
+    layout.verify_current()?;
+    if args.iter().any(|s| s == "--silent") {
+        uninstall::remove(&registered, purge, |_| {})
+    } else {
+        wizard::uninstall(registered)
+    }
 }
 
 struct Package {

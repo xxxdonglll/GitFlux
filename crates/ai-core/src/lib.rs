@@ -34,8 +34,8 @@ pub trait AuthProvider: Send + Sync {
 /// An ID is also the wire value. Aliases are handled only by the originating adapter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelInfo {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: String,
+    pub name: String,
     pub efforts: Vec<&'static str>,
     pub default_effort: &'static str,
 }

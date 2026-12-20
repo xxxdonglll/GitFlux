@@ -1,8 +1,8 @@
-# GitFlux 0.15.0 AI 模块开发文档
+# GitFlux AI 模块开发文档
 
 **设计基线**　GitFlux 0.14.3（`5aa73cb`） · Rust / GPUI · Windows 优先 · Git 专用
 
-**文档状态**　GitFlux 0.15.0 已提供 DeepSeek 提交说明和拉取冲突处理。使用方法见[操作指南](../guide.md#使用-ai-助手)。下文保留设计和验收目标，实际边界及验证范围见第 8 节。
+第 8 节记录 GitFlux 0.15.0 的 DeepSeek 实现和验证范围，第 9 节记录 0.16.0 新增的 ChatGPT 订阅接入。使用方法见[操作指南](../guide.md#使用-ai-助手)。
 
 GitFlux 根据实际暂存的改动起草提交说明。拉取发生冲突时，用户点击一次「AI 自动解决」，GitFlux 就能在本次拉取中连续处理已提交历史与未提交修改的冲突。
 
@@ -282,3 +282,36 @@ DeepSeek 适配器固定连接 `https://api.deepseek.com`。通过 `GET /models`
 未使用真实 API Key，也未将项目代码发送到 DeepSeek。仍需持有效密钥验证实际模型响应、费用与延迟。上面的勾选项以仓库层和模拟服务验证为准。仍需验证连续两次拉取的窗口交互、真实网络等待时切换密钥和实际强制结束进程后的重开。
 
 [七项性能复测与原始数据](../performance/v0150/README.md)覆盖未配置 AI 的 Windows 版本。六项达到目标。两次历史图滚动都低于 60 FPS，且前台采样均只有 2/59。仍需连续前台复测以及接入真实服务后的性能对照。
+
+## 9. ChatGPT 订阅接入
+
+### 模块职责
+
+- [桌面端](../../apps/desktop/src/assistant.rs)在用户发起任务时按全局设置创建服务商实例。提交说明和拉取冲突共用 `ai_core::ModelProvider`。切换服务商、账号或模型并保存时取消旧任务。普通启动和浏览历史不加载 ChatGPT 模型列表。
+- [设置页](../../apps/desktop/src/options/connection/subscription.rs)仅在打开订阅面板或用户操作时查询账号和模型。按账号保存模型及原生强度 ID。模型列表变化导致已选项失效时提示重新选择。
+- [ai-chatgpt](../../crates/ai-chatgpt/src/lib.rs)实现[订阅授权](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)和[模型调用](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)。浏览器授权使用 PKCE 和随机本地回调端口，核验状态、签名、签发方、受众、有效期及本次登录的 nonce。套餐授权与登录状态分开检查。
+- [Windows 存储](../../crates/platform/src/subscription.rs)用当前用户的 DPAPI 加密账号、注册信息和令牌。普通设置只记录本机随机账号标识和模型偏好。安装版和便携版共用配置时，续期先获取文件锁并重读当前令牌。已发出的续期请求在超时范围内完成轮换，避免取消后再次使用旧令牌。
+- [流式响应](../../crates/ai-chatgpt/src/stream.rs)仅在收到成功的完成事件后交付文本，随后复核登录会话。任务层继续检查内容格式、仓库状态和提交目标。额度不足、断流、拒绝或取消均不应用未完成的回答。模型无 Git 写权限。
+
+### 验证范围
+
+常规回归运行 `./tools/verify.ps1 -Offline`。[模拟授权测试](../../crates/ai-chatgpt/src/auth/tests.rs)只连接本地回环服务，使用临时身份，验证登录、两个独立进程竞争时只续期一次，以及退出时撤销轮换后的令牌。额度不足和断流用模拟响应覆盖。安装与卸载演练使用独立注册表项、凭据和临时签名。
+
+[真实账号测试](../../crates/repo-session/tests/sync/ai.rs)默认跳过。仅在账号持有人同意后，指定全新的 `GITFLUX_HOME`，用该配置在桌面端授权并保存模型。保持相同配置目录，设置 `GITFLUX_SUBSCRIPTION_TEST=synthetic-only`，运行 `cargo test --release --locked --offline -p repo-session --test sync live_chatgpt_synthetic_only -- --ignored`。这里的 `--offline` 只约束 Cargo，测试本身会调用 OpenAI 并消耗套餐用量。结束后从测试配置退出账号。
+
+本次实测使用临时 Git 仓库，完成了授权、跨进程读取已保存会话、获取模型、生成暂存说明、合并分支冲突及恢复本地修改。验证了合并提交中的 `margin=1` 与工作区未提交的 `margin=5` 分别保留。真实账号未等待自然过期，自动续期及额度用尽仅用模拟服务验证。
+
+### Windows 本地性能对照
+
+用同一台机器上的接入前后 Release 程序运行 `tools/measure-acceptance.ps1`，每种生成仓库启动三次。下表是启动到窗口可交互的中位数。样本量仅供初步对照。
+
+| 仓库 | 接入前 | 接入后 |
+| --- | ---: | ---: |
+| 日常 | 335 ms | 304 ms |
+| 大型 | 278 ms | 292 ms |
+| 百万提交，有索引 | 297 ms | 350 ms |
+| 百万提交，无索引 | 321 ms | 325 ms |
+
+在隔离配置中预选 ChatGPT，使用临时仓库启动并加载历史、提交详情和文件状态。3.5 秒的观察期内未触发凭据文件锁或本地测试代理连接，采样时没有常驻子进程。
+
+两轮 30 秒滚动对照均未通过前台有效性检查。接入前分别为 91.20 和 67.33 FPS，前台采样为 26/59 和 4/59。接入后分别为 31.87 和 44.80 FPS，前台采样为 1/59 和 3/59。无法据此判定性能变化或确认前台达到 60 FPS，需在持续前台的条件下复测。

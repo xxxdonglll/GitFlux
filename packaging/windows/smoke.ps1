@@ -7,13 +7,16 @@ $dir=(Resolve-Path -LiteralPath $Assets).Path
 $v=(Get-Content -LiteralPath "$dir/update-win-x64.json" -Raw | ConvertFrom-Json).version
 if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid version'}
 $base="GitFlux-$v-win-x64"
-$test=(New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("GitFlux 测试 "+[guid]::NewGuid()))).FullName
+# Use the same workspace volume and ordinary directory tree as rehearse.ps1.
+# A runner's redirected user TEMP may include junctions rejected by setup.
+$work=Join-Path $PSScriptRoot '..\..\target'
+$test=(New-Item -ItemType Directory -Path (Join-Path $work ("GitFlux 测试 "+[guid]::NewGuid()))).FullName
 $test
 $old=@{}
 foreach($key in 'APPDATA','LOCALAPPDATA','GITFLUX_HOME'){ $old[$key]=[Environment]::GetEnvironmentVariable($key) }
 function Invoke-SetupTest([string]$Program,[string[]]$Arguments){
     $p=Start-Process -FilePath $Program -ArgumentList $Arguments -WindowStyle Hidden -Wait -PassThru
-    if($p.ExitCode){throw "Setup test failed $($p.ExitCode)"}
+    if($p.ExitCode){throw "Setup test failed ($($p.ExitCode)) for $Program $Arguments"}
 }
 function Confirm-Window([string]$Path){
     if(!$Launch){return}

@@ -189,6 +189,7 @@ impl Desktop {
                         "ai" => ::settings::Page::Ai,
                         _ => ::settings::Page::Git,
                     };
+                    self.enter_ai_panel(w, cx);
                 }
                 cx.notify()
             }

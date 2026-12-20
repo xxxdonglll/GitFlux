@@ -5,13 +5,14 @@ default-members = ["apps/desktop"]
 
 [workspace.package]
 edition = "2024"
-version = "0.15.0"
+version = "0.16.0"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
 ai-core = { path = "crates/ai-core" }
 ai-deepseek = { path = "crates/ai-deepseek" }
+ai-chatgpt = { path = "crates/ai-chatgpt" }
 ai = { path = "features/ai" }
 zeroize = "1"
 update-core = { path = "crates/update-core" }

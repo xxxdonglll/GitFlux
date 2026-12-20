@@ -41,6 +41,7 @@ impl Desktop {
             tabs = tabs.child(button(title, title, o.tab == tab).on_click(cx.listener(
                 move |s, _, w, cx| {
                     s.options.tab = tab;
+                    s.enter_ai_panel(w, cx);
                     s.focus.focus(w, cx);
                     cx.notify()
                 },

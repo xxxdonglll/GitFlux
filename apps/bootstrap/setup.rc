@@ -1,7 +1,9 @@
 #pragma code_page(65001)
 #include <windows.h>
 #include "gitflux.rc"
+#ifndef GF_DESKTOP
 1 RT_MANIFEST "setup.manifest"
+#endif
 
 // The wizard uses a single modal dialog. Control IDs match setup/wizard.rs.
 101 DIALOGEX 0, 0, 350, 224
@@ -26,7 +28,7 @@ BEGIN
     AUTORADIOBUTTON "覆盖安装(&O)", 119, 16, 123, 145, 15, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "修复安装(&R)", 120, 171, 123, 152, 15
     LTEXT        "", 121, 16, 146, 318, 34, SS_NOPREFIX
-    AUTOCHECKBOX "同时删除个人配置和 AI 密钥(&D)", 123, 16, 128, 318, 15, WS_TABSTOP
+    AUTOCHECKBOX "同时删除个人配置和 AI 凭据(&D)", 123, 16, 128, 318, 15, WS_TABSTOP
     CONTROL      "", -1, "Static", SS_ETCHEDHORZ, 0, 184, 350, 1
     LTEXT        "GitFlux", 122, 15, 199, 110, 12
     PUSHBUTTON   "上一步(&P)", 3, 144, 195, 60, 19, WS_GROUP
