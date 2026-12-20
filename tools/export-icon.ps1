@@ -1,4 +1,4 @@
-# Regenerate the checked-in Windows icon and the 2x title bar asset on Windows.
+# Regenerate the Windows icon and 2x PNGs for the title bar and GitHub README.
 # Only needed after changing the master PNG, never during a Cargo build.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationCore
@@ -41,4 +41,6 @@ try {
     }
     foreach ($frame in $frames) { $writer.Write($frame.Bytes) }
 } finally { $writer.Dispose() }
-[IO.File]::WriteAllBytes("$assets/gitflux-48.png", ($frames | Where-Object Size -eq 48).Bytes)
+foreach ($size in 48,128) {
+    [IO.File]::WriteAllBytes("$assets/gitflux-$size.png", ($frames | Where-Object Size -eq $size).Bytes)
+}

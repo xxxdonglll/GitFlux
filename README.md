@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="apps/desktop/assets/gitflux.png" width="64" alt="GitFlux 应用图标">
+<img src="apps/desktop/assets/gitflux-128.png" width="64" height="64" alt="GitFlux 闪电 F 图标">
 
 # GitFlux
 
