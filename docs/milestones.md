@@ -1,6 +1,6 @@
 # GitFlux 开发里程碑与验收计划
 
-首个公开稳定版为 [0.14.4 安装与自动更新](architecture/auto-update.md)，[0.15.0 AI 模块](architecture/ai.md)已进入本地验证。前期进展见[0.14.3 本地提交撤销](parity/v0143.md)、[文件列表和差异性能复测](performance/v0141/README.md)和[本地发布验证](release/README.md)。历史报告记录各版当时的范围。后续开发与验收以本计划为准，模块职责见[架构说明](architecture/README.md)，七项性能目标见[性能基准](performance/README.md)。
+首个公开稳定版 [0.14.4](architecture/auto-update.md) 支持安装与自动更新。[0.15.0](architecture/ai.md) 新增 AI 提交说明与拉取冲突处理。前期进展见[0.14.3 本地提交撤销](parity/v0143.md)、[文件列表和差异性能复测](performance/v0141/README.md)和[发布验证](release/README.md)。历史报告记录各版当时的范围。后续开发与验收以本计划为准，模块职责见[架构说明](architecture/README.md)，七项性能目标见[性能基准](performance/README.md)。
 
 # 0.3.0 之后的功能范围
 

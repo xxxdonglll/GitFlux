@@ -6,9 +6,9 @@
 
 **用 Rust 和 GPUI 构建的高性能 Git 桌面客户端，专为大型仓库优化**
 
-Windows x64　·　简体中文　·　v0.14.4　·　[MIT](LICENSE)
+Windows x64　·　简体中文　·　[v0.15.0](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.15.0)　·　[MIT](LICENSE)
 
-[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Portable.zip)　·　[性能报告](docs/performance/v0144/README.md)　·　[操作指南](docs/guide.md)
+[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Portable.zip)　·　[性能报告](docs/performance/v0150/README.md)　·　[操作指南](docs/guide.md)
 
 </div>
 
@@ -16,14 +16,14 @@ Windows x64　·　简体中文　·　v0.14.4　·　[MIT](LICENSE)
 
 | 百万提交历史首屏 | 大型仓库完整状态 | 批量保存后刷新 | 文件差异首屏 |
 | :---: | :---: | :---: | :---: |
-| **406 ms** | **573 ms** | **97 ms** | **37 ms** |
+| **391 ms** | **521 ms** | **107 ms** | **42 ms** |
 | 无提交图索引，显示前 100 条提交及连线 | 20 万个跟踪文件和 1 万个未跟踪文件 | 预热后改动 100 个文件，列表更新至 10,100 项 | 选中新增 1,000 行的文本文件，显示首屏差异 |
 
-在 1 万次提交、1 万个跟踪文件的日常仓库里，从启动桌面进程到窗口可操作用时 **333 ms**。单独测试大型仓库时，进程树私有工作集峰值为 **132 MiB**。
+在 1 万次提交、1 万个跟踪文件的日常仓库里，从启动桌面进程到窗口可操作用时 **309 ms**。单独测试大型仓库时，进程树私有工作集峰值为 **132 MiB**。
 
-以上耗时取自 v0.14.4 候选程序在合成仓库上的 30 次采样，按第 95 百分位（P95）取值。测试机为 Windows 11、Ryzen 5 5600X、32 GB 内存、NVMe 硬盘。启动计时不含外层启动器和在线更新检查。
+以上耗时取自 v0.15.0 本地 Release 构建在合成仓库上的 30 次采样，按第 95 百分位（P95）取值。测试时未绑定 AI，启动计时不含外层启动器和在线更新检查。七项指标中六项达标，历史图滚动未达 60 FPS，仍需在窗口持续处于前台时复测。
 
-[复现步骤与全部七项结果](docs/performance/v0144/README.md) · [启动与历史原始数据](docs/performance/v0144/launch.csv) · [刷新](docs/performance/v0144/refresh.csv) · [差异](docs/performance/v0144/diff.csv) · [内存](docs/performance/v0144/memory.csv)
+[复现步骤与全部七项结果](docs/performance/v0150/README.md) · [启动与历史原始数据](docs/performance/v0150/launch.csv) · [刷新](docs/performance/v0150/refresh.csv) · [差异](docs/performance/v0150/diff.csv) · [内存](docs/performance/v0150/memory.csv) · [v0.14.4 候选版实测](docs/performance/v0144/README.md)
 
 ## Rust 如何缩短等待时间
 
@@ -52,25 +52,32 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 </details>
 
+## v0.15.0 新增可选的 AI 辅助
+
+- **起草提交说明。** 暂存文件后，点击「AI 生成说明」。复核草稿、修改措辞，再自行提交。
+- **处理拉取冲突。** 拉取前自动保护已跟踪的本地修改。发生文本冲突时，点击「AI 自动解决」可连续处理分支整合和恢复本地修改两个阶段的冲突。推送前请检查结果并运行测试。
+
+在「设置 → AI」绑定 DeepSeek API Key，选择模型和思考强度。密钥保存在 Windows 凭据管理器中。使用 AI 会将相关代码差异或冲突片段发送到 DeepSeek，可能产生费用。请先确认项目允许发送代码。[了解发送范围和恢复方法](docs/guide.md#使用-ai-助手)
+
 ## 安装与更新
 
 先安装 [Git for Windows](https://git-scm.com/download/win)。使用 Git LFS 的项目还需在本机配置 Git LFS。
 
 | 版本 | 使用方式 |
 | --- | --- |
-| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Setup.exe) | 双击确认，安装到当前用户目录。从开始菜单启动，在 Windows「已安装的应用」中卸载。 |
-| [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
+| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Setup.exe) | 双击确认，安装到当前用户目录。从开始菜单启动，在 Windows「已安装的应用」中卸载。 |
+| [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
 
 **从 0.14.3 及更早的预览版迁移**，请先保存提交草稿并关闭旧版，再安装新版或解压到新目录。两种发行包默认共用 `%LOCALAPPDATA%\GitFlux` 下的配置。
 
-启动后会在后台检查一次稳定版。也可按 <kbd>Ctrl</kbd> + <kbd>,</kbd>，打开「软件更新」。点击「立即更新」后，GitFlux 会下载并校验更新包，等 Git 任务结束后自动安装和重启。
+**从 0.14.4 升级**，从开始菜单或便携包顶层启动 GitFlux，等待右上角的新版提示。也可按 <kbd>Ctrl</kbd> + <kbd>,</kbd>，打开「软件更新」手动检查。点击「立即更新」后，GitFlux 会下载并校验更新包，等 Git 任务结束后自动安装和重启。
 
-> 首版尚无受信任的 Windows 发布者证书，系统可能提示未知发布者。请核对[官方发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.14.4)和 `SHA256SUMS.txt`。应用内更新另行验证 Ed25519 签名与 SHA-256 摘要。
+> 本版尚无受信任的 Windows 发布者证书，系统可能提示未知发布者。请核对[官方发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.15.0)和 [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/SHA256SUMS.txt)。应用内更新另行验证 Ed25519 签名与 SHA-256 摘要。
 
 <details>
 <summary>查看软件更新设置</summary>
 
-![GitFlux 软件更新页，显示当前版本和检查更新按钮](docs/showcase/updates.png)
+![GitFlux 0.14.4 检测到 0.15.0，显示立即更新和检查更新按钮](docs/showcase/updates.png)
 
 </details>
 
