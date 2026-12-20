@@ -86,12 +86,14 @@ pub enum Page {
     Display,
     Tools,
     Repository,
+    Updates,
 }
-pub const TABS: [(Page, &str); 4] = [
+pub const TABS: [(Page, &str); 5] = [
     (Page::Git, "Git 与身份"),
     (Page::Display, "外观与差异"),
     (Page::Tools, "外部工具"),
     (Page::Repository, "仓库与同步"),
+    (Page::Updates, "软件更新"),
 ];
 
 pub fn fetch_minutes(value: &str, trusted: bool) -> Result<u16, &'static str> {

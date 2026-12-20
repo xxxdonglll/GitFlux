@@ -11,6 +11,9 @@ diagnostics = ["dep:stats"]
 embed-resource = "3"
 
 [dependencies]
+updates.workspace = true
+update-windows.workspace = true
+update-core.workspace = true
 stats = { path = "../../features/stats", optional = true }
 gpui-kit.workspace = true
 anyhow.workspace = true

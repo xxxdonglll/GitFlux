@@ -177,6 +177,14 @@ impl Desktop {
                 }
                 return true;
             }
+            if form.id == "settings"
+                && self.options.tab == ::settings::Page::Updates
+                && key == "enter"
+                && !m.control
+            {
+                self.update_action(cx);
+                return true;
+            }
             if key == "tab" && !m.control {
                 let order = if form.id == "settings" {
                     self.options.focus_order(self.repo.is_some())

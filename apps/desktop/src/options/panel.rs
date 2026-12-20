@@ -49,6 +49,7 @@ impl Desktop {
         let hint = |t: &'static str| div().text_color(rgb(palette().muted)).child(t);
         let mut body = col().gap(px(10.)).py(px(10.));
         match o.tab {
+            Panel::Updates => body = body.child(self.updates_panel(cx)),
             Panel::Git => {
                 body=body.child(Self::setting_row(form,GitPath,"Git 程序",cx))
                     .child(div().text_color(rgb(palette().muted)).child(form.prompt.clone()))
@@ -161,6 +162,19 @@ impl Desktop {
             .child(
                 button("save", "保存", true).on_click(cx.listener(|s, _, w, cx| s.accept(w, cx))),
             );
+        let footer = if o.tab == Panel::Updates && self.clean_settings(cx) {
+            row()
+                .justify_end()
+                .child(button("close-updates", "关闭", false).on_click(cx.listener(
+                    |s, _, w, cx| {
+                        s.form = None;
+                        s.focus.focus(w, cx);
+                        cx.notify()
+                    },
+                )))
+        } else {
+            footer
+        };
         let panel = col()
             .max_h(relative(0.96))
             .w(px(646.))

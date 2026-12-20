@@ -1,0 +1,53 @@
+# Windows 自动更新 · 0.14.4
+
+GitFlux 从[项目的稳定发行页](https://github.com/xxxdonglll/GitFlux/releases/latest)检查新版本。正常启动后在首帧回调中发起一次后台检查，设置里的「软件更新」可随时重新检查。正在检查时复用同一任务，检查失败不会打断用户操作。首次开通更新需要安装或完整解压 0.14.4。
+
+[初始设计与验收清单](auto-update-design.md)保留了备选方案。实际交付使用 Rust 启动器和独立版本目录，避免更新框架替换正在使用的目录或主动终止进程。发行资产里没有 Velopack、NuGet 包或增量包。
+
+## 模块职责
+
+| 模块 | 入口与职责 |
+| --- | --- |
+| [桌面界面](../../apps/desktop/src/updater.rs) | 状态提示、进度、取消、任务等待和草稿交接。关闭选项不取消下载。 |
+| [更新服务](../../features/updates/src/lib.rs) | 匿名 HTTPS 请求、超时、流式下载、长度限制和进度。通过 Source 接口测试本地发行目录。 |
+| [更新核心](../../crates/update-core/src/lib.rs) | 稳定版本比较、Ed25519 验签、SHA-256、解压白名单和安装文件收据。 |
+| [Windows 交接](../../crates/update-windows/src/lib.rs) | 目录锁、切换版本、恢复、安装和卸载。 |
+| [启动器](../../apps/bootstrap/src/main.rs) | 启动当前版本，处理安装包尾部的签名负载和更新交接。 |
+| [发行工具](../../crates/update-core/src/bin/flux-release.rs) | 构建收据、ZIP、更新清单、独立签名和自解压安装程序。 |
+
+## 升级过程
+
+1. 客户端通过 GitHub 的 [latest/download 固定地址](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)读取 `update-win-x64.json` 及其 `.sig`。校验清单原始字节后才解析。要求产品、稳定通道、平台、架构和协议一致，仅接受更高的三段数字版本。匿名请求不携带仓库路径或 Git 凭据。
+2. 新版可用时工具栏标记设置入口。点「立即更新」后再次核对版本、长度和摘要，按固定仓库、标签和文件名下载便携包。安装版也用这份完整负载，保留原有安装入口。关闭设置后继续下载，取消则不交接。
+3. 文件最大 256 MiB，解压前验证签名清单所列长度和 SHA-256。仅向临时目录写入固定的白名单文件，验证已签名的文件收据，随后将版本目录移入 `versions/<版本号>`。当前程序始终可用。
+4. 等待 Git 写操作、网络任务、对话框、中文组字和其他实例结束。保存偏好及所有仓库非空提交草稿。无法安全保存时停止。安装时不提交文件，也不继续或中止已暂停的变基和合并。
+5. 顶层启动器等旧进程释放锁，验证原版与新版，写交接记录并原子替换 `current`。在原位置启动新版，恢复草稿。首帧确认后清除交接记录和草稿文件，更新卸载项版本。
+6. 启动失败时校验旧版并恢复一次，隔离失败包的摘要。等待超时但新进程仍在运行时不覆盖它。断电留下的交接记录由下次启动检查。无法校验时保留文件并停止自动覆盖，重新下载官方发行包修复。
+
+安装版目录为 `%LOCALAPPDATA%\Programs\GitFlux`。便携版可放在任意可写目录。每一份副本独立维护 `current`、`versions` 和交接记录。设置与临时草稿使用当前用户的 GitFlux 配置目录，测试可覆盖 `GITFLUX_HOME`。用户自行关闭应用前应保存重要草稿。
+
+## 制作与验收
+
+在 Windows x64、Rust MSVC、Windows SDK、Git for Windows 和 PowerShell 7 环境中执行。先检出对应的发布提交并更新 `packaging/windows/notes.md`。
+
+```powershell
+./tools/verify.ps1
+./packaging/windows/prepare.ps1 -SkipBuild
+./packaging/windows/rehearse.ps1 -Installed
+./packaging/windows/release.ps1
+cargo run --locked --release -p updates --example verify-release -- dist/stable
+./packaging/windows/smoke.ps1 -Assets dist/stable -Launch
+```
+
+- `rehearse.ps1` 在隔离目录中生成一次性密钥和模拟旧版本。分别验证一次启动失败和一次正常切换，用真实桌面程序确认新版本首帧。该脚本单独测试启动器，不会在生产频道投放测试包。
+- `verify-release` 用生产校验器检查本地资产、相同版本跳过和完整下载。省略最后的目录参数可测试真实公开更新源。测试目录按 0.0.0 模拟低版本，校验流程不会替换本机应用。
+- `smoke.ps1` 和 `rehearse.ps1 -Installed` 需要没有现存 GitFlux 安装的测试账户。安装与卸载测试仅使用隔离目录及该测试用户的注册表项。
+- 手动验证更新与设置变更并存、网络中断、磁盘不足、中文多行草稿、暂停冲突和多实例交接时，按[16 项验收清单](auto-update-design.md#9-验收清单)记录各项结果。上面的自动化脚本没有覆盖每一项手动测试。
+
+## 发布操作
+
+工作区版本、Windows 文件版本、发行标签和更新清单必须一致。首次发布在本机签名、生成 GitHub 草稿并复核。后续推送正式标签时由 [Windows stable release](../../.github/workflows/release.yml) 运行。仅使用受信任的主分支提交，拒绝覆盖旧版本。安装和便携包连同清单、分离签名和 `SHA256SUMS.txt` 一起发布。
+
+发布公钥在 [public.hex](../../crates/update-core/public.hex)。签名工具从标准输入读取私钥。发布工作流从 `stable-release` 环境读取 `GITFLUX_SIGNING_KEY`。本地发布从当前用户 Windows DPAPI 保护的 `%LOCALAPPDATA%\GitFluxPublishing\stable-key.dpapi` 读取。不要提交密钥、在日志打印或将私钥打包。普通贡献者可直接构建桌面客户端，不需要发布密钥。
+
+更新验签与 Windows Authenticode 是两套独立检查。0.14.4 安装包未附 Windows 发布者证书。签名不保护首次从不可信站点取得的程序。启动器保持固定，升级协议和公钥变更需要先规划旧客户端的兼容与迁移。过去的版本目录会保留以备恢复，卸载时清理受管文件。

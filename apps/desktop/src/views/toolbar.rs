@@ -5,7 +5,7 @@ use super::*;
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
     repository: bool,
-    badges: [usize; 3],
+    badges: [usize; 4],
     enabled: u32,
     scale: f32,
     compact: bool,
@@ -39,6 +39,7 @@ impl Desktop {
             "commit" => self.status.changed_paths,
             "push" => self.status.ahead,
             "pull" => self.status.behind,
+            "settings" => usize::from(self.updater.available()),
             _ => 0,
         }
     }
@@ -55,7 +56,7 @@ impl Desktop {
         });
         let key = Key {
             repository: self.repo.is_some(),
-            badges: ["commit", "pull", "push"].map(|id| self.toolbar_badge(id)),
+            badges: ["commit", "pull", "push", "settings"].map(|id| self.toolbar_badge(id)),
             enabled,
             scale,
             compact,

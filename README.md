@@ -1,90 +1,93 @@
+<div align="center">
+
+<img src="apps/desktop/assets/gitflux.png" width="84" alt="GitFlux 应用图标">
+
 # GitFlux
 
-用 Rust、GPUI 0.3.0 和 GPUI Kit 1.0.0 开发的 Git 桌面客户端。首版面向 Windows x64。界面以 Sourcetree for Windows 3.4.33 简体中文版为参照，当前为 **0.14.3 本地开发预览**。
+**为 Windows 开发者打造的中文 Git 桌面客户端**
 
-顶部工具栏已移除「命令行模式」按钮，可从「工具」菜单或按 Ctrl + 反引号打开命令行。
+查看分支历史、挑选要提交的代码、撤销本地提交，都可以在一个窗口里完成。
 
-按 Ctrl+1 打开文件状态，直接点击「列表」或「文件树」切换。左侧「待定的文件」按类型筛选，右侧搜索框按文件名或路径筛选。「列表」上栏显示已暂存文件，下栏先勾选再批量暂存。「文件树」沿用勾选即暂存的方式。切换视图本身不会改变 Git 暂存区。
+[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Portable.zip)　·　[更新记录与校验值](https://github.com/xxxdonglll/GitFlux/releases/latest)　·　[操作指南](docs/guide.md)
 
-默认使用深色主题。按 Ctrl+, 打开「外观与差异」，可预览浅色、深色或跟随系统。保存后所有仓库共用所选主题，取消或按 Esc 恢复。窗口菜单和标题栏合并为一行，拖动菜单右侧的空白区可移动窗口，双击可最大化或还原。详见[功能与验证记录](docs/parity/v0143.md)、[操作说明](packaging/windows/START.md)和[0.14.1 性能复测](docs/performance/v0141/README.md)。
+Windows x64　·　v0.14.4　·　Rust + GPUI　·　[MIT](LICENSE)
 
-## 启动
+</div>
 
-本机可直接运行 `dist\GitFlux\GitFlux.exe`，也可以解压 `dist\GitFlux-0.14.3-preview-win-x64.zip` 后启动。预览包未签名，使用已安装的 Git for Windows。首次打开可以选择「添加」「创建」或「克隆」。应用会恢复标签顺序，启动时只加载上次活动仓库。打开仓库前请确认其来源可信，Git 操作可能触发本机配置、过滤器、钩子与凭据助手。
+![GitFlux 深色主题下的历史图、分支引用、提交详情与逐行差异](docs/showcase/history.png)
 
-下面的命令在项目根目录执行。示例仓库位于忽略目录，包含合并历史、已暂存文件、两处未暂存的文本修改和两个未跟踪文件。它可以用于练习真实 Git 操作。
+## 为什么使用 GitFlux
 
-```powershell
-if (-not (Test-Path .\target\examples\Aurora)) {
-    cargo run --release --locked -p gitflux-bench -- sample target\examples\Aurora
-}
-.\dist\GitFlux\GitFlux.exe .\target\examples\Aurora
-```
+- **提交前，精确选择改动。** 在列表里勾选多个文件后一次暂存，或在文件树中勾选整个目录。一个文件里有两项修改时，可以只暂存其中一块或几行。
+- **撤销本地提交，保留手上的工作。** 每次确认后撤销最近一次符合条件的本地提交，保留工作区改动，将提交内容放回暂存区并恢复提交说明。可以从历史备份找回原来的提交。
+- **从一行代码追到一次合并。** 在历史图中按分支、作者或提交说明筛选，查看文件历史、逐行追溯、跳转到提交，或比较两个版本。
+- **在多个仓库间切换。** 用标签和书签切换项目。打开历史时先加载首批记录，启动时只恢复活动仓库的数据。深色、浅色和跟随系统三种主题可选。
+- **沿用本机 Git。** 可以直接打开本地仓库，无需绑定托管平台账号。HTTPS、SSH、凭据助手和签名沿用本机 Git 配置。软件更新使用公开发行资源，不上传仓库代码。
 
-1. 选中历史记录，在下方检查文件和红绿差异。单击侧栏分支过滤记录，双击本地分支可确认检出。
-2. 按 Ctrl+1 选中 `src/config.rs`，点击第一处差异下方的「暂存区块」。同一文件会出现在上下两栏。点击上栏查看已暂存的区块，点击下栏查看剩余修改。按行操作时从左侧行号拖选，替换需要同时选中红色和绿色行。
-3. 检查所有已暂存文件后再提交。示例仓库初始已有一个暂存文件。切换仓库会保留当前进程内的提交草稿。按 F6 或 Shift+F6 切换输入区，提交说明中按 Ctrl+Enter 提交。
-4. 在「列表」下栏点文件名预览，勾选复选框或按空格选择要暂存的文件。Ctrl+Shift+A 全选当前匹配项，保留先前勾选的文件。筛选时已勾选项始终显示。「取消全选」清空勾选。点击「暂存」一次写入所有勾选文件的当前修改。上栏选中文件后可取消暂存。提交包含整个索引，有隐藏文件时需确认。
-5. 切换到「文件树」后，勾选即暂存，取消勾选即取消暂存。部分暂存的文件显示半选，右侧标签可切换两份差异。勾选目录会处理子目录里的文件，折叠不缩小范围。搜索或筛选时只影响匹配文件。右键目录也可暂存或取消暂存匹配文件。勾选「修改最后一次提交」时，空白草稿会载入上次说明。若确认后分支、HEAD 或暂存内容有变化，提交会中止并保留草稿。
-6. 点击左侧「贮藏」中的条目，逐个查看文件差异。「应用」保留贮藏，「弹出」成功后移除贮藏，「删除」只移除所选记录。可在仓库路径后加 `--stash` 预览最新一条，或加 `--files` 启动到文件状态。两种入口均可追加 `--compact` 使用 960 × 650 的初始窗口。
-7. 按 Ctrl+2 查看历史。Ctrl+F 可按提交信息、作者、路径或 SHA 搜索。默认提交信息模式保留前缀用法，包括 `author:Lin`、`id:1e4648f` 和 `path:src/config.rs`。点击差异栏的「文件历史」可直接按路径查询。F5 刷新，点击底部状态栏查看完整操作结果。
+<details>
+<summary><b>查看浅色主题下的双栏暂存与代码差异</b></summary>
 
-## 浏览与追溯
+![上方是已暂存文件，下方可勾选待暂存文件，右侧可逐块暂存](docs/showcase/files.png)
 
-- 图谱上的空心点表示合并。用「时间序 / 拓扑序」切换顺序。宽窗口显示独立分支与标签列，窄窗口将标记放在描述前。选中提交后可点击父提交，按 Ctrl 点击可与相应父提交比较。
-- Ctrl+F 搜索，Ctrl+Alt+F 组合筛选提交说明、作者、文件或目录和提交日期。Esc 停止历史查询。Ctrl+Shift+F 仍用于获取。
-- 从文件差异点「文件历史」，按该版本的文件名沿改名记录回溯。「按行审阅」可查看当前行与原始行号，单击一行可跳到来源提交和原路径。
-- Ctrl+G 输入至少 4 位的唯一 SHA。列表外的目标会作为起点显示其祖先，点「返回原列表」恢复原来的选择。右键提交可固定比较基准，选中其他分支或搜索结果后点「与基准比较」，也可反向比较。
-- 在命令行运行 `GitFlux.exe 仓库路径 --commit 目标SHA` 可直接定位，追加 `--base 基准SHA` 进行比较。
+</details>
 
-## 分支、忽略与变基
+## 安装与更新
 
-- 本地与远程分支可以按路径前缀折叠。输入筛选文字时保留完整分支名，清空后恢复原折叠状态。
-- 右键未跟踪文件，可按路径、目录、扩展名或包含固定文字的文件名通配符忽略。先核对匹配范围和写入内容，确认后仅追加到根目录 `.gitignore`。
-- 普通变基和拉取分叉后的变基都会显示源与目标提交、当前分支独有的提交和恢复方式。预览最多列出最近 200 条，执行仍覆盖完整范围。确认后创建历史备份，操作遇到冲突时可中止。可在「历史备份」下从原提交新建恢复分支。请避免改写共享历史。
+先安装 [Git for Windows](https://git-scm.com/download/win)。使用 Git LFS 的项目还需在本机配置 Git LFS。
 
-## 撤销与整理本地提交
+| 版本 | 使用方式 |
+| --- | --- |
+| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Setup.exe) | 双击确认，安装到当前用户目录。从开始菜单启动，在 Windows「已安装的应用」中卸载。 |
+| [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
 
-在「文件状态」底部点击「提交」左侧的「撤销上次提交」，核对分支和提交编号再确认。每次撤销一条，可连续撤销到首次提交。没有远端或没有设置上游的分支也能使用。已知远端包含当前提交时，撤销按钮置灰。原提交保存在「历史备份」，可从中创建恢复分支。
+**从 0.14.3 及更早的预览版迁移**，请先保存提交草稿并关闭旧版，再安装新版或解压到新目录。两种发行包默认共用 `%LOCALAPPDATA%\GitFlux` 下的配置。
 
-撤销后自动切回列表并清除文件筛选，改动回到已暂存区，原有未暂存修改保留。自动恢复本次撤销的提交说明，保留手写草稿。撤销合并提交会退回当前分支合并前的位置，保留合入的改动与冲突解决结果。普通提交不会重建合并关系。
+启动后会在后台检查一次稳定版。也可按 <kbd>Ctrl</kbd> + <kbd>,</kbd>，打开「软件更新」。点击「立即更新」后，GitFlux 会下载并校验更新包，等 Git 任务结束后自动安装和重启。
 
-如需压缩或重排，先抓取远端，确认当前分支有远端上游、仅领先且没有未解决的冲突。右键当前分支或打开「仓库」菜单，选择「整理本地提交」。从旧到新移动提交，使用「压入上一条」合并，确认前可取消。
+> 首版尚无受信任的 Windows 发布者证书，系统可能提示未知发布者。请核对[官方发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.14.4)和 `SHA256SUMS.txt`。应用内更新另行验证 Ed25519 签名与 SHA-256 摘要。
 
-未推送范围根据本地远端跟踪引用判断。其他人刚推送的内容、未抓取的分支和已删除的远端引用可能无法识别。整理使用 Git 底层命令重新生成提交，不会保留旧签名或运行普通提交钩子。请先在练习仓库验证。
+<details>
+<summary>查看软件更新设置</summary>
 
-发生合并、变基、遴选或回滚冲突后，进入「文件状态 → 查看冲突」。可以选择一侧，或在外部编辑器保存后标记解决。变基时第一侧是变基目标与已重放的提交。核对暂存区再点击「继续」。
+![GitFlux 软件更新页，显示当前版本和检查更新按钮](docs/showcase/updates.png)
+
+</details>
+
+## 试一次有选择的提交
+
+1. 点击「添加」打开可信仓库，按 <kbd>Ctrl</kbd> + <kbd>1</kbd> 查看文件状态。
+2. 在下栏勾选文件，点击「暂存」。如果只想提交一部分，选中文件后在右侧使用「暂存区块」。
+3. 在上栏复核即将提交的内容，输入提交说明，按 <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 提交。
+
+打开仓库或执行 Git 操作可能触发本机钩子、过滤器和凭据助手。可以先用[示例仓库](docs/guide.md)练习。
+
+## 大型仓库实测
+
+以下是 0.14.4 候选程序在 Windows 11、Ryzen 5 5600X、32 GB 内存、NVMe 存储上的合成仓库测试。每个启动场景运行 30 次，表格列出第 95 百分位耗时。真实项目会受磁盘、文件数量和 Git 配置影响。
+
+| 用户操作 | 测试范围 | P95 |
+| --- | --- | ---: |
+| 启动到主窗口可操作 | 1 万次提交、1 万个跟踪文件 | 333 ms |
+| 读取完整状态 | 20 万个跟踪文件、1 万个未跟踪文件 | 573 ms |
+| 批量保存后刷新 | 预热后改动 100 个文件，显示 10,100 项 | 97 ms |
+| 打开百万提交历史 | 无提交图索引，前 100 条及连线可见 | 406 ms |
+
+[七项测试、原始记录和测量限制](docs/performance/v0144/README.md)
 
 ## 从源码构建
 
-Windows 需要 Rust stable MSVC 工具链、Visual Studio C++ 构建工具、Windows SDK 和 Git for Windows。本机使用 rustc 1.100.1 与 Git 2.54.0.windows.1 验证。首次构建需要拉取 Cargo.lock 中的依赖。
+安装 Rust stable MSVC、Visual Studio C++ 构建工具、Windows SDK 和 Git for Windows。在 PowerShell 7 中运行以下命令。
 
 ```powershell
-cargo build --release --locked
-.\target\release\gitflux.exe .
-cargo run --release --locked -p gitflux --features diagnostics -- .
+git clone https://github.com/xxxdonglll/GitFlux.git
+cd GitFlux
+cargo run --release --locked -p gitflux
 ```
 
-最后一条命令额外装配「工具 → 仓库统计」测试面板。标准版本不启用它。PowerShell 7 下运行下列脚本检查工程和生成本地预览包。已缓存依赖时可追加 `-Offline`。
+使用 `./tools/verify.ps1` 运行格式检查、Clippy、测试和发布构建。源码直接运行时不会自动替换本地开发程序。
 
-```powershell
-.\tools\verify.ps1
-.\packaging\windows\portable.ps1
-```
+[模块架构](docs/architecture/README.md) · [扩展示例](docs/extensions/README.md) · [自动更新](docs/architecture/auto-update.md) · [发布检查](docs/release/README.md) · [开发手册](docs/README.md)
 
-配置保存在 `%LOCALAPPDATA%\GitFlux\settings.json`。设置环境变量 `GITFLUX_HOME` 可以隔离测试配置。「工具 → 选项」可指定可信的 git.exe，查看 Git、Git LFS、Git Flow 检测结果。预览包不含 Git，网络身份与签名沿用本机 Git 机制。
+欢迎通过 [Issues](https://github.com/xxxdonglll/GitFlux/issues) 提交复现步骤、Windows 版本、Git 版本与应用版本。请先移除私有仓库地址、文件内容和凭据。
 
-## 大文件、身份与外部工具
-
-- 在已有 LFS 配置的仓库中用「工具 → 拉取LFS对象」核对指针和本地对象。工作区超过 2 MiB 的普通文件先显示类型及大小。更新子模块前会检查本地修改，并显示需要检出的提交。
-- Ctrl+, 打开选项。可指定字号、界面字体、初始页面、统一或并排差异，当前仓库可单独覆盖。提交姓名和邮箱在「工具」中按当前仓库或全局分别设置。
-- 在「仓库与同步」信任仓库后可设置自动获取的远端及间隔。默认关闭，自动获取不整合本地分支。
-- Ctrl+Alt+E 打开工作文件，Ctrl+Alt+D 将临时副本交给外部差异工具。两侧都是普通文件时可调用外部合并工具，退出后重新核对索引。参数与注意事项见[使用说明](packaging/windows/START.md)。
-
-## 实现与限制
-
-- [开发手册](docs/README.md) 和 [后续开发计划](docs/milestones.md) 记录按 GitHub Desktop 日常流程精简后的范围和版本顺序。[预览版覆盖清单](docs/parity/v0143.md) 记录 0.14.3 的验证结果。
-- [工程结构](docs/architecture/README.md) 和 [扩展示例](docs/extensions/README.md) 说明 18 个 Cargo 包的职责和内置模块接入方法。Git 引擎和扩展接口不依赖 GPUI。
-- [0.14.1 性能基准](docs/performance/v0141/README.md) 提供测试命令、原始数据和计时边界。本版处在 M11 回归阶段，完整验收仍有待办项。
-- 当前只支持 Git 工作树。普通文本按 UTF-8 预览，单文件补丁限 2 MiB 和 3 万行。支持处理末行无换行符的差异。按行或区块处理已暂存重命名和可执行权限变化时只改变文本内容。纯改名、纯权限变化及特殊文件请按整个文件操作。区块栏按每页六项显示。
-- GitHub.com、GitHub Enterprise 和其他远端均按 URL 克隆，通过系统 Git 使用 HTTPS 或 SSH 同步。GitFlux 不管理托管平台账户。后续计划包括保留功能回归、性能验收、安装签名与升级验证。简体中文布局尚未逐屏完成高 DPI 对照。
+GitFlux 自有代码使用 [MIT 许可证](LICENSE)。依赖和第三方素材保留各自的许可，发行包中的 `THIRD-PARTY.txt` 提供依赖声明及源码链接。

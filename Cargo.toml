@@ -5,10 +5,16 @@ default-members = ["apps/desktop"]
 
 [workspace.package]
 edition = "2024"
-version = "0.14.3"
+version = "0.14.4"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]
+update-core = { path = "crates/update-core" }
+update-windows = { path = "crates/update-windows" }
+updates = { path = "features/updates" }
+ring = "0.17.14"
+zip = { version = "4.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 anyhow = "1"
 async-channel = "2"
 gpui-kit = "=1.0.0"

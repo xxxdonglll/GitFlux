@@ -1013,6 +1013,9 @@ impl Render for Desktop {
                 cx,
             ))
             .child(body)
+            .when(self.updater.show_notice() && self.form.is_none(), |r| {
+                r.child(self.update_notice(cx))
+            })
             .when(self.full_footer(), |d| d.child(self.footer(cx)))
             .when_some(self.menu, |r, m| r.child(self.menu_popup(m, w, cx)))
             .when_some(self.context.as_ref(), |r, m| {

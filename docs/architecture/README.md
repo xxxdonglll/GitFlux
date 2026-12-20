@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-目前工作区有 18 个包。应用程序位于 `apps/desktop`，窗口装配在 `main.rs`，异步查询和结果版本检查在 `engine.rs`，命令与对话框在 `controls.rs`，键盘路由在 `keyboard.rs`，带目标对象的右键操作在 `context_menu.rs`，主视图在 `views.rs` 和 `views/`。公共样式在 `crates/ui-kit`，图标由 GPUI Kit 内嵌。仓库集成测试位于 `crates/repo-session/tests`。
+目前工作区有 22 个包。[Windows 自动更新](auto-update.md)由启动器、签名验证、安装切换与更新服务四个包组成。应用程序位于 `apps/desktop`，窗口装配在 `main.rs`，异步查询和结果版本检查在 `engine.rs`，命令与对话框在 `controls.rs`，键盘路由在 `keyboard.rs`，带目标对象的右键操作在 `context_menu.rs`，主视图在 `views.rs` 和 `views/`。公共样式在 `crates/ui-kit`，图标由 GPUI Kit 内嵌。仓库集成测试位于 `crates/repo-session/tests`。
 
 `crates/platform` 只在全局偏好中保存主题。`apps/desktop/src/appearance.rs` 管理当前选择和系统外观通知，预览独立于持久化配置。切换仓库只应用该仓库的显示设置。实际深浅发生变化时，桌面端更新 `crates/ui-kit/src/palette.rs` 中 UI 线程使用的静态色板、GPUI Kit 控件主题与工具栏缓存，历史图绘制和虚拟行直接读取当前色板。Git 会话和查询不依赖主题。
 

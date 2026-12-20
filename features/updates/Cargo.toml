@@ -1,0 +1,13 @@
+[package]
+name = "updates"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+update-core.workspace = true
+update-windows.workspace = true
+tempfile.workspace = true
+ureq = { version = "3.6", default-features = false, features = ["native-tls", "win-system-proxy"] }

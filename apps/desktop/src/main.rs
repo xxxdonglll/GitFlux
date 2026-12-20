@@ -21,6 +21,7 @@ mod options;
 mod sync;
 mod timings;
 mod undo;
+mod updater;
 mod views;
 use ::platform as native;
 use extension_api::Registry;
@@ -89,6 +90,7 @@ struct Desktop {
     prefs: native::Preferences,
     appearance: appearance::Appearance,
     options: options::Options,
+    updater: updater::Updater,
     schedule: Option<Task<()>>,
     identity: Option<(repo_session::Scope, repo_session::Identity)>,
     workflow: Option<repo_session::WorkflowPlan>,
@@ -295,6 +297,7 @@ impl Desktop {
             prefs,
             appearance,
             options: Default::default(),
+            updater: Default::default(),
             schedule: None,
             identity: None,
             workflow: None,
@@ -364,6 +367,7 @@ impl Desktop {
             list_width: list_width.clamp(228., 1000.),
             history_height: history_height.clamp(135., 1600.),
         };
+        desktop.init_updates(window, cx);
         if let Some(path) = initial {
             desktop.open(path, None, cx)
         }

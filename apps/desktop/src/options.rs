@@ -30,9 +30,35 @@ pub(super) struct Options {
     display: [native::Display; 2],
     trusted: bool,
     error: String,
+    initial: Option<Snapshot>,
 }
 
+#[derive(PartialEq)]
+struct Snapshot {
+    inputs: Vec<String>,
+    display: [native::Display; 2],
+    trusted: bool,
+    theme: native::ThemePreference,
+}
 impl Desktop {
+    fn settings_snapshot(&self, cx: &Context<Self>) -> Option<Snapshot> {
+        let form = self.form.as_ref().filter(|f| f.id == "settings")?;
+        Some(Snapshot {
+            inputs: form
+                .fields
+                .iter()
+                .map(|i| i.read(cx).value().to_string())
+                .collect(),
+            display: self.options.display.clone(),
+            trusted: self.options.trusted,
+            theme: self.appearance.choice,
+        })
+    }
+    pub(super) fn clean_settings(&self, cx: &Context<Self>) -> bool {
+        self.form.as_ref().is_some_and(|f| {
+            f.id == "settings" && !f.fields.iter().any(|i| i.read(cx).is_composing())
+        }) && self.settings_snapshot(cx) == self.options.initial
+    }
     pub(super) fn open_options(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let root = self.repo.as_ref().map(Repository::path);
         let project = root
@@ -84,6 +110,7 @@ impl Desktop {
             fields,
             action: None,
         });
+        self.options.initial = self.settings_snapshot(cx);
         self.focus.focus(w, cx);
         self.probe_tools(cx)
     }
@@ -333,7 +360,7 @@ impl Options {
             Panel::Display => &[Font, Size],
             Panel::Tools => &[Editor, Compare, CompareArgs, Merge, MergeArgs],
             Panel::Repository if has_repo => &[Remote, Minutes],
-            Panel::Repository => &[],
+            Panel::Repository | Panel::Updates => &[],
         };
         fields.iter().map(|&v| v as usize).collect()
     }
