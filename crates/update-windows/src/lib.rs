@@ -258,10 +258,7 @@ impl Install {
         Ok(())
     }
     pub fn session(&self) -> Result<PathBuf> {
-        let base = env::var_os("GITFLUX_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("GitFlux")))
-            .context("无法定位用户配置")?;
+        let base = platform::user_data_dir().context("无法定位用户配置")?;
         fs::create_dir_all(&base)?;
         let hash = update_core::hash(self.0.to_string_lossy().to_lowercase().as_bytes())?;
         Ok(base.join(format!("update-{}.json", &hash[..16])))

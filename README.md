@@ -65,8 +65,10 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 | 版本 | 使用方式 |
 | --- | --- |
-| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Setup.exe) | 四步向导仅为当前用户安装，可选择目录和快捷方式。再次运行可原地覆盖或修复同版本。在 Windows「已安装的应用」中卸载。 |
+| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Setup.exe) | 四步向导仅为当前用户安装，可选择目录和快捷方式。再次运行可原地覆盖或修复同版本。从 Windows「已安装的应用」进入三步卸载向导。 |
 | [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.15.0/GitFlux-0.15.0-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
+
+**卸载前请注意**　卸载向导默认清理 GitFlux 个人配置和本机 AI 密钥，使用同一配置的便携版也会受到影响。想保留这些数据，请在确认页取消勾选。仓库和未提交的修改始终保留。[查看卸载说明](packaging/windows/START.md#卸载与数据清理)
 
 **从 0.14.3 及更早的预览版迁移**，请先保存提交草稿并关闭旧版，再安装新版或解压到新目录。两种发行包默认共用 `%LOCALAPPDATA%\GitFlux` 下的配置。
 

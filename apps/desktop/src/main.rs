@@ -380,6 +380,16 @@ impl Desktop {
 }
 fn main() {
     timings::init();
+    // The installed and portable applications share preferences and AI credentials.
+    // Hold this before loading preferences, through the last save on exit.
+    #[cfg(windows)]
+    let _profile = match update_windows::setup::profile_lease() {
+        Ok(guard) => guard,
+        Err(e) => {
+            update_windows::setup::error(&format!("无法打开 GitFlux\n\n{e:#}"));
+            return;
+        }
+    };
     // Prefer GPUI's HWND swap chain on Windows. Respect explicit overrides
     // and restore the environment before launching any tools or Git children.
     #[cfg(windows)]

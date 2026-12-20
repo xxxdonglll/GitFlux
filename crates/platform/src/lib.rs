@@ -63,12 +63,15 @@ pub struct HistoryView {
     pub first_parent: bool,
     pub topological: bool,
 }
-fn data_file() -> Option<PathBuf> {
+/// Settings and update recovery data share this location, including portable copies.
+pub fn user_data_dir() -> Option<PathBuf> {
     std::env::var_os("GITFLUX_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("GitFlux")))
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".gitflux")))
-        .map(|p| p.join("settings.json"))
+}
+fn data_file() -> Option<PathBuf> {
+    user_data_dir().map(|p| p.join("settings.json"))
 }
 pub fn system_git() -> PathBuf {
     #[cfg(windows)]

@@ -38,6 +38,71 @@ const REPLACE: i32 = 119;
 const REPAIR: i32 = 120;
 const HINT: i32 = 121;
 const PRODUCT: i32 = 122;
+const PURGE: i32 = 123;
+
+mod removal;
+pub(super) fn uninstall(installed: Existing) -> Result<()> {
+    show(removal::Removal::new(installed))
+}
+
+trait Flow {
+    const CAPTION: &'static str;
+    fn init(&mut self, w: Dialog);
+    fn render(&self, w: Dialog);
+    fn navigate(&mut self, w: Dialog, id: i32) -> Result<()>;
+    fn poll(&mut self, w: Dialog) -> Result<()>;
+    fn after_error(&self, _w: Dialog) {}
+}
+
+struct Modal<T> {
+    flow: T,
+    title_font: HFONT,
+}
+
+#[derive(Default)]
+struct Job {
+    step: Arc<AtomicUsize>,
+    worker: Option<JoinHandle<Result<()>>>,
+}
+impl Job {
+    fn start(
+        &mut self,
+        w: Dialog,
+        run: impl FnOnce(&dyn Fn(usize)) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let step = self.step.clone();
+        step.store(0, Ordering::Relaxed);
+        ensure!(
+            unsafe { SetTimer(w.0, 1, 40, None) } != 0,
+            "无法启动进度计时器"
+        );
+        match std::thread::Builder::new().spawn(move || run(&|i| step.store(i, Ordering::Relaxed)))
+        {
+            Ok(task) => self.worker = Some(task),
+            Err(e) => {
+                unsafe {
+                    KillTimer(w.0, 1);
+                }
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+    fn finish(&mut self, w: Dialog) -> Option<Result<()>> {
+        if !self.worker.as_ref()?.is_finished() {
+            return None;
+        }
+        unsafe {
+            KillTimer(w.0, 1);
+        }
+        Some(
+            self.worker
+                .take()?
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("任务意外停止，请重试"))),
+        )
+    }
+}
 
 const PROGRESS: [(usize, &str); 6] = [
     (4, "正在检查安装位置…"),
@@ -61,9 +126,7 @@ struct Wizard {
     package: Arc<Package>,
     options: Options,
     page: Page,
-    step: Arc<AtomicUsize>,
-    worker: Option<JoinHandle<Result<()>>>,
-    title_font: HFONT,
+    job: Job,
     free: u64,
 }
 
@@ -116,7 +179,7 @@ impl Dialog {
     }
 }
 
-impl Wizard {
+impl<T: Flow> Modal<T> {
     fn init(&mut self, w: Dialog) {
         // SAFETY: all handles belong to the live dialog or its module. The
         // derived title font stays alive until DialogBoxParamW returns.
@@ -139,6 +202,17 @@ impl Wizard {
                 self.title_font = CreateFontIndirectW(&lf);
                 SendMessageW(w.item(TITLE), WM_SETFONT, self.title_font as usize, 1);
             }
+            let caption: Vec<_> = T::CAPTION.encode_utf16().chain([0]).collect();
+            SetWindowTextW(w.0, caption.as_ptr());
+        }
+        self.flow.init(w);
+    }
+}
+impl Flow for Wizard {
+    const CAPTION: &'static str = "GitFlux 安装向导";
+    fn init(&mut self, w: Dialog) {
+        w.show(PURGE, false);
+        unsafe {
             SendMessageW(w.item(PATH), EM_SETLIMITTEXT, 1000, 0);
             if self.options.previous.is_some() {
                 SendMessageW(w.item(PATH), EM_SETREADONLY, 1, 0);
@@ -293,15 +367,8 @@ impl Wizard {
                 let mut options = self.options.clone();
                 options.desktop = w.checked(DESKTOP);
                 options.menu = w.checked(MENU);
-                let step = self.step.clone();
-                step.store(0, Ordering::Relaxed);
-                ensure!(
-                    unsafe { SetTimer(w.0, 1, 40, None) } != 0,
-                    "无法启动安装进度计时器"
-                );
-                self.worker = Some(std::thread::Builder::new().spawn(move || {
-                    package.install(&options, |i| step.store(i, Ordering::Relaxed))
-                })?);
+                self.job
+                    .start(w, move |step| package.install(&options, step))?;
                 Installing
             }
             (Done, IDOK) => {
@@ -320,28 +387,27 @@ impl Wizard {
     }
 
     fn poll(&mut self, w: Dialog) -> Result<()> {
-        if self.worker.as_ref().is_none_or(|job| !job.is_finished()) {
-            w.progress(self.step.load(Ordering::Relaxed));
+        if self.page != Installing {
             return Ok(());
         }
-        unsafe {
-            KillTimer(w.0, 1);
-        }
-        let result = self
-            .worker
-            .take()
-            .unwrap()
-            .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("安装任务意外停止")));
+        let Some(result) = self.job.finish(w) else {
+            w.progress(self.job.step.load(Ordering::Relaxed));
+            return Ok(());
+        };
         self.page = if result.is_ok() { Done } else { Review };
         self.render(w);
         result
+    }
+    fn after_error(&self, w: Dialog) {
+        if self.page == Location {
+            w.focus(PATH)
+        }
     }
 }
 
 // SAFETY: the modal dialog runs on the thread owning state. Nested Win32
 // messages may paint but cannot borrow state while a command is in progress.
-unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
+unsafe extern "system" fn callback<T: Flow>(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
     let w = Dialog(hwnd);
     unsafe {
         match msg {
@@ -365,7 +431,7 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             WM_COMMAND | WM_CLOSE | WM_TIMER => 0,
             _ => return 0,
         };
-        let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Wizard>;
+        let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Modal<T>>;
         if state.is_null() {
             return 0;
         }
@@ -377,36 +443,39 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                 wizard.init(w);
                 return 0;
             }
-            WM_TIMER if wp == 1 && wizard.page == Installing => wizard.poll(w),
-            WM_CLOSE => wizard.navigate(w, IDCANCEL),
-            WM_COMMAND if wp >> 16 == 0 => wizard.navigate(w, (wp & 0xffff) as i32),
+            WM_TIMER if wp == 1 => wizard.flow.poll(w),
+            WM_CLOSE => wizard.flow.navigate(w, IDCANCEL),
+            WM_COMMAND if wp >> 16 == 0 => wizard.flow.navigate(w, (wp & 0xffff) as i32),
             _ => return 0,
         };
         if let Err(e) = result {
             let text: Vec<_> = format!("{e:#}").encode_utf16().chain([0]).collect();
+            let caption: Vec<_> = T::CAPTION.encode_utf16().chain([0]).collect();
             MessageBoxW(
                 hwnd,
                 text.as_ptr(),
-                windows_sys::core::w!("GitFlux 安装向导"),
+                caption.as_ptr(),
                 MB_ICONWARNING | MB_OK,
             );
-            if wizard.page == Location {
-                w.focus(PATH)
-            }
+            wizard.flow.after_error(w);
         }
     }
     1
 }
 
 pub(super) fn run(package: Package, options: Options) -> Result<()> {
-    let wizard = RefCell::new(Wizard {
+    show(Wizard {
         page: Location,
         package: Arc::new(package),
         options,
-        worker: None,
-        step: Arc::new(AtomicUsize::new(0)),
-        title_font: null_mut(),
+        job: Job::default(),
         free: 0,
+    })
+}
+fn show<T: Flow>(flow: T) -> Result<()> {
+    let wizard = RefCell::new(Modal {
+        flow,
+        title_font: null_mut(),
     });
     // SAFETY: this call is synchronous. The callback cannot outlive wizard.
     unsafe {
@@ -418,11 +487,12 @@ pub(super) fn run(package: Package, options: Options) -> Result<()> {
             GetModuleHandleW(null_mut()),
             101usize as *const u16,
             null_mut(),
-            Some(callback),
-            (&wizard as *const RefCell<Wizard>) as isize,
+            Some(callback::<T>),
+            (&wizard as *const RefCell<Modal<T>>) as isize,
         );
         if result == -1 {
-            return Err(std::io::Error::last_os_error()).context("无法打开安装向导");
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("无法打开{}", T::CAPTION));
         }
         let font = wizard.into_inner().title_font;
         if !font.is_null() {

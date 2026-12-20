@@ -7675,6 +7675,7 @@ name = "update-windows"
 version = "0.15.0"
 dependencies = [
  "anyhow",
+ "platform",
  "serde",
  "serde_json",
  "tempfile",

@@ -1,22 +1,20 @@
 //! Per-user installation. No elevation, machine settings or Git configuration.
 use super::*;
-use std::{
-    io::{Read, Seek, SeekFrom},
-    os::windows::process::CommandExt,
-};
+use std::io::{Read, Seek, SeekFrom};
 use update_core::{FILES, FOOTER};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_YESNO, MessageBoxW,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use winreg::{
     RegKey,
     enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE},
 };
 mod changes;
 mod paths;
+mod profile;
 mod shell;
+mod uninstall;
 mod wizard;
 use changes::Changes;
+pub use profile::profile_lease;
 const REG: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\GitFlux";
 fn message(s: &str, style: u32) -> i32 {
     let text: Vec<_> = s.encode_utf16().chain([0]).collect();
@@ -102,6 +100,10 @@ fn register(options: &Options) -> Result<()> {
         "UninstallString",
         &format!("\"{}\" --uninstall", exe.display()),
     )?;
+    reg.set_value(
+        "QuietUninstallString",
+        &format!("\"{}\" --uninstall --silent", exe.display()),
+    )?;
     reg.set_value("NoModify", &1u32)?;
     reg.set_value("NoRepair", &1u32)?;
     drop(reg);
@@ -151,13 +153,7 @@ impl Package {
     fn install(&self, options: &Options, step: impl Fn(usize)) -> Result<()> {
         step(0);
         let dir = &options.dir;
-        let guard = env::temp_dir().join("GitFlux-user-setup.lock");
-        let gate = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(guard)?;
-        gate.try_lock().context("另一个安装程序正在运行")?;
+        let _gate = setup_lock()?;
         ensure!(
             paths::registered()? == options.previous,
             "安装记录已更改，请重新打开安装向导"
@@ -232,71 +228,19 @@ fn install(file: File, quiet: bool, destination: Option<PathBuf>) -> Result<()> 
         wizard::run(package, options)
     }
 }
-fn uninstall(quiet: bool, expected: &Path) -> Result<()> {
-    let installed = paths::registered()?.context("没有找到已安装的 GitFlux")?;
-    let dir = installed.dir.clone();
-    ensure!(paths::same(&dir, expected), "安装位置已变化，请重新卸载");
-    regular_dir(&dir)?;
-    let layout = Install(dir.clone());
-    let current = layout.current()?;
-    ensure!(
-        current == installed.version,
-        "安装记录与当前版本不符，请先修复"
-    );
-    let lock = layout.lock_file()?;
-    wait_lock(&lock)?;
-    ensure!(!dir.join(JOURNAL).try_exists()?, "请等待更新完成");
-    let versions = dir.join("versions");
-    regular_dir(&versions)?;
-    let mut changes = Changes::default();
-    shell::shortcuts(&dir, Some(&installed), false, false, &mut changes)?;
-    // Only delete explicitly managed names, never arbitrary files or user repositories.
-    for entry in versions.read_dir()? {
-        let p = entry?.path();
-        if stable(&p.file_name().unwrap().to_string_lossy()).is_err() || regular_dir(&p).is_err() {
-            continue;
-        }
-        if p.file_name() != Some(current.as_ref()) {
-            let Ok(receipt) = fs::read(p.join("receipt.json")) else {
-                continue;
-            };
-            let Ok(sig) = fs::read(p.join("receipt.sig")) else {
-                continue;
-            };
-            let Ok(info) = update_core::signed::<update_core::Receipt>(&receipt, &sig) else {
-                continue;
-            };
-            if p.file_name() != Some(info.version.as_ref()) {
-                continue;
-            }
-        }
-        for name in FILES.into_iter().chain(["receipt.json", "receipt.sig"]) {
-            let f = p.join(name);
-            if f.try_exists()? {
-                fs::remove_file(f)?;
-            }
-        }
-        let _ = fs::remove_dir(p);
-    }
-    let _ = fs::remove_dir(versions);
-    changes.commit();
-    for file in ["GitFlux.exe", "current", FAILED, READY] {
-        let f = dir.join(file);
-        if f.try_exists()? {
-            fs::remove_file(f)?;
-        }
-    }
-    drop(lock);
-    let _ = fs::remove_file(dir.join(".gitflux-lock"));
-    let _ = fs::remove_dir(dir);
-    RegKey::predef(HKEY_CURRENT_USER).delete_subkey(REG)?;
-    if !quiet {
-        message(
-            "已卸载 GitFlux。仓库和个人设置已保留。",
-            MB_OK | MB_ICONINFORMATION,
-        );
-    }
-    Ok(())
+fn user_lock(name: &str) -> Result<File> {
+    File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(env::temp_dir().join(name))
+        .context("无法访问 GitFlux 用户锁")
+}
+fn setup_lock() -> Result<File> {
+    let gate = user_lock("GitFlux-user-setup.lock")?;
+    gate.try_lock().context("另一个安装或卸载程序正在运行")?;
+    Ok(gate)
 }
 pub fn run() -> Result<()> {
     let exe = env::current_exe()?;
@@ -306,6 +250,11 @@ pub fn run() -> Result<()> {
     f.read_exact(&mut footer)?;
     let args: Vec<_> = env::args_os().skip(1).collect();
     let quiet = args.iter().any(|s| s == "--silent");
+    ensure!(
+        !args.iter().any(|a| a == "--purge-user-data")
+            || (&footer != FOOTER && args.first().is_some_and(|a| a == "--uninstall")),
+        "清理参数仅适用于静默卸载"
+    );
     if &footer == FOOTER {
         let path = args
             .iter()
@@ -317,48 +266,19 @@ pub fn run() -> Result<()> {
     let layout = Install(exe.parent().unwrap().to_path_buf());
     match args.first().and_then(|s| s.to_str()) {
         Some("--uninstall") => {
+            let purge = uninstall::flags(&args[1..])?;
+            let registered = paths::registered()?.context("没有找到已安装的 GitFlux")?;
             ensure!(
-                paths::registered()?.is_some_and(|i| paths::same(&layout.0, &i.dir)),
-                "此目录不是已登记的安装位置"
+                paths::same(&layout.0, &registered.dir)
+                    && paths::same(&exe, &registered.dir.join("GitFlux.exe")),
+                "此程序不是已登记的安装入口"
             );
-            if !quiet && message("卸载 GitFlux？仓库和个人设置将保留。", MB_YESNO) != IDYES
-            {
-                return Ok(());
-            }
-            let mut tmp = tempfile::Builder::new()
-                .prefix("GitFlux-uninstall-")
-                .suffix(".exe")
-                .tempfile()?;
-            f.rewind()?;
-            std::io::copy(&mut f, &mut tmp)?;
-            let tmp = tmp.into_temp_path();
-            let mut cmd = Command::new(&tmp);
-            cmd.arg("--remove-installed")
-                .arg(&layout.0)
-                .current_dir(env::temp_dir());
+            drop(f);
             if quiet {
-                cmd.arg("--silent");
+                uninstall::remove(&registered, purge, |_| {})
+            } else {
+                wizard::uninstall(registered)
             }
-            // The running launcher cannot delete itself. Use a short-lived
-            // copy that waits for this process to release the image.
-            let path = tmp.keep()?;
-            cmd.spawn()?;
-            let _ = path;
-            Ok(())
-        }
-        Some("--remove-installed")
-            if exe.starts_with(env::temp_dir())
-                && exe
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("GitFlux-uninstall-") =>
-        {
-            std::thread::sleep(Duration::from_millis(600));
-            let result = uninstall(quiet, Path::new(args.get(1).context("无安装目录")?));
-            let _=Command::new(PathBuf::from(env::var_os("SystemRoot").unwrap()).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
-            .creation_flags(0x08000000).env("GF_TMP",&exe).args(["-NoProfile","-NonInteractive","-Command","Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:GF_TMP -ErrorAction SilentlyContinue"]).spawn();
-            result
         }
         Some("--apply") if args.len() == 4 => layout.apply(
             &args[1].to_string_lossy(),

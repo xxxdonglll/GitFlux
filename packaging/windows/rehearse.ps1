@@ -3,10 +3,26 @@
 param([switch]$Installed)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$test=(New-Item -ItemType Directory -Path "$root\target\upgrade-$([guid]::NewGuid())").FullName
+$runId=[guid]::NewGuid().ToString("N")
+$test=(New-Item -ItemType Directory -Path "$root\target\upgrade-$runId").FullName
 $test
-$reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GitFlux'
-if($Installed -and (Test-Path -LiteralPath $reg)){throw 'Use a clean Windows account'}
+$reg="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GitFlux-QA-$runId"
+$credential="GitFlux/Test/Uninstall/$runId"
+$seeded=$false
+function Set-TestIdentity([string]$Source,[string]$Original,[string]$Replacement) {
+    # Change the copied launcher only. Neither a production flag nor GITFLUX_HOME
+    # can redirect Credential Manager. Stop if the source layout changes.
+    $path=Join-Path $test $Source
+    $content=Get-Content -LiteralPath $path -Raw
+    if(!$content.Contains($Original)){throw 'Test identity could not be isolated'}
+    $content.Replace($Original,$Replacement) | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+}
+function Test-FixtureCredential {
+    # Ignore the header, which echoes the target even when no credential exists.
+    $entries=cmdkey.exe "/list:$credential"
+    if($LASTEXITCODE){throw 'Could not check the test credential'}
+    return [bool]($entries | Where-Object { $_.Trim().EndsWith($credential) })
+}
 $old=@{}
 foreach($key in 'GITFLUX_HOME','APPDATA','LOCALAPPDATA','CARGO_TARGET_DIR'){$old[$key]=[Environment]::GetEnvironmentVariable($key)}
 function Invoke-TestBuild {
@@ -47,12 +63,14 @@ try {
     $version=[regex]::Match($toml,'(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
     $prior='0.0.1'
     $toml=$toml.Replace('members = ["apps/*", "crates/*", "features/*", "tools/bench"]','members = ["apps/bootstrap", "crates/*"]').Replace('default-members = ["apps/desktop"]','default-members = ["apps/bootstrap"]')
-    foreach($dir in 'crates/update-core','crates/update-windows','apps/bootstrap','apps/desktop/assets'){
+    foreach($dir in 'crates/update-core','crates/update-windows','crates/platform','crates/ai-core','apps/bootstrap','apps/desktop/assets'){
         $dst=Join-Path $test $dir
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)|Out-Null
         Copy-Item -Recurse -LiteralPath $dir -Destination $dst
     }
     Copy-Item Cargo.lock $test
+    Set-TestIdentity 'crates/update-windows/src/setup.rs' '\Uninstall\GitFlux' "\Uninstall\GitFlux-QA-$runId"
+    Set-TestIdentity 'crates/platform/src/credentials.rs' 'GitFlux/DeepSeek/default' $credential
     $env:CARGO_TARGET_DIR="$root\target\upgrade-build"
     $bin="$env:CARGO_TARGET_DIR\release"
     $tempKey=& target/release/flux-release.exe init
@@ -92,11 +110,29 @@ try {
         Invoke-Transition $dest success $false
         if($setup){
             if((Get-ItemProperty -LiteralPath $reg).DisplayVersion -ne $version){throw 'Display version mismatch'}
+            $profileFile=Join-Path $env:GITFLUX_HOME 'settings.json'
+            Set-Content -LiteralPath $profileFile -Value '{"theme":"light"}' -Encoding utf8NoBOM
+            $original=(Get-FileHash -LiteralPath $profileFile).Hash
+            cmdkey.exe "/generic:$credential" /user:GitFluxQA /pass:synthetic-only | Out-Null
+            if($LASTEXITCODE){throw 'Test credential unavailable'}
+            $seeded=$true
+            if(!(Test-FixtureCredential)){throw 'Test credential not found'}
             $p=Start-Process -FilePath "$dest/GitFlux.exe" -WindowStyle Hidden -ArgumentList '--uninstall','--silent' -PassThru -Wait
             if($p.ExitCode -or (Test-Path -LiteralPath $reg)){throw 'Uninstall failed'}
+            if((Get-FileHash -LiteralPath $profileFile).Hash -ne $original -or !(Test-FixtureCredential)){throw 'Silent uninstall lost user data'}
+            $dest="$test\purge\GitFlux"
+            $p=Start-Process -FilePath "$test/success/GitFlux-$version-win-x64-Setup.exe" -WindowStyle Hidden -ArgumentList '--silent','--install-dir',('"' + $dest + '"') -PassThru -Wait
+            if($p.ExitCode -or (Get-ItemProperty $reg).InstallLocation -ne $dest){throw 'Reinstall failed'}
+            Set-Content -LiteralPath "$env:GITFLUX_HOME\keep.txt" -Value 'keep'
+            $p=Start-Process -FilePath "$dest/GitFlux.exe" -WindowStyle Hidden -ArgumentList '--uninstall','--silent','--purge-user-data' -PassThru -Wait
+            if($p.ExitCode -or (Test-Path $reg) -or (Test-Path $profileFile) -or (Test-FixtureCredential)){throw 'Silent cleanup failed'}
+            if((Get-Content "$env:GITFLUX_HOME\keep.txt") -ne 'keep'){throw 'Unrelated file removed'}
+            $seeded=$false
+            'Verified preservation and explicit purge with isolated Windows credentials'
         }
     }
 } finally {
+    if($seeded){cmdkey.exe "/delete:$credential" | Out-Null}
     $tempKey=$null
     foreach($key in $old.Keys){[Environment]::SetEnvironmentVariable($key,$old[$key])}
     Pop-Location

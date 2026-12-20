@@ -10,6 +10,14 @@ pub(super) struct Changes {
     pub(super) links: Vec<(PathBuf, Option<Vec<u8>>)>,
 }
 impl Changes {
+    /// Move a managed file aside until the entire uninstall has succeeded.
+    /// A failed attempt restores the launcher and files via the same rollback as repair.
+    pub(super) fn stage_removal(&mut self, path: &Path, backup: TempPath) -> Result<()> {
+        fs::rename(path, &backup)
+            .with_context(|| format!("无法移除 {}，请检查占用和权限后重试", path.display()))?;
+        self.files.push((path.to_owned(), Some(backup)));
+        Ok(())
+    }
     pub(super) fn directory(&mut self, path: &Path) -> Result<()> {
         if !path.try_exists()? {
             fs::create_dir(path)?;
