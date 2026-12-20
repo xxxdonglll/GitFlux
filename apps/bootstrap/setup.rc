@@ -1,0 +1,34 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "gitflux.rc"
+1 RT_MANIFEST "setup.manifest"
+
+// The wizard uses a single modal dialog. Control IDs match setup/wizard.rs.
+101 DIALOGEX 0, 0, 350, 224
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "GitFlux 安装向导"
+FONT 9, "Microsoft YaHei UI", 400, 0, 134
+BEGIN
+    ICON         1, 100, 14, 13, 22, 22, SS_CENTERIMAGE
+    LTEXT        "", 101, 45, 9, 218, 18, SS_NOPREFIX
+    LTEXT        "", 102, 45, 29, 260, 12, SS_NOPREFIX
+    RTEXT        "", 103, 276, 15, 59, 13
+    CONTROL      "", -1, "Static", SS_ETCHEDHORZ, 0, 48, 350, 1
+    LTEXT        "", 110, 16, 64, 318, 17, SS_NOPREFIX
+    EDITTEXT     111, 16, 93, 252, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON   "浏览(&B)…", 112, 273, 92, 61, 16
+    EDITTEXT     118, 16, 82, 318, 40, ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "创建桌面快捷方式(&D)", 113, 16, 132, 318, 15, WS_TABSTOP
+    AUTOCHECKBOX "创建开始菜单快捷方式(&S)", 114, 16, 153, 318, 15, WS_TABSTOP
+    AUTOCHECKBOX "立即启动 GitFlux(&L)", 115, 16, 113, 305, 15, WS_TABSTOP
+    CONTROL      "", 116, "msctls_progress32", WS_BORDER, 16, 99, 318, 11
+    LTEXT        "", 117, 16, 121, 318, 49, SS_NOPREFIX
+    AUTORADIOBUTTON "覆盖安装(&O)", 119, 16, 123, 145, 15, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "修复安装(&R)", 120, 171, 123, 152, 15
+    LTEXT        "", 121, 16, 146, 318, 34, SS_NOPREFIX
+    CONTROL      "", -1, "Static", SS_ETCHEDHORZ, 0, 184, 350, 1
+    LTEXT        "GitFlux", 122, 15, 199, 110, 12
+    PUSHBUTTON   "上一步(&P)", 3, 144, 195, 60, 19, WS_GROUP
+    DEFPUSHBUTTON "下一步(&N)", IDOK, 209, 195, 60, 19
+    PUSHBUTTON   "取消", IDCANCEL, 274, 195, 60, 19
+END

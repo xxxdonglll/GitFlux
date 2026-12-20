@@ -48,6 +48,13 @@ try {
         Confirm-Window $path
     }
     Set-Content -LiteralPath "$app/user-file.txt" -Value 'keep'
+    # A valid same-version directory used to skip the incoming files entirely.
+    $guide="$app/versions/$v/START.md"
+    Set-Content -LiteralPath $guide -Value 'outdated test copy'
+    Invoke-SetupTest "$dir/$base-Setup.exe" @('--silent')
+    if((Get-FileHash $guide).Hash -ne (Get-FileHash "$zip/versions/$v/START.md").Hash){throw 'Reinstall did not refresh the payload'}
+    Invoke-SetupTest "$dir/$base-Setup.exe" @('--silent')
+    if(!(Test-Path -LiteralPath $link)){throw 'Reinstall lost shortcut'}
     Invoke-SetupTest "$app/GitFlux.exe" @('--uninstall','--silent')
     if((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $reg) -or (Test-Path -LiteralPath "$app/GitFlux.exe")){throw 'Uninstall incomplete'}
     if(!(Test-Path -LiteralPath "$app/user-file.txt") -or (Get-FileHash "$env:GITFLUX_HOME/settings.json").Hash -ne $original){throw 'Data loss'}

@@ -24,11 +24,21 @@ GitFlux 从[项目的稳定发行页](https://github.com/xxxdonglll/GitFlux/rele
 5. 顶层启动器等旧进程释放锁，验证原版与新版，写交接记录并原子替换 `current`。在原位置启动新版，恢复草稿。首帧确认后清除交接记录和草稿文件，更新卸载项版本。
 6. 启动失败时校验旧版并恢复一次，隔离失败包的摘要。等待超时但新进程仍在运行时不覆盖它。断电留下的交接记录由下次启动检查。无法校验时保留文件并停止自动覆盖，重新下载官方发行包修复。
 
-安装版目录为 `%LOCALAPPDATA%\Programs\GitFlux`。便携版可放在任意可写目录。每一份副本独立维护 `current`、`versions` 和交接记录。设置与临时草稿使用当前用户的 GitFlux 配置目录，测试可覆盖 `GITFLUX_HOME`。用户自行关闭应用前应保存重要草稿。
+安装版默认目录为 `%LOCALAPPDATA%\Programs\GitFlux`，首次安装也可选择其他可写的本地目录。便携版可放在任意可写目录。每一份副本独立维护 `current`、`versions` 和交接记录。设置与临时草稿使用当前用户的 GitFlux 配置目录，测试可覆盖 `GITFLUX_HOME`。用户自行关闭应用前应保存重要草稿。
+
+## Windows 安装向导
+
+[启动器](../../apps/bootstrap/setup.rc)内嵌中文对话框，只有运行附带安装包的 Setup.exe 时才进入[安装向导](../../crates/update-windows/src/setup/wizard.rs)。[安装逻辑](../../crates/update-windows/src/setup.rs)在独立线程执行。自动更新保留顶层启动器，因此旧版用户需要运行新版 Setup.exe 才能使用向导。
+
+- 向导共四步，依次为选择安装位置、确认安装选项、安装进度和完成。首次安装与管理现有安装共用第一页。确认页展示目录和可用空间，点击安装时读取两个快捷方式复选框的最新状态。返回或失败重试时保留选择。
+- 首次安装只写当前用户的卸载项。重新安装读取 `InstallLocation` 并沿用原位置，升级后只刷新与本副本路径匹配的卸载记录。
+- 同版本覆盖安装使用新包的文件。修复会跳过摘要一致的文件。写入前校验签名和包内清单，替换失败时尝试恢复备份。卸载仅移除受管理文件及指向本次安装的快捷方式。
+- `--silent` 保持无界面。首次静默安装默认只创建开始菜单快捷方式，可用 `--install-dir "D:\Apps\GitFlux"` 指定目录。后续静默安装保留上次选择。已安装后无法通过该参数迁移目录。
+- 回归时使用无既有 GitFlux 安装的测试账户。`smoke.ps1` 检查默认位置、重复安装及数据保留，`rehearse.ps1 -Installed` 在含中文和空格的目录验证升级与回退。
 
 ## 制作与验收
 
-在 Windows x64、Rust MSVC、Windows SDK、Git for Windows 和 PowerShell 7 环境中执行。先检出对应的发布提交并更新 `packaging/windows/notes.md`。
+在 Windows x64、Rust MSVC、Windows SDK、Git for Windows 和 PowerShell 7 环境中执行。先检出对应的发布提交，更新 `packaging/windows/notes.md` 与应用内简短说明 `packaging/windows/update-notes.md`。
 
 ```powershell
 ./tools/verify.ps1

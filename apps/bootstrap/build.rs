@@ -2,8 +2,10 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=../desktop/assets/gitflux.ico");
         println!("cargo:rerun-if-changed=../desktop/assets/gitflux.rc");
+        println!("cargo:rerun-if-changed=setup.rc");
+        println!("cargo:rerun-if-changed=setup.manifest");
         embed_resource::compile(
-            "../desktop/assets/gitflux.rc",
+            "setup.rc",
             embed_resource::ParamsMacrosAndIncludeDirs(
                 [
                     concat!("GF_VERSION=", env!("CARGO_PKG_VERSION")),

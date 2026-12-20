@@ -80,9 +80,10 @@ try {
         if($setup -and !$Installed){continue}
         $script:pass++
         if($setup){
-            $dest="$test\Local\Programs\GitFlux"
-            $p=Start-Process -FilePath "$test/prior/GitFlux-$prior-win-x64-Setup.exe" -WindowStyle Hidden -ArgumentList '--silent' -PassThru -Wait
+            $dest="$test\自定义 安装位置\GitFlux"
+            $p=Start-Process -FilePath "$test/prior/GitFlux-$prior-win-x64-Setup.exe" -WindowStyle Hidden -ArgumentList '--silent','--install-dir',('"' + $dest + '"') -PassThru -Wait
             if($p.ExitCode){throw 'Install failed'}
+            if((Get-ItemProperty $reg).InstallLocation -ne $dest){throw 'Wrong installation directory'}
         }else{
             $dest="$test\便携 测试"
             Expand-Archive "$test/prior/GitFlux-$prior-win-x64-Portable.zip" $dest
