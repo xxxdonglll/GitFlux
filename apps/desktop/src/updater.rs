@@ -313,15 +313,16 @@ impl Desktop {
         row()
             .absolute()
             .right(px(12.))
-            .top(px(layout::HEADER + 5.))
+            .top(px(self.header_height() + 10.))
             .occlude()
-            .rounded(px(6.))
+            .rounded(px(9.))
             .shadow_lg()
             .bg(rgb(palette().surface))
             .border_1()
             .border_color(rgb(palette().border))
             .p(px(10.))
             .gap(px(8.))
+            .child(icon("download", 16., palette().link))
             .child(ellipsis(self.updater.status()).max_w(px(320.)))
             .child(
                 button("view-update", "查看", true).on_click(cx.listener(|s, _, w, cx| {

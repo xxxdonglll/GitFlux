@@ -4,8 +4,8 @@ fn graph(data: Arc<git_history::Row>, width: f32, lanes: usize, merge: bool) -> 
     canvas(
         |_, _, _| {},
         move |bounds, _, w, _| {
-            let step = ((width - 26.) / (lanes.saturating_sub(1).max(1) as f32)).min(13.);
-            let xpos = |n: usize| bounds.origin.x + px(13. + step * n as f32);
+            let step = ((width - 32.) / (lanes.saturating_sub(1).max(1) as f32)).min(13.);
+            let xpos = |n: usize| bounds.origin.x + px(19. + step * n as f32);
             let mid = bounds.origin.y + px(ROW / 2.);
             for (segments, start, end) in [
                 (&data.top, bounds.origin.y, mid),
@@ -80,7 +80,7 @@ impl Columns {
             } else if narrow {
                 92.
             } else {
-                124.
+                140.
             },
             refs: if space >= 1200. { 156. } else { 0. },
         }
@@ -111,13 +111,23 @@ impl Desktop {
             .id(("commit", i))
             .w_full()
             .h(px(ROW))
-            .line_height(px(ROW))
+            .line_height(px(18.))
+            .relative()
             .min_w_0()
             .overflow_hidden()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(px(13.))
             .when(selected, |d| {
                 d.bg(rgb(palette().row_active))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .h_full()
+                            .w(px(3.))
+                            .bg(rgb(palette().link)),
+                    )
                     .font_weight(FontWeight::SEMIBOLD)
             })
             .when(!selected, |d| d.hover(|d| d.bg(rgb(palette().hover))))
@@ -148,9 +158,9 @@ impl Desktop {
             let tagtype = if tag.starts_with("tag: ") {
                 palette().tag
             } else if self.refs.branch_info.contains_key(tag) && tag.contains('/') {
-                palette().remote
-            } else if tag.contains('/') {
                 palette().branch
+            } else if tag.contains('/') && !tag.starts_with("HEAD -> ") {
+                palette().remote
             } else {
                 palette().head
             };
@@ -158,12 +168,19 @@ impl Desktop {
                 row()
                     .gap(px(4.))
                     .px(px(5.))
-                    .rounded(px(3.))
-                    .max_w(px(146.))
-                    .h(px(17.))
-                    .bg(rgb(palette().surface))
-                    .border_1()
-                    .border_color(rgb(tagtype))
+                    .rounded(px(5.))
+                    .max_w(px(144.))
+                    .h(px(20.))
+                    .bg(rgba((tagtype << 8) | 0x1c))
+                    .child(icon(
+                        if tag.starts_with("tag: ") {
+                            "tag"
+                        } else {
+                            "git-branch"
+                        },
+                        11.,
+                        tagtype,
+                    ))
                     .text_size(px(11.))
                     .text_color(rgb(tagtype))
                     .child(ellipsis(
@@ -177,15 +194,7 @@ impl Desktop {
             labels = labels.child(div().text_color(rgb(palette().muted)).child("…"))
         }
         if cols.refs > 0. {
-            line = line.child(
-                labels
-                    .w(px(cols.refs))
-                    .h_full()
-                    .px(px(5.))
-                    .flex_shrink_0()
-                    .border_l_1()
-                    .border_color(rgb(palette().border)),
-            );
+            line = line.child(labels.w(px(cols.refs)).h_full().px(px(5.)).flex_shrink_0());
         } else if badged {
             msg = msg.child(labels.max_w(px(126.)))
         }
@@ -193,9 +202,31 @@ impl Desktop {
             .history_labels
             .labels(i, layout, c, cols.date < 120., cols.author >= 200.);
         line.child(msg.child(ellipsis(text.title).flex_1()))
-            .child(owned_cell(text.date, cols.date))
-            .child(owned_cell(text.author, cols.author))
-            .child(owned_cell(text.short_id, 82.).font_family("Consolas"))
+            .child(
+                row()
+                    .w(px(cols.author))
+                    .flex_shrink_0()
+                    .gap(px(7.))
+                    .px(px(9.))
+                    .text_size(px(12.))
+                    .when(cols.author >= 120., |r| r.child(avatar(&text.author)))
+                    .child(ellipsis(text.author).flex_1()),
+            )
+            .child(
+                owned_cell(text.date, cols.date)
+                    .text_size(px(12.))
+                    .text_color(rgb(palette().muted)),
+            )
+            .child(
+                owned_cell(text.short_id, 92.)
+                    .text_size(px(12.))
+                    .font_family("Consolas")
+                    .text_color(rgb(if selected {
+                        palette().link
+                    } else {
+                        palette().muted
+                    })),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -223,9 +254,9 @@ impl Desktop {
             }))
     }
     pub(super) fn log_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
-        let px_height = self
-            .history_height
-            .min((f32::from(w.viewport_size().height) - layout::RESERVED).max(135.));
+        let px_height = self.history_height.min(
+            (f32::from(w.viewport_size().height) - layout::reserved(self.show_tabs())).max(135.),
+        );
         let selected = self.timeline.selected();
         let space = f32::from(w.viewport_size().width) - self.sidebar;
         let cols = Columns::new(space, self.timeline.lanes);
@@ -235,12 +266,26 @@ impl Desktop {
             .overflow_x_scroll()
             .gap(px(5.))
             .w_full()
-            .h(px(if self.page == Page::History { 26. } else { 34. }))
-            .px(px(4.))
+            .h(px(layout::LOG_FILTERS))
+            .px(px(10.))
+            .when(space >= 860., |d| {
+                d.child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex_shrink_0()
+                        .mr(px(7.))
+                        .child(if self.page == Page::History {
+                            "历史记录"
+                        } else {
+                            "搜索"
+                        }),
+                )
+            })
             .border_b_1()
             .border_color(rgb(palette().border))
             .flex_shrink_0()
-            .bg(rgb(palette().panel));
+            .bg(rgb(palette().surface));
         if let Some(anchor) = &self.nav.anchor {
             filters = filters
                 .child(
@@ -254,7 +299,7 @@ impl Desktop {
         } else if self.page == Page::Search {
             for (i, scope) in history::SearchScope::ALL.into_iter().enumerate() {
                 filters = filters.child(
-                    button(("search-scope", i), scope.label(), self.scope == scope)
+                    choice(("search-scope", i), scope.label(), self.scope == scope)
                         .px(px(7.))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.scope = scope;
@@ -271,7 +316,7 @@ impl Desktop {
                         .child(Input::new(&self.query).small().cleanable(true)),
                 )
                 .child(
-                    button("criteria", "组合筛选", self.nav.criteria.active())
+                    choice("criteria", "组合筛选", self.nav.criteria.active())
                         .px(px(7.))
                         .on_click(cx.listener(|s, _, w, cx| s.trigger("criteria", w, cx))),
                 )
@@ -282,14 +327,14 @@ impl Desktop {
         } else {
             filters = filters
                 .child(
-                    button("filter-all", "所有分支", self.branch_filter.is_empty())
-                        .h(px(23.))
+                    choice("filter-all", "所有分支", self.branch_filter.is_empty())
+                        .h(px(28.))
                         .px(px(6.))
                         .on_click(cx.listener(|s, _, _, cx| s.history_for(String::new(), cx))),
                 )
                 .child(
-                    button("filter-head", "当前分支", self.branch_filter == "HEAD")
-                        .h(px(23.))
+                    choice("filter-head", "当前分支", self.branch_filter == "HEAD")
+                        .h(px(28.))
                         .px(px(6.))
                         .on_click(cx.listener(|s, _, _, cx| s.history_for("HEAD".into(), cx))),
                 );
@@ -337,7 +382,7 @@ impl Desktop {
                     },
                     false,
                 )
-                .h(px(23.))
+                .h(px(28.))
                 .px(px(7.))
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.history_view.topological = !s.history_view.topological;
@@ -372,7 +417,7 @@ impl Desktop {
                             },
                             false,
                         )
-                        .h(px(23.))
+                        .h(px(28.))
                         .px(px(6.))
                         .on_click(cx.listener(|s, _, w, cx| s.trigger("jump", w, cx))),
                     )
@@ -397,27 +442,19 @@ impl Desktop {
                 );
         }
         let headers = row()
-            .h(px(20.))
-            .bg(rgb(palette().surface))
+            .h(px(layout::LOG_COLUMNS))
+            .bg(rgb(palette().panel))
             .flex_shrink_0()
             .text_size(px(12.))
             .text_color(rgb(palette().muted))
             .border_b_1()
             .border_color(rgb(palette().border))
-            .child(cell("图谱", width).text_center())
+            .child(cell("图谱", width).pl(px(16.)))
             .when(cols.refs > 0., |r| r.child(cell("分支 / 标签", cols.refs)))
-            .child(
-                div()
-                    .flex_1()
-                    .pl(px(9.))
-                    .border_l_1()
-                    .border_color(rgb(palette().border))
-                    .text_center()
-                    .child("描述"),
-            )
-            .child(cell("日期", cols.date).text_center())
-            .child(cell("作者", cols.author).text_center())
-            .child(cell("提交", 82.).text_center());
+            .child(div().flex_1().pl(px(9.)).child("提交说明"))
+            .child(cell("作者", cols.author))
+            .child(cell("时间", cols.date))
+            .child(cell("提交 ID", 92.));
         let mut upper = col().h(px(px_height)).flex_shrink_0().child(filters);
         if self.page == Page::Search
             && (self.nav.criteria.active()
@@ -520,7 +557,7 @@ impl Desktop {
                                     .cursor_pointer()
                                     .bg(rgb(palette().uncommitted))
                                     .hover(|v| v.bg(rgb(palette().tint)))
-                                    .child(row().w(px(width)).pl(px(7.)).child(icon(
+                                    .child(row().w(px(width)).pl(px(12.)).child(icon(
                                         "circle-dashed",
                                         14.,
                                         palette().muted,
@@ -556,7 +593,11 @@ impl Desktop {
                     .child(Scrollbar::vertical(&self.timeline_scroll)),
             )
         }
-        let mut meta = col().w(px(self.list_width)).flex_shrink_0().h_full();
+        let mut meta = col()
+            .bg(rgb(palette().panel))
+            .w(px(self.list_width))
+            .flex_shrink_0()
+            .h_full();
         if let Some(c) = selected {
             if let Some(base) = &self.compare_base {
                 let swap = base.clone();
@@ -614,98 +655,168 @@ impl Desktop {
                             )),
                     );
             }
+            let expanded = self.expanded_metadata;
+            let oid = c.id.clone();
             meta = meta
-                .child(self.detail_bar(cx))
-                .child(divider())
                 .child(
                     col()
-                        .id("commit-metadata")
+                        .id(("commit-metadata", expanded as usize))
                         .max_h(px(((f32::from(w.viewport_size().height)
-                            - layout::HEADER
+                            - self.header_height()
                             - px_height
                             - 30.)
                             * 0.53)
-                            .clamp(86., 190.)))
+                            .clamp(78., 165.)))
                         .overflow_y_scroll()
-                        .px(px(5.))
-                        .py(px(4.))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .gap(px(8.))
                         .text_size(px(12.))
-                        .line_height(px(16.))
+                        .line_height(px(18.))
                         .child(
                             row()
                                 .gap(px(5.))
-                                .child("提交")
+                                .flex_shrink_0()
+                                .child(icon("git-commit-horizontal", 15., palette().link))
                                 .child(
-                                    ellipsis(c.id.clone())
-                                        .font_family("Consolas")
-                                        .text_color(rgb(palette().link))
-                                        .flex_1(),
+                                    ellipsis(if expanded {
+                                        c.id.clone()
+                                    } else {
+                                        c.id[..8].to_owned()
+                                    })
+                                    .font_family("Consolas")
+                                    .text_color(rgb(palette().link)),
                                 )
                                 .child(
                                     row()
                                         .id("copy-id")
+                                        .size(px(20.))
+                                        .flex_shrink_0()
+                                        .justify_center()
+                                        .tooltip(move |w, cx| {
+                                            component::tooltip::Tooltip::new(oid.clone())
+                                                .build(w, cx)
+                                        })
                                         .cursor_pointer()
                                         .child(icon("copy", 13., palette().muted))
                                         .on_click(
                                             cx.listener(|s, _, w, cx| s.trigger("copy", w, cx)),
                                         ),
+                                )
+                                .child(flex())
+                                .child(
+                                    row()
+                                        .id("expand-meta")
+                                        .flex_shrink_0()
+                                        .justify_center()
+                                        .size(px(22.))
+                                        .rounded(px(5.))
+                                        .cursor_pointer()
+                                        .hover(|r| r.bg(rgb(palette().hover)))
+                                        .child(icon(
+                                            if expanded {
+                                                "chevron-up"
+                                            } else {
+                                                "chevron-down"
+                                            },
+                                            15.,
+                                            palette().muted,
+                                        ))
+                                        .tooltip(move |w, cx| {
+                                            component::tooltip::Tooltip::new(if expanded {
+                                                "收起提交详情"
+                                            } else {
+                                                "展开提交详情"
+                                            })
+                                            .build(w, cx)
+                                        })
+                                        .on_click(cx.listener(|s, _, _, cx| {
+                                            s.expanded_metadata = !s.expanded_metadata;
+                                            cx.notify()
+                                        })),
                                 ),
                         )
-                        .when(!c.parents.is_empty(), |d| {
-                            let mut links = row()
-                                .id("parents")
-                                .h(px(19.))
-                                .flex_shrink_0()
-                                .gap(px(5.))
-                                .overflow_x_scroll()
-                                .child("父提交");
-                            for (n, id) in c.parents.iter().enumerate() {
-                                let parent = id.clone();
-                                links = links.child(
-                                    button(("parent", n), id[..8].to_owned(), false)
-                                        .h(px(18.))
-                                        .text_size(px(12.))
-                                        .px(px(5.))
-                                        .font_family("Consolas")
-                                        .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
-                                            if e.modifiers().control
-                                                && let Some(i) = s.timeline.selected
-                                            {
-                                                s.load_commit(i, Some(parent.clone()), cx)
-                                            } else {
-                                                s.jump(&parent, w, cx)
-                                            }
-                                        })),
-                                );
-                            }
-                            d.child(links)
-                        })
-                        .child(ellipsis(format!("作者  {} <{}>", c.author, c.email)))
-                        .child(ellipsis(format!("日期  {}", c.date)))
-                        .when(!self.details.committer.is_empty(), |d| {
-                            d.child(ellipsis(format!("提交者  {}", self.details.committer)))
-                        })
-                        .when(!c.refs.is_empty(), |d| {
+                        .when(!expanded, |d| {
                             d.child(
-                                ellipsis(format!("引用  {}", c.refs))
-                                    .text_color(rgb(palette().link)),
+                                ellipsis(c.subject.clone())
+                                    .flex_shrink_0()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::SEMIBOLD),
                             )
                         })
-                        .child(
-                            div()
-                                .mt(px(7.))
-                                .mb(px(7.))
-                                .id("message")
-                                .max_h(px(65.))
-                                .overflow_y_scroll()
-                                .child(if self.details.message.is_empty() {
+                        .when(expanded, |d| {
+                            d.child(div().flex_shrink_0().text_size(px(13.)).child(
+                                if self.details.message.is_empty() {
                                     c.subject.clone()
                                 } else {
                                     self.details.message.clone()
-                                }),
-                        ),
+                                },
+                            ))
+                        })
+                        .child(
+                            row()
+                                .gap(px(7.))
+                                .flex_shrink_0()
+                                .child(avatar(&c.author))
+                                .child(ellipsis(c.author.clone()).flex_1())
+                                .child(ellipsis(c.date.clone()).text_color(rgb(palette().muted))),
+                        )
+                        .when(expanded, |d| {
+                            d.when(!c.parents.is_empty(), |d| {
+                                let mut links = row()
+                                    .id("parents")
+                                    .h(px(19.))
+                                    .flex_shrink_0()
+                                    .gap(px(5.))
+                                    .overflow_x_scroll()
+                                    .child("父提交");
+                                for (n, id) in c.parents.iter().enumerate() {
+                                    let parent = id.clone();
+                                    links = links.child(
+                                        button(("parent", n), id[..8].to_owned(), false)
+                                            .h(px(18.))
+                                            .text_size(px(12.))
+                                            .px(px(5.))
+                                            .font_family("Consolas")
+                                            .on_click(cx.listener(
+                                                move |s, e: &ClickEvent, w, cx| {
+                                                    if e.modifiers().control
+                                                        && let Some(i) = s.timeline.selected
+                                                    {
+                                                        s.load_commit(i, Some(parent.clone()), cx)
+                                                    } else {
+                                                        s.jump(&parent, w, cx)
+                                                    }
+                                                },
+                                            )),
+                                    );
+                                }
+                                d.child(links)
+                            })
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(format!("作者  {} <{}>", c.author, c.email)),
+                            )
+                            .when(!self.details.committer.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .child(format!("提交者  {}", self.details.committer)),
+                                )
+                            })
+                            .when(!c.refs.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .child(format!("引用  {}", c.refs))
+                                        .text_color(rgb(palette().link)),
+                                )
+                            })
+                        }),
                 )
                 .child(divider())
+                .child(self.detail_bar(cx))
                 .child(self.file_list(cx));
         } else {
             meta = meta.child(empty("选择一条提交以查看详情"))

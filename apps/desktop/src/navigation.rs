@@ -1,7 +1,7 @@
 //! History navigation is per worktree. Jumping outside the loaded window
 //! keeps at most one return location, even after successive parent jumps.
 use super::*;
-pub(super) const HISTORY_ROW: f32 = 19.;
+pub(super) const HISTORY_ROW: f32 = 30.;
 #[derive(Default)]
 pub(super) struct Navigation {
     pub criteria: history::Criteria,

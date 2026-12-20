@@ -13,6 +13,7 @@ impl Desktop {
     pub(super) fn split_panes(&self, cx: &mut Context<Self>) -> Div {
         col()
             .w(px(self.list_width))
+            .bg(rgb(palette().panel))
             .flex_shrink_0()
             .h_full()
             .child(self.pane_header(Side::Index, cx))
@@ -26,9 +27,9 @@ impl Desktop {
         let list = &self.browser.list;
         let index = side == Side::Index;
         let (label, total) = if index {
-            ("已暂存文件", self.status.staged.len())
+            ("已暂存", self.status.staged.len())
         } else {
-            ("未暂存文件", self.status.unstaged.len())
+            ("未暂存", self.status.unstaged.len())
         };
         let shown = list.pane(side).len();
         let count = if self.browser.pending {
@@ -38,8 +39,20 @@ impl Desktop {
         } else {
             shown.to_string()
         };
-        let title = ellipsis(format!("{label} ({count})")).font_weight(FontWeight::SEMIBOLD);
-        let narrow = self.list_width < 334.;
+        let title = row()
+            .gap(px(6.))
+            .min_w_0()
+            .text_size(px(12.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+            .child(
+                ellipsis(count)
+                    .text_size(px(11.))
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded(px(5.))
+                    .bg(rgb(palette().raised)),
+            );
+        let narrow = self.list_width < 304.;
         let mut bar = if narrow { col() } else { row() };
         bar = bar
             .flex_shrink_0()
@@ -52,15 +65,15 @@ impl Desktop {
         bar = if narrow {
             bar.py(px(4.)).child(title)
         } else {
-            bar.h(px(30.)).child(title.flex_1())
+            bar.h(px(39.)).child(title.flex_1())
         };
         let checked = self.browser.checked.count();
         let mut actions = row().gap(px(4.));
         let add = |id: &'static str, text: String, action: Action, enabled: bool| {
             let disabled = !enabled || self.busy || self.browser.pending;
             let generation = self.browser.generation;
-            button(id, text, !disabled && matches!(action, Action::Stage))
-                .h(px(23.))
+            choice(id, text, !disabled && matches!(action, Action::Stage))
+                .h(px(26.))
                 .px(px(5.))
                 .text_size(px(12.))
                 .when(disabled, |b| b.opacity(0.45))
@@ -170,6 +183,7 @@ impl Desktop {
             .relative()
             .w_full()
             .overflow_hidden()
+            .px(px(6.))
             .child(rows)
             .child(Scrollbar::vertical(scroll))
     }

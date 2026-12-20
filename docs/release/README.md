@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.18.0 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.0/SHA256SUMS.txt) · [青墨工作区](../guide.md#青墨工作区)
+
+1. 校验两种 Windows x64 发行包和签名清单，确认稳定版地址返回 0.18.0，同版本跳过更新。
+2. 从 0.14.4、0.15.0、0.16.0 和 0.17.0 的正式发行包启动，使用隔离配置核对启动提示和更新按钮。抽查升级后的版本指针、程序摘要及原有设置。
+3. 0.14.3 及更早预览版需要手动安装或完整解压。应用内更新使用原有 Ed25519 签名公钥，安装包暂未使用 Windows 发布者证书。
+
 ## 0.17.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.17.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.17.0/SHA256SUMS.txt) · [AI 冲突处理和验证范围](../architecture/ai.md#10-0170-完整上下文与按需合并)

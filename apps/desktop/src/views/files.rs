@@ -3,20 +3,48 @@ mod pending;
 use gpui_kit::component::diff::{DiffAnnotation, DiffHunkSeparator, DiffLinePosition, DiffSide};
 
 fn badge(code: char) -> Div {
-    let b = row()
+    let p = palette();
+    let color = match code {
+        'A' => p.success,
+        'M' => p.warning,
+        'U' | 'D' => p.danger,
+        '?' | 'R' => p.remote,
+        _ => p.link,
+    };
+    row()
         .flex_shrink_0()
-        .size(px(14.))
-        .rounded(px(3.))
+        .size(px(16.))
+        .rounded(px(4.))
         .justify_center()
-        .bg(rgb(workspace::status_color(code)))
-        .text_color(rgb(palette().on_fill))
-        .text_size(px(11.))
-        .font_weight(FontWeight::BOLD);
-    if code == 'M' {
-        b.child(icon("pencil", 11., palette().on_fill))
-    } else {
-        b.child(code.to_string())
-    }
+        .bg(rgba((color << 8) | 0x18))
+        .text_color(rgb(color))
+        .font_family("Consolas")
+        .text_size(px(12.))
+        .font_weight(FontWeight::BOLD)
+        .child(code.to_string())
+}
+
+/// Keep the filename visible when deep parent directories have to be truncated.
+fn file_label(path: &str, tree: bool) -> Div {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    row()
+        .flex_1()
+        .min_w_0()
+        .gap(px(7.))
+        .text_size(px(12.))
+        .overflow_hidden()
+        .child(
+            ellipsis(name.to_owned())
+                .flex_shrink_0()
+                .max_w(relative(1.0)),
+        )
+        .when(!tree && !dir.is_empty(), |r| {
+            r.child(
+                ellipsis(dir.to_owned())
+                    .text_size(px(11.))
+                    .text_color(rgb(palette().muted)),
+            )
+        })
 }
 impl Desktop {
     pub(super) fn file_list(&self, cx: &mut Context<Self>) -> Div {
@@ -53,6 +81,7 @@ impl Desktop {
                         Some(
                             row()
                                 .id(("changed", i))
+                                .rounded(px(6.))
                                 .w_full()
                                 .h(px(layout::FILE_ROW))
                                 .gap(px(8.))
@@ -60,12 +89,11 @@ impl Desktop {
                                 .cursor_pointer()
                                 .when(selected, |d| {
                                     d.bg(rgb(palette().file_active))
-                                        .border_1()
-                                        .border_color(rgb(palette().focus))
+                                        .font_weight(FontWeight::SEMIBOLD)
                                 })
                                 .when(!selected, |d| d.hover(|d| d.bg(rgb(palette().hover))))
                                 .child(badge(f.code))
-                                .child(ellipsis(f.path.clone()).flex_1().text_size(px(12.)))
+                                .child(file_label(&f.path, false))
                                 .on_mouse_down(
                                     MouseButton::Right,
                                     cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -91,6 +119,7 @@ impl Desktop {
             .relative()
             .w_full()
             .overflow_hidden()
+            .px(px(6.))
             .child(list)
             .child(Scrollbar::vertical(scroll))
     }
@@ -113,10 +142,12 @@ impl Desktop {
         let Some(f) = &self.selected else {
             return flex().h_full().child(empty("选择一个文件查看差异"));
         };
+        let sides = self.conflict_preview.as_ref().filter(|_| f.code == 'U');
+        let paired = sides.filter(|v| v.visible);
         let mut top = row()
             .flex_shrink_0()
-            .px(px(6.))
-            .h(px(30.))
+            .px(px(11.))
+            .h(px(40.))
             .gap(px(7.))
             .bg(rgb(palette().panel))
             .border_b_1()
@@ -131,7 +162,11 @@ impl Desktop {
                 .flex_1()
                 .font_weight(FontWeight::MEDIUM),
             );
-        if !self.patch_info.starts.is_empty() && self.summary.is_empty() && self.blame.is_none() {
+        if paired.is_none()
+            && !self.patch_info.starts.is_empty()
+            && self.summary.is_empty()
+            && self.blame.is_none()
+        {
             top = top.child(
                 row()
                     .gap(px(6.))
@@ -229,29 +264,52 @@ impl Desktop {
                     .child(Scrollbar::vertical(&self.blame_scroll)),
             );
         }
-        let narrow = f32::from(w.viewport_size().width) - self.sidebar - self.list_width < 445.;
+        let narrow = f32::from(w.viewport_size().width) - self.sidebar - self.list_width < 445.
+            && paired.is_none();
         let mut controls = row().gap(px(if narrow { 3. } else { 6. })).flex_shrink_0();
         let pad = px(if narrow { 4. } else { 6. });
         use gpui_kit::component::diff::DiffMode;
         let split = self.diff.read(cx).mode() == DiffMode::Split;
-        controls = controls.child(
-            button("diff-mode", if split { "统一" } else { "并排" }, false)
+        if let Some(preview) = sides {
+            controls = controls.child(
+                button(
+                    "conflict-view",
+                    if preview.visible {
+                        "查看工作区"
+                    } else {
+                        "对照双方"
+                    },
+                    false,
+                )
                 .px(pad)
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.diff.update(cx, |d, cx| {
-                        d.set_selected_lines(None, cx);
-                        d.set_mode(
-                            if split {
-                                DiffMode::Unified
-                            } else {
-                                DiffMode::Split
-                            },
-                            cx,
-                        )
-                    });
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if let Some(v) = &mut s.conflict_preview {
+                        v.visible = !v.visible;
+                    }
                     cx.notify()
                 })),
-        );
+            );
+        }
+        if paired.is_none() {
+            controls = controls.child(
+                button("diff-mode", if split { "统一" } else { "并排" }, false)
+                    .px(pad)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.diff.update(cx, |d, cx| {
+                            d.set_selected_lines(None, cx);
+                            d.set_mode(
+                                if split {
+                                    DiffMode::Unified
+                                } else {
+                                    DiffMode::Split
+                                },
+                                cx,
+                            )
+                        });
+                        cx.notify()
+                    })),
+            );
+        }
         if f.side == Side::Commit && !matches!(f.code, 'D' | '?') {
             controls = controls.child(
                 button("blame", "按行审阅", false)
@@ -330,6 +388,16 @@ impl Desktop {
             .children(self.partial_tabs(f, cx));
         if f.code == 'U' {
             view = view.child(self.conflict_controls(f, cx));
+            if let Some(preview) = paired {
+                return view.child(
+                    flex().overflow_hidden().child(
+                        Diff::new(&preview.state)
+                            .header_visible(false)
+                            .soft_wrap(true)
+                            .size_full(),
+                    ),
+                );
+            }
         }
         if !self.summary.is_empty() {
             return view.child(
@@ -568,7 +636,7 @@ impl Desktop {
         let view = &self.browser.view;
         let mut bar = row()
             .w_full()
-            .h(px(29.))
+            .h(px(43.))
             .flex_shrink_0()
             .px(px(10.))
             .gap(px(7.))
@@ -577,7 +645,7 @@ impl Desktop {
             .border_color(rgb(palette().border))
             .child(
                 button("status-filter", view.filter.label(), false)
-                    .h(px(24.))
+                    .h(px(28.))
                     .px(px(8.))
                     .child(icon("chevron-down", 13., palette().muted))
                     .on_click(cx.listener(|s, e: &ClickEvent, _, cx| {
@@ -589,8 +657,8 @@ impl Desktop {
             ("file-tree", "文件树", FileLayout::Tree),
         ] {
             bar = bar.child(
-                button(id, label, view.layout == layout)
-                    .h(px(24.))
+                choice(id, label, view.layout == layout)
+                    .h(px(28.))
                     .w(px(62.))
                     .px(px(6.))
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -640,35 +708,69 @@ impl Desktop {
             }
             result
         };
+        view = view
+            .child(
+                row()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(files)
+                    .child(self.splitter(3, cx))
+                    .child(self.diff_panel(w, cx)),
+            )
+            .child(divider());
+        if self.status.conflicts > 0
+            && f32::from(w.viewport_size().height) - self.header_height() < 510.
+        {
+            let expanded = self.expand_conflict_draft;
+            view = view.child(
+                row()
+                    .id("conflict-draft")
+                    .h(px(29.))
+                    .px(px(12.))
+                    .gap(px(7.))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .bg(rgb(palette().panel))
+                    .hover(|r| r.bg(rgb(palette().hover)))
+                    .text_size(px(12.))
+                    .child(icon(
+                        if expanded {
+                            "chevron-down"
+                        } else {
+                            "chevron-up"
+                        },
+                        14.,
+                        palette().link,
+                    ))
+                    .child(if expanded {
+                        "收起提交区"
+                    } else {
+                        "展开提交区"
+                    })
+                    .child(ellipsis(scope.clone()).text_color(rgb(palette().muted)))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.expand_conflict_draft = !s.expand_conflict_draft;
+                        cx.notify()
+                    })),
+            );
+            if !expanded {
+                return view;
+            }
+        }
         view.child(
-            row()
-                .flex_1()
-                .min_h_0()
-                .items_start()
-                .child(files)
-                .child(self.splitter(3, cx))
-                .child(self.diff_panel(w, cx)),
-        )
-        .child(divider())
-        .child(
             col()
                 .flex_shrink_0()
                 .px(px(10.))
-                .pt(px(11.))
+                .pt(px(8.))
                 .pb(px(8.))
-                .gap(px(4.))
+                .gap(px(7.))
                 .bg(rgb(palette().panel))
                 .child(
                     row()
                         .gap(px(7.))
-                        .h(px(23.))
-                        .child(
-                            row()
-                                .size(px(23.))
-                                .justify_center()
-                                .bg(rgb(palette().avatar))
-                                .child(icon("user", 19., palette().on_fill)),
-                        )
+                        .h(px(26.))
+                        .child(avatar(self.author_line.as_deref().unwrap_or_default()))
                         .child(
                             ellipsis(self.author_line.clone().unwrap_or_default())
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -683,12 +785,12 @@ impl Desktop {
                         ),
                 )
                 .child(
-                    div().pl(px(30.)).child(
+                    div().child(
                         Textarea::new(&self.draft)
                             .h(px(if f32::from(w.viewport_size().height) < 720. {
                                 43.
                             } else {
-                                54.
+                                64.
                             }))
                             .disabled(self.busy),
                     ),
@@ -725,7 +827,8 @@ impl Desktop {
                         )
                         .child(
                             button("undo-local", "撤销上次提交", false)
-                                .h(px(25.))
+                                .child(icon("undo-2", 14., palette().muted))
+                                .h(px(31.))
                                 .when(!self.command_enabled("undo-local"), |d| d.opacity(0.5))
                                 .on_click(
                                     cx.listener(|s, _, w, cx| s.trigger("undo-local", w, cx)),
@@ -733,8 +836,9 @@ impl Desktop {
                         )
                         .child(
                             button("commit-button", "提交", true)
-                                .w(px(70.))
-                                .h(px(25.))
+                                .child(icon("check", 15., palette().on_fill))
+                                .w(px(80.))
+                                .h(px(31.))
                                 .when(!enabled, |d| d.opacity(0.5))
                                 .on_click(cx.listener(|s, _, _, cx| s.submit_commit(cx))),
                         ),

@@ -58,6 +58,7 @@ impl Desktop {
         };
         let line = row()
             .id(("pending-row", i))
+            .rounded(px(6.))
             .h(px(layout::FILE_ROW))
             .w_full()
             .pl(px(6. + depth.min(10) as f32 * 14.))
@@ -135,6 +136,11 @@ impl Desktop {
         };
         let mut line = line
             .when(marked, |d| d.bg(rgb(palette().file_active)))
+            .when(active, |d| {
+                d.border_l_2()
+                    .border_color(rgb(palette().focus))
+                    .font_weight(FontWeight::SEMIBOLD)
+            })
             .when(!marked, |d| d.hover(|d| d.bg(rgb(palette().hover))))
             .when(!list.split || f.side == Side::Worktree, |line| {
                 let check = if list.split && f.code != 'U' {
@@ -149,15 +155,7 @@ impl Desktop {
                 line.child(self.check_box(Some(i), check, cx))
             })
             .child(badge(f.code))
-            .child(
-                ellipsis(if list.split {
-                    f.path.clone()
-                } else {
-                    workspace::leaf(&f.path).to_owned()
-                })
-                .flex_1()
-                .text_size(px(12.)),
-            );
+            .child(file_label(&f.path, !list.split));
         if entry.partial() && self.list_width >= 320. {
             line = line.child(
                 div()
@@ -249,6 +247,7 @@ impl Desktop {
         let contents = self.pane_rows(Side::Worktree, "没有未提交的文件", cx);
         col()
             .w(px(self.list_width))
+            .bg(rgb(palette().panel))
             .flex_shrink_0()
             .h_full()
             .child(bar)
@@ -276,7 +275,7 @@ impl Desktop {
             let file = entry.change(&self.status, side)?.clone();
             let active = f.side == side;
             tabs = tabs.child(
-                button(("diff-side", side as usize), title, active)
+                choice(("diff-side", side as usize), title, active)
                     .h(px(23.))
                     .px(px(10.))
                     .on_click(cx.listener(move |s, _, w, cx| {

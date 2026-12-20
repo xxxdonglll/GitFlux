@@ -100,6 +100,8 @@ impl Desktop {
     pub(super) fn context_entries(&self, p: &Popup) -> Vec<(&'static str, &'static str)> {
         let actions: &[(&'static str, &'static str)] = match &p.target {
             Target::Tab(path) => &[
+                ("home", "本地仓库与书签"),
+                ("open", "添加仓库…"),
                 (
                     "bookmark",
                     if self.prefs.bookmarks.contains(path) {
@@ -235,7 +237,8 @@ impl Desktop {
             )
             .w(px(226.))
             .p(px(4.))
-            .bg(rgb(palette().surface))
+            .rounded(px(9.))
+            .bg(rgb(palette().panel))
             .border_1()
             .border_color(rgb(palette().border))
             .shadow_lg()
@@ -261,6 +264,7 @@ impl Desktop {
             menu = menu.child(
                 row()
                     .id(("context-entry", i))
+                    .rounded(px(5.))
                     .when(checked, |r| {
                         r.bg(rgb(palette().tint)).text_color(rgb(palette().link))
                     })
@@ -297,6 +301,8 @@ impl Desktop {
             return;
         }
         match (&t, cmd) {
+            (Target::Tab(_), "home") => s.home(cx),
+            (Target::Tab(_), "open") => s.trigger("open", w, cx),
             (Target::Tab(path), "bookmark") => s.bookmark(path, cx),
             (Target::Tab(path), "copy-dir") => {
                 cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()))

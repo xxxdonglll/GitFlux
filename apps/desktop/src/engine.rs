@@ -692,6 +692,7 @@ impl Desktop {
     }
     pub fn reset_preview(&mut self, cx: &mut Context<Self>) {
         self.stash = None;
+        self.expand_conflict_draft = false;
         self.compare_base = None;
         self.epoch.details += 1;
         self.details_token.cancel();
@@ -794,6 +795,8 @@ impl Desktop {
         let epoch = self.epoch.diff;
         let token = next(&mut self.diff_token);
         self.selected = file.clone();
+        self.conflict_preview = None;
+        self.diff_layout = None;
         self.raw = "".into();
         self.summary.clear();
         self.patch_info = Default::default();
@@ -811,6 +814,15 @@ impl Desktop {
             .map(|entry| entry.revision_for(&f).to_owned())
             .or_else(|| self.timeline.selected().map(|c| c.id.clone()))
             .unwrap_or_default();
+        let sides = (f.code == 'U' && f.side == Side::Worktree)
+            .then(|| {
+                self.status
+                    .unmerged
+                    .iter()
+                    .find(|entry| entry.path == f.path && entry.mergeable())
+                    .cloned()
+            })
+            .flatten();
         self.summary = "读取差异…".into();
         let base = self.compare_base.clone();
         worker(
@@ -835,14 +847,21 @@ impl Desktop {
                 } else {
                     vec![]
                 };
-                Ok((raw, parsed, info, moved, pointer))
+                // A missing stage or unsupported file must not block the
+                // existing working-tree preview or manual resolution.
+                let comparison = sides
+                    .filter(|_| !info.binary && !info.too_long && !info.starts.is_empty())
+                    .and_then(|entry| conflicts::compare(&g, &entry, &token));
+                Ok((raw, parsed, info, moved, pointer, comparison))
             },
             move |s, res, cx| {
                 if s.epoch.diff != epoch {
                     return;
                 }
                 match res {
-                    Ok((raw, files, info, moved, pointer)) => {
+                    Ok((raw, files, info, moved, pointer, comparison)) => {
+                        s.conflict_preview =
+                            comparison.map(|files| conflicts::Preview::new(files, cx));
                         s.summary = if let Some(description) = pointer {
                             description
                         } else if info.binary {

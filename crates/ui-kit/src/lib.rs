@@ -37,7 +37,7 @@ pub fn divider() -> Div {
 }
 pub fn sep() -> Div {
     div()
-        .h(px(30.))
+        .h(px(18.))
         .w(px(1.))
         .mx(px(6.))
         .bg(rgb(palette().border))
@@ -52,20 +52,21 @@ pub fn button(
         .gap(px(5.))
         .flex_shrink_0()
         .px(px(12.))
-        .h(px(29.))
-        .rounded(px(3.))
+        .h(px(31.))
+        .whitespace_nowrap()
+        .rounded(px(6.))
         .justify_center()
         .text_size(px(13.))
         .border_1()
         .border_color(rgb(if primary {
             palette().primary
         } else {
-            palette().input_border
+            palette().border
         }))
         .bg(rgb(if primary {
             palette().primary
         } else {
-            palette().surface
+            palette().panel
         }))
         .text_color(rgb(if primary {
             palette().on_fill
@@ -82,6 +83,43 @@ pub fn button(
         })
         .child(title.into())
 }
+/// Options within a group use a tinted background so the primary action stays distinct.
+pub fn choice(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    let p = palette();
+    button(id, title, false)
+        .border_color(rgb(if selected { p.nav_active } else { p.panel }))
+        .bg(rgb(if selected { p.nav_active } else { p.panel }))
+        .text_color(rgb(if selected { p.link } else { p.text }))
+        .hover(move |v| v.bg(rgb(if selected { p.ref_active } else { p.hover })))
+}
+pub fn count_badge(value: usize) -> Div {
+    div()
+        .rounded(px(5.))
+        .px(px(5.))
+        .py(px(1.))
+        .text_size(px(11.))
+        .bg(rgb(palette().raised))
+        .text_color(rgb(palette().text))
+        .child(value.to_string())
+}
+pub fn avatar(name: &str) -> Div {
+    let initial = name.chars().next().unwrap_or('•');
+    let p = palette();
+    let tone = [p.link, p.remote, p.warning, p.branch][initial as usize % 4];
+    row()
+        .size(px(20.))
+        .flex_shrink_0()
+        .rounded_full()
+        .justify_center()
+        .bg(rgba((tone << 8) | 0x27))
+        .text_color(rgb(tone))
+        .text_size(px(11.))
+        .child(initial.to_uppercase().to_string())
+}
 pub fn empty(label: &str) -> Div {
     row()
         .size_full()
@@ -93,10 +131,5 @@ pub fn cell(label: &str, w: f32) -> Div {
     owned_cell(label.to_owned(), w)
 }
 pub fn owned_cell(label: impl Into<SharedString>, w: f32) -> Div {
-    ellipsis(label)
-        .w(px(w))
-        .flex_shrink_0()
-        .px(px(9.))
-        .border_l_1()
-        .border_color(rgb(palette().border))
+    ellipsis(label).w(px(w)).flex_shrink_0().px(px(9.))
 }

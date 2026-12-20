@@ -8,6 +8,41 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+impl crate::Repository {
+    /// Compare the immutable stage 2/3 blobs from one status snapshot. The
+    /// working file may already contain manual edits, so keep it separate.
+    pub fn conflict_preview(
+        &self,
+        conflict: &git_model::Unmerged,
+        cancel: &Cancel,
+    ) -> Result<String> {
+        let [_, left, right] = &conflict.stages;
+        ensure!(
+            conflict.mergeable()
+                && [left, right].iter().all(|id| matches!(id.len(), 40 | 64)
+                    && id.as_str().bytes().all(|b| b.is_ascii_hexdigit())),
+            "无法比较冲突版本"
+        );
+        let patch = self.git.query(
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--unified=3",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                left,
+                right,
+                "--",
+            ],
+            cancel,
+            2 * 1024 * 1024,
+        )?;
+        Ok(String::from_utf8(patch)?)
+    }
+}
+
 const SLOTS: usize = 32;
 const BUDGET: usize = 4 * 1024 * 1024;
 

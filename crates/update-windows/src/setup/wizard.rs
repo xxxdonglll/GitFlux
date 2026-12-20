@@ -198,7 +198,7 @@ impl<T: Flow> Modal<T> {
             ) > 0
             {
                 lf.lfHeight = lf.lfHeight * 3 / 2;
-                lf.lfWeight = 650;
+                lf.lfWeight = 600;
                 self.title_font = CreateFontIndirectW(&lf);
                 SendMessageW(w.item(TITLE), WM_SETFONT, self.title_font as usize, 1);
             }
@@ -419,10 +419,11 @@ unsafe extern "system" fn callback<T: Flow>(hwnd: HWND, msg: u32, wp: usize, lp:
                     0
                 };
                 let color = match id {
-                    TITLE => 0x753516,
-                    NUMBER => 0xbc6414,
-                    SUBTITLE | DETAIL | HINT | PRODUCT => 0x735c49,
-                    _ => 0x412e21,
+                    // COLORREF uses BGR. Keep native controls on the light surface.
+                    TITLE => 0x3b2c20,
+                    NUMBER | PRODUCT => 0x696e00,
+                    SUBTITLE | DETAIL | HINT => 0x7c6756,
+                    _ => 0x3b2c20,
                 };
                 SetTextColor(wp as _, color);
                 SetBkColor(wp as _, 0xffffff);

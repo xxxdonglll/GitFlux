@@ -72,28 +72,21 @@ impl Desktop {
     pub(super) fn theme_picker(&self, cx: &mut Context<Self>) -> Div {
         let mut line = row()
             .gap(px(7.))
-            .child(div().w(px(104.)).whitespace_nowrap().child("主题（全局）"));
+            .child(div().w(px(90.)).flex_shrink_0().child("全局主题"));
         for (choice, label) in MODES {
             let active = self.appearance.choice == choice;
-            let title = if active {
-                format!("✓ {label}")
-            } else {
-                label.to_owned()
-            };
-            line = line.child(
-                button(label, title, active)
-                    .w(px(if choice == System { 103. } else { 76. }))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.focus.focus(w, cx);
-                        s.preview_theme(choice, cx);
-                    })),
-            );
+            line = line.child(ui_kit::choice(label, label, active).px(px(10.)).on_click(
+                cx.listener(move |s, _, w, cx| {
+                    s.focus.focus(w, cx);
+                    s.preview_theme(choice, cx);
+                }),
+            ));
         }
         line.child(
             div()
                 .text_size(px(12.))
                 .text_color(rgb(palette().muted))
-                .child("选中即可预览，保存到所有仓库"),
+                .child("保存后对所有仓库生效"),
         )
     }
 }

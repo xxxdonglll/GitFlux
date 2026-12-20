@@ -20,17 +20,30 @@ pub(super) fn menu_key(key: &str) -> Option<&'static str> {
         .map(|i| MENUS[i])
 }
 impl Desktop {
-    fn menubar(&self, cx: &mut Context<Self>) -> component::TitleBar {
+    fn show_tabs(&self) -> bool {
+        self.prefs.tabs.len() > 1
+    }
+    pub(super) fn header_height(&self) -> f32 {
+        layout::header(self.show_tabs())
+    }
+    fn menubar(&self, w: &Window, cx: &mut Context<Self>) -> component::TitleBar {
         let mut line = row()
             .h_full()
             .flex_shrink_0()
-            .text_color(rgb(palette().on_fill))
+            .text_color(rgb(palette().text))
             .text_size(px(12.))
             .child(
                 row()
                     .w(px(layout::MENU_START))
                     .justify_center()
-                    .child(img(Arc::clone(&APP_ICON)).size(px(24.))),
+                    .gap(px(7.))
+                    .child(img(Arc::clone(&APP_ICON)).size(px(21.)))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("GitFlux"),
+                    ),
             );
         let blocked = self.form.is_some() || self.organizer.is_some();
         for (index, menu) in MENUS.into_iter().enumerate() {
@@ -44,7 +57,11 @@ impl Desktop {
                     .h_full()
                     .w(px(layout::MENU_WIDTH))
                     .justify_center()
-                    .child(format!("{menu}({})", KEYS[index]))
+                    .child(menu)
+                    .tooltip(move |w, cx| {
+                        component::tooltip::Tooltip::new(format!("Alt+{}", KEYS[index]))
+                            .build(w, cx)
+                    })
                     .when(blocked, |r| r.opacity(0.5))
                     .when(!blocked, |r| {
                         r.cursor_pointer()
@@ -65,12 +82,57 @@ impl Desktop {
                     }),
             );
         }
+        let p = palette();
+        let wide = f32::from(w.viewport_size().width) >= 980.;
+        let mut tools = row().gap(px(10.)).pr(px(6.));
+        if self.repo.is_some() {
+            let search = row()
+                .id("title-search")
+                .occlude()
+                .h(px(26.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .gap(px(7.))
+                .bg(rgb(p.raised))
+                .text_size(px(12.))
+                .text_color(rgb(p.muted))
+                .child(icon("search", 14., p.muted))
+                .when(wide, |d| {
+                    d.w(px(260.))
+                        .child("搜索提交、作者或文件")
+                        .child(flex())
+                        .child(div().text_size(px(11.)).child("Ctrl F"))
+                });
+            tools = tools.child(self.command_link("search", search, cx));
+        }
+        let settings = row()
+            .id("title-settings")
+            .occlude()
+            .size(px(28.))
+            .justify_center()
+            .rounded(px(6.))
+            .relative()
+            .child(icon("settings", 16., p.text))
+            .tooltip(|w, cx| component::tooltip::Tooltip::new("设置").build(w, cx))
+            .when(self.updater.available(), |r| {
+                r.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                        .rounded_full()
+                        .size(px(6.))
+                        .bg(rgb(p.link)),
+                )
+            });
+        tools = tools.child(self.command_link("settings", settings, cx));
         component::TitleBar::new()
             .h(px(layout::TITLE))
             .pl(px(0.))
             .bg(rgb(palette().title))
-            .text_color(rgb(palette().on_fill))
+            .text_color(rgb(palette().text))
             .child(line)
+            .child(tools)
     }
     fn menu_popup(&self, menu: &'static str, w: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let menu_id = MENUS.iter().position(|m| *m == menu).unwrap_or(0);
@@ -84,8 +146,9 @@ impl Desktop {
             .top(px(layout::TITLE))
             .left(px(layout::MENU_START + layout::MENU_WIDTH * menu_id as f32))
             .w(px(302.))
+            .rounded(px(9.))
             .p(px(4.))
-            .bg(rgb(palette().surface))
+            .bg(rgb(palette().panel))
             .shadow_lg()
             .border_1()
             .border_color(rgb(palette().border))
@@ -110,6 +173,7 @@ impl Desktop {
         {
             let view = row()
                 .id(format!("menu-{}", command.id))
+                .rounded(px(5.))
                 .when(self.keys_state.cursor == Some(i), |r| {
                     r.bg(rgb(palette().menu_selection))
                 })
@@ -176,6 +240,12 @@ impl Desktop {
             let active = self.repo.as_ref().is_some_and(|r| r.path() == p);
             let tab = row()
                 .id(("tab", n))
+                .border_b_2()
+                .border_color(rgb(if active {
+                    palette().link
+                } else {
+                    palette().inactive_tab
+                }))
                 .h_full()
                 .min_w_0()
                 .w(px(156.))
@@ -235,7 +305,7 @@ impl Desktop {
                 .w(px(34.))
                 .h_full()
                 .hover(|r| r.bg(rgb(palette().panel)))
-                .child(icon("plus", 17., palette().on_fill))
+                .child(icon("plus", 17., palette().text))
                 .on_click(cx.listener(|s, _, _, cx| s.home(cx))),
         )
     }
@@ -243,9 +313,17 @@ impl Desktop {
         let mut panel = col()
             .w_full()
             .max_w(px(920.))
+            .flex_shrink_0()
             .pt(px(36.))
             .px(px(50.))
-            .child(div().text_size(px(40.)).child("本地仓库"))
+            .child(
+                row()
+                    .gap(px(12.))
+                    .child(icon("folders", 24., palette().link))
+                    .text_size(px(23.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("本地仓库"),
+            )
             .child(div().h(px(12.)))
             .child(
                 div()
@@ -270,7 +348,8 @@ impl Desktop {
                     panel = panel.child(
                         row()
                             .mt(px(18.))
-                            .h(px(30.))
+                            .rounded(px(6.))
+                            .h(px(33.))
                             .bg(rgb(palette().panel))
                             .px(px(12.))
                             .text_color(rgb(palette().muted))
@@ -285,7 +364,8 @@ impl Desktop {
                     row()
                         .id(("local-repo", n))
                         .gap(px(12.))
-                        .h(px(62.))
+                        .h(px(66.))
+                        .rounded(px(6.))
                         .px(px(12.))
                         .border_b_1()
                         .border_color(rgb(palette().border))
@@ -383,6 +463,9 @@ impl Desktop {
         flex().w_full().bg(rgb(palette().surface)).child(
             div()
                 .id("home-scroll")
+                .flex()
+                .flex_col()
+                .items_center()
                 .size_full()
                 .overflow_y_scroll()
                 .child(panel),
@@ -418,9 +501,9 @@ impl Desktop {
         let mut count = 0;
         let mut groups = Vec::with_capacity(5);
         for (key, label, ico) in [
-            ("branches", "分支", "git-branch"),
+            ("branches", "本地分支", "git-branch"),
             ("tags", "标签", "tag"),
-            ("remotes", "远程", "cloud"),
+            ("remotes", "远程仓库", "cloud"),
             ("stashes", "贮藏", "archive"),
             ("backups", "历史备份", "archive-restore"),
         ] {
@@ -469,8 +552,10 @@ impl Desktop {
                                         13.,
                                         palette().muted,
                                     ))
-                                    .child(icon(ico, 16., palette().muted))
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                                    .text_color(rgb(palette().muted))
+                                    .text_size(px(12.))
+                                    .child(ellipsis(label).flex_1())
+                                    .child(icon(ico, 14., palette().muted))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         if !s.hidden.remove(key) {
                                             s.hidden.insert(key);
@@ -561,7 +646,7 @@ impl Desktop {
                             .h(px(30.))
                             .w_full()
                             .gap(px(7.))
-                            .pl(px(33. + depth.min(6) as f32 * 12.))
+                            .pl(px(21. + depth.min(6) as f32 * 12.))
                             .pr(px(9.))
                             .cursor_pointer()
                             .when(active, |r| {
@@ -569,9 +654,20 @@ impl Desktop {
                                     .text_color(rgb(palette().ref_text))
                             })
                             .when(!active, |r| r.hover(|r| r.bg(rgb(palette().ref_hover))));
+                        if key == "branches" {
+                            item = item.child(icon(
+                                ico,
+                                14.,
+                                if curr {
+                                    palette().link
+                                } else {
+                                    palette().muted
+                                },
+                            ));
+                        }
                         if curr {
                             item = item
-                                .child(icon("check", 14., palette().link))
+                                .text_color(rgb(palette().link))
                                 .font_weight(FontWeight::SEMIBOLD)
                         }
                         let label = if depth == 0 {
@@ -579,7 +675,9 @@ impl Desktop {
                         } else {
                             target.rsplit('/').next()?.to_owned()
                         };
-                        item = item.child(ellipsis(label).flex_1());
+                        item = item
+                            .child(ellipsis(label).flex_1())
+                            .when(curr, |d| d.child(icon("check", 14., palette().link)));
                         if let Some(entry) = stash.clone() {
                             item = item.on_mouse_down(
                                 MouseButton::Right,
@@ -660,40 +758,47 @@ impl Desktop {
             .w(px(self.sidebar))
             .h_full()
             .flex_shrink_0()
-            .pt(px(6.))
-            .bg(rgb(palette().chrome))
-            .child(
-                row()
-                    .px(px(28.))
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .child(icon("monitor", 16., palette().muted))
-                    .child("工作副本"),
-            );
-        for (id, title, page) in [
-            ("commit", "文件状态", Page::Files),
-            ("history", "历史记录", Page::History),
-            ("search", "搜索", Page::Search),
+            .pt(px(9.))
+            .bg(rgb(palette().chrome));
+        let narrow = self.sidebar < 180.;
+        for (id, title, page, glyph) in [
+            ("commit", "文件状态", Page::Files, "files"),
+            ("history", "历史记录", Page::History, "rotate-ccw"),
+            ("search", "搜索", Page::Search, "search"),
         ] {
             let active = self.page == page;
             panel = panel.child(
                 row()
                     .id(("workspace", page as usize))
-                    .h(px(25.))
-                    .mx(px(9.))
-                    .pl(px(45.))
-                    .pr(px(6.))
+                    .h(px(34.))
+                    .flex_shrink_0()
+                    .gap(px(if narrow { 5. } else { 10. }))
+                    .rounded(px(7.))
+                    .mx(px(if narrow { 6. } else { 10. }))
+                    .px(px(if narrow { 6. } else { 10. }))
                     .cursor_pointer()
                     .when(active, |d| {
                         d.bg(rgb(palette().nav_active))
-                            .text_color(rgb(palette().on_fill))
+                            .text_color(rgb(palette().link))
+                            .font_weight(FontWeight::SEMIBOLD)
                     })
-                    .when(!active, |d| d.hover(|d| d.bg(rgb(palette().border))))
-                    .child(title)
-                    .child(flex())
-                    .when(page == Page::Files && self.status.changed_paths > 0, |d| {
-                        d.child(self.status.changed_paths.to_string())
-                    })
+                    .when(!active, |d| d.hover(|d| d.bg(rgb(palette().hover))))
+                    .child(icon(
+                        glyph,
+                        16.,
+                        if active {
+                            palette().link
+                        } else {
+                            palette().muted
+                        },
+                    ))
+                    .child(ellipsis(title).flex_1())
+                    .when(
+                        page == Page::Files
+                            && self.status.changed_paths > 0
+                            && (!narrow || self.status.changed_paths < 100),
+                        |d| d.child(count_badge(self.status.changed_paths)),
+                    )
                     .on_click(cx.listener(move |s, _, w, cx| s.trigger(id, w, cx))),
             );
         }
@@ -713,14 +818,43 @@ impl Desktop {
                     .child(side)
                     .child(Scrollbar::vertical(&self.sidebar_scroll)),
             )
+            .children(
+                [
+                    ("explorer", "资源管理器", "folder-open"),
+                    ("settings", "设置", "settings"),
+                ]
+                .into_iter()
+                .map(|(id, label, glyph)| {
+                    self.command_link(
+                        id,
+                        row()
+                            .id(("side-action", id_index(&self.commands, id)))
+                            .h(px(32.))
+                            .flex_shrink_0()
+                            .mx(px(10.))
+                            .px(px(10.))
+                            .gap(px(if narrow { 5. } else { 10. }))
+                            .rounded(px(6.))
+                            .when(narrow, |r| r.mx(px(6.)).px(px(6.)))
+                            .child(icon(glyph, 16., palette().muted))
+                            .child(ellipsis(label)),
+                        cx,
+                    )
+                }),
+            )
     }
     pub(super) fn splitter(&self, id: u8, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(("split", id as usize))
             .flex_shrink_0()
-            .bg(rgb(palette().border))
-            .when(id == 2, |d| d.h(px(4.)).w_full().cursor_row_resize())
-            .when(id != 2, |d| d.w(px(3.)).h_full().cursor_col_resize())
+            .bg(rgb(palette().panel))
+            .border_color(rgb(palette().border))
+            .when(id == 2, |d| {
+                d.h(px(4.)).border_t_1().w_full().cursor_row_resize()
+            })
+            .when(id != 2, |d| {
+                d.w(px(3.)).border_l_1().h_full().cursor_col_resize()
+            })
             .hover(|d| d.bg(rgb(palette().splitter_hover)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -729,9 +863,6 @@ impl Desktop {
                     cx.notify()
                 }),
             )
-    }
-    fn full_footer(&self) -> bool {
-        self.page == Page::Home || self.error || self.busy || self.sync.task.is_some()
     }
     fn footer(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let progress = self.sync.progress;
@@ -770,16 +901,17 @@ impl Desktop {
             }))
             .text_size(px(12.))
             .cursor_pointer()
-            .child(icon(
-                if self.error { "info" } else { "circle-dot" },
-                13.,
-                if self.error {
-                    palette().danger
-                } else {
-                    palette().link
-                },
-            ))
-            .child(ellipsis(note).flex_1())
+            .when(self.error, |d| d.child(icon("info", 13., palette().danger)))
+            .when(!self.error, |d| {
+                d.child(div().size(px(6.)).rounded_full().bg(rgb(
+                    if transmitting || self.busy || self.reading {
+                        palette().warning
+                    } else {
+                        palette().success
+                    },
+                )))
+            })
+            .child(ellipsis(note).max_w(relative(0.6)))
             .when(transmitting, |bar| {
                 bar.when_some(progress.percent, |bar, n| {
                     bar.child(
@@ -805,11 +937,36 @@ impl Desktop {
                     )
                 })
             })
-            .when_some(self.repo.as_ref().filter(|_| self.full_footer()), |d, g| {
-                d.child(ellipsis(g.path().display().to_string()).max_w(px(335.)))
+            .when(self.repo.is_some(), |d| {
+                d.child(sep())
                     .child(icon("git-branch", 13., palette().muted))
-                    .child(ellipsis(self.status.branch.clone()).max_w(px(185.)))
+                    .child(ellipsis(self.status.branch.clone()).max_w(px(140.)))
+                    .when(
+                        !transmitting && !self.error && !self.status.upstream.is_empty(),
+                        |r| {
+                            r.child(icon("cloud", 13., palette().muted))
+                                .child(ellipsis(self.status.upstream.clone()).max_w(px(150.)))
+                        },
+                    )
             })
+            .child(flex())
+            .when_some(
+                self.repo.as_ref().filter(|_| !transmitting && !self.error),
+                |d, g| {
+                    let path = g.path().display().to_string();
+                    d.child(
+                        row()
+                            .id("status-repo")
+                            .gap(px(6.))
+                            .max_w(px(260.))
+                            .child(icon("folder", 13., palette().muted))
+                            .child(ellipsis(repo_title(g.path())))
+                            .tooltip(move |w, cx| {
+                                component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                            }),
+                    )
+                },
+            )
             .on_click(cx.listener(|s, _, _, cx| {
                 if s.busy {
                     return;
@@ -908,7 +1065,28 @@ impl Render for Desktop {
                 ],
                 w.scale_factor(),
                 self.desired,
+                self.show_tabs(),
             );
+        }
+        // GPUI measures the diff's viewport during layout. Render once with
+        // the measured width so split columns align even after a resize.
+        let diff_layout = (self.selected.is_some()
+            && self.summary.is_empty()
+            && self.blame.is_none())
+        .then(|| {
+            (
+                w.viewport_size().width - px(self.sidebar + self.list_width),
+                self.conflict_preview.as_ref().is_some_and(|v| v.visible),
+            )
+        });
+        if self.diff_layout != diff_layout {
+            self.diff_layout = diff_layout;
+            if diff_layout.is_some() {
+                let weak = cx.weak_entity();
+                w.on_next_frame(move |_, cx| {
+                    let _ = weak.update(cx, |_, cx| cx.notify());
+                });
+            }
         }
         self.probe_frame(w, cx);
         if (self.menu.is_some()
@@ -929,14 +1107,7 @@ impl Render for Desktop {
                 .min_h_0()
                 .min_w_0()
                 .items_start()
-                .child(
-                    col()
-                        .w(px(self.sidebar))
-                        .h_full()
-                        .flex_shrink_0()
-                        .child(div().min_h_0().flex_1().child(self.sidebar(cx)))
-                        .when(!self.full_footer(), |d| d.child(self.footer(cx))),
-                )
+                .child(self.sidebar(cx))
                 .child(self.splitter(1, cx))
                 .child(if self.page == Page::Files {
                     self.files_view(w, cx)
@@ -983,9 +1154,10 @@ impl Render for Desktop {
                 match s.splitter {
                     Some(1) => s.sidebar = f32::from(e.position.x).clamp(145., 340.),
                     Some(2) => {
-                        s.history_height = (f32::from(e.position.y) - layout::HEADER).clamp(
+                        s.history_height = (f32::from(e.position.y) - s.header_height()).clamp(
                             135.,
-                            (f32::from(w.viewport_size().height) - layout::RESERVED).max(135.),
+                            (f32::from(w.viewport_size().height) - layout::reserved(s.show_tabs()))
+                                .max(135.),
                         )
                     }
                     Some(3) => {
@@ -1003,21 +1175,18 @@ impl Render for Desktop {
                     ],
                     w.scale_factor(),
                     [s.sidebar, s.list_width, s.history_height],
+                    s.show_tabs(),
                 );
                 cx.notify();
             }))
-            .child(self.menubar(cx))
-            .child(self.tabs_bar(cx))
-            .child(self.toolbar_element(
-                w.scale_factor(),
-                f32::from(w.viewport_size().width) < 960.,
-                cx,
-            ))
+            .child(self.menubar(w, cx))
+            .when(self.show_tabs(), |d| d.child(self.tabs_bar(cx)))
+            .child(self.toolbar_element(w, cx))
             .child(body)
             .when(self.updater.show_notice() && self.form.is_none(), |r| {
                 r.child(self.update_notice(cx))
             })
-            .when(self.full_footer(), |d| d.child(self.footer(cx)))
+            .child(self.footer(cx))
             .when_some(self.menu, |r, m| r.child(self.menu_popup(m, w, cx)))
             .when_some(self.context.as_ref(), |r, m| {
                 r.child(self.context_menu(m, w, cx))

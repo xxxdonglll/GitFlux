@@ -591,18 +591,28 @@ impl Desktop {
         }
         let mut body = col()
             .max_h(relative(0.96))
-            .w(px(480.))
+            .w(px(504.))
             .gap(px(14.))
-            .rounded(px(6.))
+            .rounded(px(11.))
+            .border_1()
+            .border_color(rgb(palette().border))
             .bg(rgb(palette().surface))
             .shadow_lg()
             .p(px(22.))
             .child(
-                div()
-                    .text_size(px(18.))
+                row()
+                    .gap(px(10.))
+                    .flex_shrink_0()
+                    .child(icon(
+                        self.commands.get(form.id).map_or("info", |c| c.icon),
+                        19.,
+                        palette().link,
+                    ))
+                    .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(form.title.clone()),
+                    .child(ellipsis(form.title.clone())),
             )
+            .child(divider())
             .child(
                 div()
                     .text_color(rgb(palette().muted))
@@ -707,7 +717,7 @@ impl Desktop {
             .occlude()
             .justify_center()
             .bg(rgba(palette().scrim))
-            .child(body.child(footer))
+            .child(body.child(divider()).child(footer))
     }
     pub fn action_available(&self, id: &str) -> bool {
         let status = &self.status;
@@ -827,7 +837,8 @@ impl Desktop {
                 "down" | "up" | "pageup" | "pagedown" | "home" | "end"
             )
         {
-            let step = ((self.history_height - 54.) / navigation::HISTORY_ROW)
+            let step = ((self.history_height - layout::LOG_FILTERS - layout::LOG_COLUMNS)
+                / navigation::HISTORY_ROW)
                 .floor()
                 .max(1.) as usize;
             let i = self.timeline.selected.unwrap_or(0);

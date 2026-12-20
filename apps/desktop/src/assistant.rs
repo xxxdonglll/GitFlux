@@ -218,7 +218,9 @@ impl Desktop {
                     },
                     false,
                 )
-                .h(px(23.))
+                .h(px(26.))
+                .text_color(rgb(palette().link))
+                .child(icon("sparkles", 14., palette().link))
                 .px(px(7.))
                 .when(!enabled, |b| b.opacity(0.45))
                 .on_click(cx.listener(|s, _, _, cx| s.generate_message(cx))),
@@ -240,19 +242,11 @@ impl Desktop {
                 );
         }
         if self.status.conflicts > 0 {
-            group =
-                group
-                    .child(div().text_size(px(12.)).child(
-                        if self.prefs.ai.subscription().is_some() {
-                            "冲突全文及关联代码将发至 ChatGPT（含未提交）"
-                        } else {
-                            "冲突全文及关联代码将发至 DeepSeek（含未提交）"
-                        },
-                    ))
-                    .child(
-                        button("ai-solve", "AI 自动解决", true)
-                            .on_click(cx.listener(|s, _, _, cx| s.run_pull_task(true, cx))),
-                    );
+            group = group.child(
+                button("ai-solve", "AI 自动解决", true)
+                    .child(icon("sparkles", 14., palette().on_fill))
+                    .on_click(cx.listener(|s, _, _, cx| s.run_pull_task(true, cx))),
+            );
         } else if self.status.operation.is_none() {
             group = group
                 .child(

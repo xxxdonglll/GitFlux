@@ -1,6 +1,40 @@
 use super::*;
 use git_model::Resolution;
 
+pub(super) struct Preview {
+    pub state: Entity<DiffState>,
+    pub visible: bool,
+}
+
+impl Preview {
+    pub fn new(files: Vec<DiffFile>, cx: &mut Context<Desktop>) -> Self {
+        let state = cx.new(|cx| {
+            let mut state = DiffState::new(files, cx);
+            state.set_mode(component::diff::DiffMode::Split, cx);
+            state
+        });
+        Self {
+            state,
+            visible: true,
+        }
+    }
+}
+
+pub(super) fn compare(
+    repo: &Repository,
+    conflict: &git_model::Unmerged,
+    token: &Cancel,
+) -> Option<Vec<DiffFile>> {
+    let patch = repo.conflict_preview(conflict, token).ok()?;
+    let info = workspace::PatchInfo::inspect(&patch);
+    if info.too_long || info.binary || info.starts.is_empty() {
+        return None;
+    }
+    DiffFile::parse(&patch)
+        .ok()
+        .filter(|files| !files.is_empty())
+}
+
 fn side_text(file: &git_model::Unmerged, i: usize, label: &str) -> String {
     match file.modes[i].as_str() {
         "000000" => format!("{label}（删除）"),
@@ -96,7 +130,10 @@ impl Desktop {
         let Some(file) = self.status.unmerged.iter().find(|c| c.path == f.path) else {
             return col();
         };
-        let hint = if file.gitlink() {
+        let paired = self.conflict_preview.as_ref().is_some_and(|v| v.visible);
+        let hint = if paired {
+            "采用一侧会覆盖整个文件。可用外部合并保留双方修改。".into()
+        } else if file.gitlink() {
             "子模块冲突 · 仅更新父仓库中的引用，保留子模块目录。".into()
         } else if file.symlink() {
             "符号链接冲突 · 采用一侧会保留链接类型。".into()
@@ -105,14 +142,18 @@ impl Desktop {
         } else {
             format!("以{}为基准查看工作区，选用一侧会覆盖该文件。", labels[0])
         };
+        let p = palette();
         let strip = col()
-            .gap(px(9.))
-            .px(px(11.))
-            .py(px(10.))
-            .bg(rgb(palette().warning_bg))
             .flex_shrink_0()
-            .child(div().text_color(rgb(palette().warning)).child(hint));
-        let mut buttons = row().gap(px(5.)).flex_wrap();
+            .bg(rgb(p.panel))
+            .border_b_1()
+            .border_color(rgb(p.border));
+        let mut buttons = row()
+            .id("resolution-actions")
+            .gap(px(5.))
+            .py(px(4.))
+            .px(px(7.))
+            .flex_wrap();
         for (key, title) in [
             ("ours", format!("采用{}…", side_text(file, 1, labels[0]))),
             ("theirs", format!("采用{}…", side_text(file, 2, labels[1]))),
@@ -123,15 +164,70 @@ impl Desktop {
             if (key == "merge-tool" && !file.mergeable()) || (key == "edit" && !file.editable()) {
                 continue;
             }
+            if paired && matches!(key, "ours" | "theirs") {
+                continue;
+            }
             let path = f.path.clone();
-            buttons = buttons.child(button(key, title, key == "mark").px(px(7.)).on_click(
-                cx.listener(move |s, _, _, cx| {
-                    s.conflict_action(&path, key, cx);
-                    cx.notify()
-                }),
-            ));
+            buttons = buttons.child(
+                button(key, title, key == "mark")
+                    .h(px(26.))
+                    .text_size(px(12.))
+                    .px(px(7.))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.conflict_action(&path, key, cx);
+                        cx.notify()
+                    })),
+            );
         }
-        strip.child(buttons)
+        strip
+            .child(buttons)
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(3.))
+                    .text_size(px(11.))
+                    .text_color(rgb(p.warning))
+                    .child(hint),
+            )
+            .when(paired, |d| {
+                let mut headers = row().h(px(34.)).border_t_1().border_color(rgb(p.border));
+                for (i, key) in ["ours", "theirs"].into_iter().enumerate() {
+                    let path = f.path.clone();
+                    let color = if i == 0 { p.link } else { p.remote };
+                    let label = labels[i];
+                    headers = headers.child(
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .px(px(7.))
+                            .gap(px(6.))
+                            .when(i == 1, |r| r.border_l_1().border_color(rgb(p.border)))
+                            .child(icon("git-branch", 14., color))
+                            .child(
+                                ellipsis(label)
+                                    .flex_1()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(color)),
+                            )
+                            .child(
+                                button(key, "采用…", false)
+                                    .h(px(25.))
+                                    .px(px(6.))
+                                    .text_size(px(12.))
+                                    .tooltip(move |w, cx| {
+                                        component::tooltip::Tooltip::new(format!("采用{label}"))
+                                            .build(w, cx)
+                                    })
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        s.conflict_action(&path, key, cx);
+                                        cx.notify()
+                                    })),
+                            ),
+                    );
+                }
+                d.child(headers)
+            })
     }
     pub fn operation_banner(&self, cx: &mut Context<Self>) -> Div {
         let operation = self.status.operation.as_deref();
@@ -150,14 +246,21 @@ impl Desktop {
             });
         let mut strip = row()
             .flex_shrink_0()
-            .h(px(40.))
+            .h(px(44.))
             .px(px(10.))
             .gap(px(7.))
             .bg(rgb(palette().warning_panel))
-            .child(ellipsis(format!("{label}{progress}   ·   {unresolved} 个冲突待解决")).flex_1());
-        if self.ai.pull.is_some() {
-            strip = strip.child(self.ai_pull_buttons(cx));
-        }
+            .child(icon("git-merge", 16., palette().warning))
+            .child(
+                ellipsis(if unresolved > 0 {
+                    format!("{label}{progress}   ·   {unresolved} 个冲突待解决")
+                } else {
+                    format!("{label}{progress}")
+                })
+                .text_color(rgb(palette().warning))
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex_1(),
+            );
         if unresolved > 0 {
             strip = strip.child(
                 button("view-conflicts", "查看冲突", false).on_click(cx.listener(|s, _, w, cx| {
@@ -168,6 +271,9 @@ impl Desktop {
                     s.change_view(cx)
                 })),
             );
+        }
+        if self.ai.pull.is_some() {
+            strip = strip.child(self.ai_pull_buttons(cx));
         }
         if let Some(op) = operation {
             for (id, label) in [("abort", "中止"), ("skip", "跳过"), ("continue", "继续")] {
@@ -182,6 +288,27 @@ impl Desktop {
                 );
             }
         }
-        strip
+        let mut banner = col()
+            .flex_shrink_0()
+            .bg(rgb(palette().warning_panel))
+            .child(strip);
+        if self.ai.pull.is_some() && unresolved > 0 {
+            let provider = if self.prefs.ai.subscription().is_some() {
+                "ChatGPT"
+            } else {
+                "DeepSeek"
+            };
+            banner = banner.child(
+                div()
+                    .px(px(12.))
+                    .pb(px(6.))
+                    .text_size(px(12.))
+                    .text_color(rgb(palette().muted))
+                    .child(format!(
+                        "AI 自动解决会向 {provider} 发送冲突全文和关联代码，可能包含未提交的修改。"
+                    )),
+            );
+        }
+        banner
     }
 }

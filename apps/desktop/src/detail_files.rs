@@ -110,15 +110,15 @@ impl Desktop {
         let total = self.details.files.len();
         let order = self.detail_files.order;
         row()
-            .h(px(26.))
+            .h(px(40.))
             .w_full()
             .flex_shrink_0()
             .bg(rgb(palette().panel))
-            .px(px(4.))
+            .px(px(9.))
             .gap(px(6.))
             .child(
                 button("detail-order", order.label(), false)
-                    .h(px(22.))
+                    .h(px(26.))
                     .text_size(px(12.))
                     .px(px(5.))
                     .child(icon("arrow-down-up", 13., palette().muted))

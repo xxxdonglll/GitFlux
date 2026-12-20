@@ -409,11 +409,11 @@ impl Desktop {
             .gap(px(6.))
             .child(div().w(px(89.)).child("服务商"))
             .child(
-                button("provider-deepseek", "DeepSeek", !chat)
+                ui_kit::choice("provider-deepseek", "DeepSeek", !chat)
                     .on_click(cx.listener(|s, _, w, cx| s.set_subscription(false, w, cx))),
             )
             .child(
-                button("provider-chatgpt", "ChatGPT 订阅", chat)
+                ui_kit::choice("provider-chatgpt", "ChatGPT 订阅", chat)
                     .on_click(cx.listener(|s, _, w, cx| s.set_subscription(true, w, cx))),
             );
         if chat {
