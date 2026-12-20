@@ -1,28 +1,49 @@
 <div align="center">
 
-<img src="apps/desktop/assets/gitflux.png" width="84" alt="GitFlux 应用图标">
+<img src="apps/desktop/assets/gitflux.png" width="64" alt="GitFlux 应用图标">
 
 # GitFlux
 
-**为 Windows 开发者打造的中文 Git 桌面客户端**
+**用 Rust 和 GPUI 构建的高性能 Git 桌面客户端，专为大型仓库优化**
 
-查看分支历史、挑选要提交的代码、撤销本地提交，都可以在一个窗口里完成。
+Windows x64　·　简体中文　·　v0.14.4　·　[MIT](LICENSE)
 
-[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Portable.zip)　·　[更新记录与校验值](https://github.com/xxxdonglll/GitFlux/releases/latest)　·　[操作指南](docs/guide.md)
-
-Windows x64　·　v0.14.4　·　Rust + GPUI　·　[MIT](LICENSE)
+[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.14.4/GitFlux-0.14.4-win-x64-Portable.zip)　·　[性能报告](docs/performance/v0144/README.md)　·　[操作指南](docs/guide.md)
 
 </div>
 
+## 性能实测 · P95
+
+| 百万提交历史首屏 | 大型仓库完整状态 | 批量保存后刷新 | 文件差异首屏 |
+| :---: | :---: | :---: | :---: |
+| **406 ms** | **573 ms** | **97 ms** | **37 ms** |
+| 无提交图索引，显示前 100 条提交及连线 | 20 万个跟踪文件和 1 万个未跟踪文件 | 预热后改动 100 个文件，列表更新至 10,100 项 | 选中新增 1,000 行的文本文件，显示首屏差异 |
+
+在 1 万次提交、1 万个跟踪文件的日常仓库里，从启动桌面进程到窗口可操作用时 **333 ms**。单独测试大型仓库时，进程树私有工作集峰值为 **132 MiB**。
+
+以上耗时取自 v0.14.4 候选程序在合成仓库上的 30 次采样，按第 95 百分位（P95）取值。测试机为 Windows 11、Ryzen 5 5600X、32 GB 内存、NVMe 硬盘。启动计时不含外层启动器和在线更新检查。
+
+[复现步骤与全部七项结果](docs/performance/v0144/README.md) · [启动与历史原始数据](docs/performance/v0144/launch.csv) · [刷新](docs/performance/v0144/refresh.csv) · [差异](docs/performance/v0144/diff.csv) · [内存](docs/performance/v0144/memory.csv)
+
+## Rust 如何缩短等待时间
+
+GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制。打开一个有百万次提交的仓库时，你可以先看最近的改动，往下滚动时再加载更早的提交。
+
+- **并行扫描工作区。** [Windows 扫描器](crates/git-read/src/windows_scan.rs)按目录分配任务，批量读取文件信息。刷新时复用经过核对的 Git 索引，每次重新检查磁盘上的文件，保留未跟踪文件。
+- **按页读取提交。** 对符合条件的时间排序查询，[Rust 读取器](crates/git-read/src/packed_page.rs)直接读取 Git 对象，取够首页所需的提交就停止。遇到排序或引用有歧义时，交给本机 Git 处理。
+- **按可见范围绘制。** [GPUI 历史列表](apps/desktop/src/views/log.rs)只为当前显示范围构建行，滚动接近页尾时请求下一页。[行文本缓存](apps/desktop/src/history_labels.rs)复用已格式化的日期、作者和提交标题。
+
+暂存、提交、合并、变基和同步仍由本机 Git 执行，沿用你的 SSH、凭据助手和签名配置。详见 [Git 引擎设计](docs/architecture/git.md)。
+
 ![GitFlux 深色主题下的历史图、分支引用、提交详情与逐行差异](docs/showcase/history.png)
 
-## 为什么使用 GitFlux
+## 日常开发
 
 - **提交前，精确选择改动。** 在列表里勾选多个文件后一次暂存，或在文件树中勾选整个目录。一个文件里有两项修改时，可以只暂存其中一块或几行。
 - **撤销本地提交，保留手上的工作。** 每次确认后撤销最近一次符合条件的本地提交，保留工作区改动，将提交内容放回暂存区并恢复提交说明。可以从历史备份找回原来的提交。
 - **从一行代码追到一次合并。** 在历史图中按分支、作者或提交说明筛选，查看文件历史、逐行追溯、跳转到提交，或比较两个版本。
 - **在多个仓库间切换。** 用标签和书签切换项目。打开历史时先加载首批记录，启动时只恢复活动仓库的数据。深色、浅色和跟随系统三种主题可选。
-- **沿用本机 Git。** 可以直接打开本地仓库，无需绑定托管平台账号。HTTPS、SSH、凭据助手和签名沿用本机 Git 配置。软件更新使用公开发行资源，不上传仓库代码。
+- **直接打开本地仓库。** 无需绑定托管平台账号。软件更新使用公开发行资源，不上传仓库代码。
 
 <details>
 <summary><b>查看浅色主题下的双栏暂存与代码差异</b></summary>
@@ -60,19 +81,6 @@ Windows x64　·　v0.14.4　·　Rust + GPUI　·　[MIT](LICENSE)
 3. 在上栏复核即将提交的内容，输入提交说明，按 <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 提交。
 
 打开仓库或执行 Git 操作可能触发本机钩子、过滤器和凭据助手。可以先用[示例仓库](docs/guide.md)练习。
-
-## 大型仓库实测
-
-以下是 0.14.4 候选程序在 Windows 11、Ryzen 5 5600X、32 GB 内存、NVMe 存储上的合成仓库测试。每个启动场景运行 30 次，表格列出第 95 百分位耗时。真实项目会受磁盘、文件数量和 Git 配置影响。
-
-| 用户操作 | 测试范围 | P95 |
-| --- | --- | ---: |
-| 启动到主窗口可操作 | 1 万次提交、1 万个跟踪文件 | 333 ms |
-| 读取完整状态 | 20 万个跟踪文件、1 万个未跟踪文件 | 573 ms |
-| 批量保存后刷新 | 预热后改动 100 个文件，显示 10,100 项 | 97 ms |
-| 打开百万提交历史 | 无提交图索引，前 100 条及连线可见 | 406 ms |
-
-[七项测试、原始记录和测量限制](docs/performance/v0144/README.md)
 
 ## 从源码构建
 
