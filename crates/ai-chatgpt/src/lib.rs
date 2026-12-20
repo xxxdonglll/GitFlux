@@ -88,6 +88,9 @@ fn payload(choice: &platform::ModelChoice, req: Request<'_>) -> Result<Value> {
     Ok(v)
 }
 impl ModelProvider for ChatGpt {
+    fn conflict_input_bytes(&self) -> usize {
+        96 * 1024
+    }
     fn generate(&self, req: Request<'_>, stop: &Stop<'_>) -> Result<Response> {
         let data = payload(&self.choice, req)?;
         let answer = self.call(stop, |token| {

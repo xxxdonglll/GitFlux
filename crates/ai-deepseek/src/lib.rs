@@ -127,6 +127,9 @@ fn parse(v: &Value) -> Result<Response> {
     })
 }
 impl ModelProvider for DeepSeek {
+    fn conflict_input_bytes(&self) -> usize {
+        128 * 1024
+    }
     fn generate(&self, req: Request<'_>, stop: &Stop<'_>) -> Result<Response> {
         parse(&self.request(Some(req), stop)?)
     }

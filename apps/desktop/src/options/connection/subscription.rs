@@ -368,6 +368,6 @@ impl Desktop {
         }
         panel.child(actions)
             .when(!self.options.feedback.is_empty(),|d|d.child(self.options.feedback.clone()))
-            .child(hint("生成说明会把筛选后的暂存差异发送给 OpenAI。自动解决会发送本次拉取的冲突片段，可能含未提交代码。请求消耗 ChatGPT 套餐用量或点数。"))
+            .child(hint("生成说明发送拟提交差异。自动解决会向 OpenAI 发送冲突文件全文及按需检索的关联代码，可能含未提交修改。分段请求会增加套餐用量。"))
     }
 }

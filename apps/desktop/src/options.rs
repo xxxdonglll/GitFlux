@@ -22,6 +22,8 @@ enum Field {
     MergeArgs,
     Minutes,
     Remote,
+    AiCheck,
+    UnityMerge,
     ApiKey,
 }
 
@@ -101,6 +103,14 @@ impl Desktop {
             ("{base} {local} {remote} {merged}", tools.merge_args.clone()),
             ("0 关闭", minutes.to_string()),
             ("远端名称", remote),
+            (
+                "可选，仓库外的验证程序 .exe",
+                project.ai_check.display().to_string(),
+            ),
+            (
+                "可选，UnityYAMLMerge.exe",
+                project.unity_merge.display().to_string(),
+            ),
         ]
         .into_iter()
         .map(|(label, value)| {
@@ -194,6 +204,30 @@ impl Desktop {
         if let Some(repo) = &self.repo {
             let project = p.projects.entry(repo.path().to_owned()).or_default();
             project.trusted = self.options.trusted;
+            let tool = |field| -> Result<std::path::PathBuf> {
+                let path = std::path::PathBuf::from(value(field));
+                if path.as_os_str().is_empty() || !self.options.trusted {
+                    return Ok(Default::default());
+                }
+                native::executable(&path)?;
+                anyhow::ensure!(
+                    !path
+                        .canonicalize()?
+                        .starts_with(repo.path().canonicalize()?),
+                    "验证程序必须放在仓库外"
+                );
+                Ok(path)
+            };
+            project.ai_check = tool(AiCheck)?;
+            project.unity_merge = tool(UnityMerge)?;
+            anyhow::ensure!(
+                project.unity_merge.as_os_str().is_empty()
+                    || project
+                        .unity_merge
+                        .file_stem()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("UnityYAMLMerge")),
+                "请选择 UnityYAMLMerge.exe"
+            );
             project.display = if self.options.local {
                 Some(display(1, RepoFont, RepoSize)?)
             } else {
@@ -423,6 +457,9 @@ impl Options {
             Panel::Display => &[Font, Size],
             Panel::Tools => &[Editor, Compare, CompareArgs, Merge, MergeArgs],
             Panel::Ai => &[ApiKey],
+            Panel::Repository if has_repo && self.trusted => {
+                &[Remote, Minutes, AiCheck, UnityMerge]
+            }
             Panel::Repository if has_repo => &[Remote, Minutes],
             Panel::Repository | Panel::Updates => &[],
         };

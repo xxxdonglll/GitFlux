@@ -469,7 +469,7 @@ impl Desktop {
             .child(row().gap(px(8.)).child(test).when(o.bound,|line|line.child(remove)))
             .when(!o.feedback.is_empty(),|d|d.child(o.feedback.clone()))
             .child(hint("密钥保存在 Windows 凭据管理器中。测试只查询模型列表。提高思考强度可能增加耗时和费用。"))
-            .child(hint("「AI 生成说明」会发送筛选后的拟提交差异。「AI 自动解决」会发送本次拉取的冲突片段，可能包含未提交代码。请求按服务商规则计费。"))
+            .child(hint("生成说明发送拟提交差异。自动解决会向 DeepSeek 发送冲突文件全文及按需检索的关联代码，可能包含未提交修改。分段请求会增加用量。"))
     }
 }
 

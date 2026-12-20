@@ -129,6 +129,17 @@ impl ModelProvider for Probe {
         let data = body["messages"][1]["content"].as_str().unwrap();
         self.requests.fetch_add(1, Ordering::SeqCst);
         let content = if data.contains("\"conflicts\"") {
+            let request: Value = serde_json::from_str(data)?;
+            assert_eq!(request["files"][0]["path"], "src/file.rs");
+            assert_eq!(request["files"][0]["before"], "original");
+            assert_eq!(request["files"][0]["right"], "theirs");
+            assert_eq!(request["files"][0]["left"], "ours");
+            assert!(
+                request["files"][0]["current"]
+                    .as_str()
+                    .unwrap()
+                    .contains("<<<<<<< HEAD")
+            );
             json!({"answers":[{"id":1,"text":"both"}]})
         } else {
             json!({"title":"调整说明","body":""})

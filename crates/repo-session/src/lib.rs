@@ -10,6 +10,7 @@ mod tools;
 pub use git_cli::{Identity, Scope};
 pub use tools::ToolInputs;
 mod assistant;
+pub use assistant::Verification;
 mod preview;
 mod pull;
 mod recent_history;

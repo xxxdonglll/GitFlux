@@ -26,7 +26,10 @@ impl Desktop {
             .gap(px(7.))
             .child(div().w(px(104.)).child(label))
             .child(flex().child(Input::new(&input)));
-        if matches!(field, GitPath | Editor | Merge | Compare) {
+        if matches!(
+            field,
+            GitPath | Editor | Merge | Compare | AiCheck | UnityMerge
+        ) {
             line = line.child(
                 button(("browse", field as usize), "浏览…", false)
                     .on_click(cx.listener(move |s, _, w, cx| s.pick_exe(input.clone(), w, cx))),
@@ -140,7 +143,12 @@ impl Desktop {
                         .child(hint("信任后可启用定时获取，并在手动打开编辑器或差异工具时跳过询问。取消信任将关闭自动获取。"))
                         .child(Self::setting_row(form,Remote,"获取远端",cx))
                         .child(Self::setting_row(form,Minutes,"间隔（分钟）",cx))
-                        .child(hint("0 表示关闭。可设 1–1440 分钟，仅获取当前仓库的远端分支。远端地址变化或操作失败后暂停，核对地址后先关闭并保存，再启用。"));
+                        .child(hint("0 关闭，1–1440 分钟自动获取。地址变更或失败后暂停，请核对后关闭并重新启用。"));
+                    if o.trusted {
+                        body=body.child(Self::setting_row(form,AiCheck,"AI 合并验证",cx))
+                            .child(Self::setting_row(form,UnityMerge,"Unity 合并",cx))
+                            .child(hint("保存即授权本仓库以当前用户权限运行所选程序。仅选可信程序，留空关闭。"));
+                    }
                     if let Some(f) = self.prefs.scheduled(repo.path()) {
                         body = body.child(ellipsis(format!("已确认的地址  {}", f.endpoint)))
                     }

@@ -101,3 +101,46 @@ fn cancellation_aborts_wait_without_network() {
     assert!(err.to_string().contains("停止"));
     assert!(start.elapsed() < Duration::from_secs(2))
 }
+
+#[test]
+fn streamed_conflict_can_reread_a_snapshot_without_native_tools() {
+    struct Chat;
+    impl ModelProvider for Chat {
+        fn generate(&self, q: Request<'_>, _: &Stop<'_>) -> Result<Response> {
+            let body = payload(
+                &platform::ModelChoice {
+                    model: "sol".into(),
+                    effort: "medium".into(),
+                },
+                q,
+            )?;
+            assert!(body.get("tools").is_none());
+            let data: Value = serde_json::from_str(body["input"][0]["content"].as_str().unwrap())?;
+            assert_eq!(data["files"][0]["path"], "app.rs");
+            assert_eq!(data["files"][0]["before"], "old\noriginal");
+            let answer = if data["related"]["results"].as_array().unwrap().is_empty() {
+                json!({"read":1,"version":"before","start":2})
+            } else {
+                assert_eq!(data["related"]["results"][0]["text"], "original");
+                assert_eq!(data["related"]["results"][0]["editable"], false);
+                json!({"answers":[{"file":1,"id":1,"text":"新内容"}]})
+            };
+            let mut stream = stream::Stream::default();
+            let s = format!("{}{}", delta(&answer.to_string()), done());
+            for packet in s.as_bytes().chunks(5) {
+                stream.feed(packet)?;
+            }
+            stream.finish()
+        }
+    }
+    let f = ai::ConflictText {
+        path: "app.rs",
+        sides: "test",
+        current: "<<<<<<< A\nleft\n||||||| O\noriginal\n=======\nright\n>>>>>>> B\n",
+        stages: ["old\noriginal", "left", "right"],
+    };
+    assert_eq!(
+        ai::resolve(&Chat, &f, &|| false).unwrap().unwrap(),
+        "新内容\n"
+    )
+}

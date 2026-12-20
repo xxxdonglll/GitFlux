@@ -4,8 +4,18 @@ use super::{
 };
 use ai_core::ModelProvider;
 use anyhow::{Context, Result, bail, ensure};
-use git_model::{Resolution, Unmerged};
+use git_model::Unmerged;
 use std::{collections::BTreeSet, fs, io::Write};
+mod lookup;
+mod transaction;
+mod verification;
+pub use verification::Verification;
+struct WriteFile {
+    name: String,
+    old: String,
+    new: String,
+    conflict: bool,
+}
 
 const CHANGED: &str = "等待期间仓库、文件或暂存状态已变化，已停止 AI 处理";
 struct Input {
@@ -59,21 +69,24 @@ impl Repository {
         let path = safe_path(self.path(), &file.path)?;
         let meta = path.symlink_metadata()?;
         ensure!(
-            meta.is_file() && meta.len() <= 1024 * 1024 && !meta.permissions().readonly(),
+            meta.is_file() && meta.len() <= 8 * 1024 * 1024 && !meta.permissions().readonly(),
             "需手动处理"
         );
         let disk = fs::read_to_string(path)?;
-        let blob = |i: usize| -> Result<String> {
-            Ok(String::from_utf8(self.git.query(
-                &["cat-file", "blob", &file.stages[i]],
-                c,
-                1024 * 1024,
-            )?)?)
+        ensure!(!ai::sensitive(&disk), "敏感或二进制文件");
+        let blobs = self
+            .git
+            .snapshot_blobs(&file.stages.each_ref().map(String::as_str), c)?;
+        let mut blobs = blobs.into_iter();
+        let mut take = || -> Result<String> {
+            let data = blobs.next().context(CHANGED)?;
+            ensure!(data.len() <= 8 * 1024 * 1024, "文件超过读取上限");
+            Ok(String::from_utf8(data)?)
         };
         Ok(Input {
             file: file.clone(),
             disk,
-            objects: [blob(0)?, blob(1)?, blob(2)?],
+            objects: [take()?, take()?, take()?],
         })
     }
     fn round(&self, id: &str, c: &Cancel) -> Result<Round> {
@@ -87,7 +100,7 @@ impl Repository {
             !c.cancelled()
                 && state.id == id
                 && status.conflicts > 0
-                && status.conflicts <= 100
+                && status.conflicts <= 512
                 && Self::staged_keys(&status) == state.staged,
             "冲突或暂存内容已改变，请手动核对本次拉取"
         );
@@ -108,13 +121,24 @@ impl Repository {
         }
         let mut inputs = vec![];
         let mut budget = 0;
+        let mut ignored = BTreeSet::new();
+        for chunk in status.unmerged.chunks(32) {
+            ignored.extend(lookup::ignored(
+                self,
+                &chunk.iter().map(|u| u.path.as_str()).collect::<Vec<_>>(),
+                c,
+            )?);
+        }
         for f in &status.unmerged {
+            if !lookup::allowed(&f.path) || ignored.contains(&f.path) {
+                continue;
+            }
             if c.cancelled() {
                 bail!("AI 处理已停止")
             }
             if let Ok(data) = self.conflict_input(f, c) {
                 budget += data.disk.len() + data.objects.iter().map(String::len).sum::<usize>();
-                ensure!(budget <= 32 * 1024 * 1024, "冲突输入过大，请手动处理");
+                ensure!(budget <= 64 * 1024 * 1024, "冲突输入过大，请手动处理");
                 inputs.push(data);
             }
         }
@@ -127,118 +151,67 @@ impl Repository {
     fn disk_matches(&self, f: &Input) -> Result<bool> {
         Ok(fs::read(safe_path(self.path(), &f.file.path)?)? == f.disk.as_bytes())
     }
-    /// AI is allowed to replace only the spans from the checked-out diff3 markers.
     fn apply_round(
         &self,
-        mut round: Round,
-        results: Vec<Option<String>>,
+        round: &Round,
+        writes: &[WriteFile],
+        library: &lookup::Library<'_>,
+        notes: &[String],
         c: &Cancel,
     ) -> Result<(bool, String)> {
         let _guard = self
             .lock
             .lock()
             .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
-        let mut current = self.tracked()?;
         ensure!(
-            self.pull_state()? == round.state && current == round.status,
+            self.pull_state()? == round.state && self.tracked()? == round.status,
             "{CHANGED}"
         );
         for f in &round.inputs {
             ensure!(self.disk_matches(f)?, "{CHANGED}")
         }
-        let mut done = vec![];
-        let mut blocked: BTreeSet<_> = current.unmerged.iter().map(|f| f.path.clone()).collect();
-        for (input, result) in round.inputs.iter().zip(results) {
-            let Some(result) = result else { continue };
-            let path = safe_path(self.path(), &input.file.path)?;
-            let mut tmp =
-                tempfile::NamedTempFile::new_in(path.parent().context("无效的文件目录")?)?;
-            tmp.as_file()
-                .set_permissions(path.metadata()?.permissions())?;
-            tmp.write_all(result.as_bytes())?;
-            tmp.as_file().sync_all()?;
+        if !round.state.restoring() {
             ensure!(
-                current == self.tracked()?
-                    && self.pull_state()? == round.state
-                    && self.disk_matches(input)?,
+                Some(self.verify_pull_op(&round.state, &round.status)?)
+                    == round.state.operation_head,
                 "{CHANGED}"
-            );
-            if !round.state.restoring() {
-                ensure!(
-                    Some(self.verify_pull_op(&round.state, &current)?)
-                        == round.state.operation_head,
-                    "{CHANGED}"
-                );
-            }
-            ensure!(!c.cancelled(), "已停止，已处理 {} 个文件", done.len());
-            tmp.persist(&path)?;
-            ensure!(
-                !c.cancelled()
-                    && fs::read(&path)? == result.as_bytes()
-                    && current == self.tracked()?,
-                "写入后状态已变，请核对 {}",
-                input.file.path
-            );
-            self.git.apply(&Action::Resolve {
-                conflict: input.file.clone(),
-                choice: Resolution::Mark,
-                operation: current.operation.clone(),
-                head: current.head.clone(),
-            })?;
-            self.clear_previews();
-            let after = self.tracked()?;
-            let others = |s: &Status| {
-                s.staged
-                    .iter()
-                    .zip(s.index_entries.iter())
-                    .filter(|(f, _)| f.path != input.file.path)
-                    .map(|(f, id)| (f.clone(), id.clone()))
-                    .collect::<Vec<_>>()
-            };
-            let unmerged = current
-                .unmerged
-                .iter()
-                .filter(|u| *u != &input.file)
-                .cloned()
-                .collect::<Vec<_>>();
-            ensure!(
-                after.unmerged == unmerged
-                    && others(&after) == others(&current)
-                    && after.branch == current.branch
-                    && after.operation == current.operation
-                    && after.head == current.head
-                    && fs::read(&path)? == result.as_bytes(),
-                "{CHANGED}"
-            );
-            blocked.remove(&input.file.path);
-            done.push(input.file.path.clone());
-            current = after;
-            round.state.staged = Self::staged_keys(&current);
-            self.log_pull(&round.state, false)?;
+            )
         }
+        let summary = format!(
+            "{} · {}",
+            writes
+                .iter()
+                .map(|f| if f.conflict {
+                    f.name.clone()
+                } else {
+                    format!("关联修复 {}", f.name)
+                })
+                .collect::<Vec<_>>()
+                .join("、"),
+            notes.join(" · ")
+        );
+        ensure!(!writes.is_empty(), "没有可安全自动解决的冲突。{summary}");
+        let current = transaction::apply(self, round, writes, library, c)?;
+        let mut state = round.state.clone();
+        state.staged = Self::staged_keys(&current);
         ensure!(
-            blocked.is_empty(),
-            "已解决 {} 个文件。请手动处理剩余冲突：{}",
-            done.len(),
-            blocked.into_iter().collect::<Vec<_>>().join("、")
+            current.conflicts == 0,
+            "已处理 {summary}。请手动处理剩余冲突"
         );
         ensure!(
-            !c.cancelled()
-                && current.conflicts == 0
-                && current == self.tracked()?
-                && self.pull_state()? == round.state,
+            !c.cancelled() && current == self.tracked()? && self.pull_state()? == state,
             "{CHANGED}"
         );
-        let msg = if round.state.restoring() {
-            self.restore_staging(&mut round.state)?
+        let msg = if state.restoring() {
+            self.restore_staging(&mut state)?
         } else {
             ensure!(
-                Some(self.verify_pull_op(&round.state, &current)?) == round.state.operation_head,
+                Some(self.verify_pull_op(&state, &current)?) == state.operation_head,
                 "{CHANGED}"
             );
             ensure!(!c.cancelled(), "AI 处理已停止");
             ensure!(
-                !round.state.rebase || !current.staged.is_empty(),
+                !state.rebase || !current.staged.is_empty(),
                 "本次变基将生成空提交，请手动核对后继续或跳过"
             );
             let result = self.git.advance_pull(&Action::Continue(
@@ -247,13 +220,13 @@ impl Repository {
             if c.cancelled() && self.tracked()?.conflicts == 0 {
                 bail!("已停止。Git 已结束本轮操作，可核对后继续恢复")
             }
-            match self.after_git(&mut round.state, result) {
+            match self.after_git(&mut state, result) {
                 Ok(m) => m,
-                Err(_) if self.tracked()?.conflicts > 0 => return Ok((true, done.join("、"))),
+                Err(_) if self.tracked()?.conflicts > 0 => return Ok((true, summary)),
                 Err(e) => return Err(e),
             }
         };
-        Ok((false, format!("{} · {msg}", done.join("、"))))
+        Ok((false, format!("{summary} · {msg}")))
     }
     pub fn solve_pull(
         &self,
@@ -262,9 +235,20 @@ impl Repository {
         c: &Cancel,
         progress: impl Fn(String),
     ) -> Result<String> {
+        self.solve_checked(id, model, c, progress, &Verification::default())
+    }
+    pub fn solve_checked(
+        &self,
+        id: &str,
+        model: &dyn ModelProvider,
+        c: &Cancel,
+        progress: impl Fn(String),
+        checks: &Verification,
+    ) -> Result<String> {
         let mut history = vec![];
         let mut steps = BTreeSet::new();
-        let mut remaining = 96;
+        let mut usage = ai::Usage::default();
+        let started = std::time::Instant::now();
         for _ in 0..32 {
             let round = self.round(id, c)?;
             let phase = if round.state.restoring() {
@@ -282,17 +266,12 @@ impl Repository {
                 )),
                 "冲突处理没有进展，已停止"
             );
-            let mut results = Vec::new();
-            for (i, input) in round.inputs.iter().enumerate() {
-                ensure!(remaining > 0, "达到自动处理上限，请核对剩余冲突");
-                remaining -= 1;
-                progress(format!(
-                    "{phase} · {}/{} · {}",
-                    i + 1,
-                    round.status.conflicts,
-                    input.file.path
-                ));
-                let file = ai::ConflictText {
+            let report = |s: String| progress(format!("{phase} · {s}"));
+            let mut library = lookup::Library::new(self, &round, c);
+            let files = round
+                .inputs
+                .iter()
+                .map(|input| ai::ConflictText {
                     path: &input.file.path,
                     sides: if round.state.restoring() {
                         "left 是已整合的提交，right 是未提交的本地修改"
@@ -303,12 +282,64 @@ impl Repository {
                     },
                     current: &input.disk,
                     stages: input.objects.each_ref().map(String::as_str),
-                };
-                results.push(ai::resolve(model, &file, &|| c.cancelled())?);
+                })
+                .collect::<Vec<_>>();
+            let mut solver = ai::Solver {
+                model,
+                stop: &|| c.cancelled() || started.elapsed().as_secs() >= 1800,
+                progress: &report,
+                usage: &mut usage,
+            };
+            let mut plan = solver.solve(&files, |q| library.query(q))?;
+            let mut writes = library.repairs(&plan.edits)?;
+            for (input, result) in round.inputs.iter().zip(plan.resolved) {
+                if let Some(new) = result {
+                    writes.push(WriteFile {
+                        name: input.file.path.clone(),
+                        old: input.disk.clone(),
+                        new,
+                        conflict: true,
+                    });
+                }
             }
-            let (more, summary) = self.apply_round(round, results, c)?;
+            for file in &round.status.unmerged {
+                if !round
+                    .inputs
+                    .iter()
+                    .any(|input| input.file.path == file.path)
+                {
+                    plan.notes.push(format!(
+                        "{} 需手动处理（敏感、忽略、过大或特殊类型）",
+                        file.path
+                    ));
+                }
+            }
+            report("核对修改范围和文件内容…".into());
+            if !writes.is_empty() {
+                ensure!(
+                    !plan.require_test || checks.checker.is_some(),
+                    "本次可能改变单位或关键行为，需要项目验证。请在设置中授权本仓库的验证程序，或手动核对冲突"
+                );
+                let result = checks.run(self, &round, &writes, plan.verify, c, &report)?;
+                plan.notes.push(result);
+            }
+            let (more, summary) = self.apply_round(&round, &writes, &library, &plan.notes, c)?;
             history.push(format!("{phase} · {summary}"));
             if !more {
+                let metering = if usage.metered == usage.requests {
+                    format!("{} tokens", usage.tokens)
+                } else {
+                    format!(
+                        "已计量 {}/{} 次，共 {} tokens",
+                        usage.metered, usage.requests, usage.tokens
+                    )
+                };
+                history.push(format!(
+                    "{} 次请求 · {} KiB · {metering} · {:.1} 秒",
+                    usage.requests,
+                    usage.bytes.div_ceil(1024),
+                    started.elapsed().as_secs_f32()
+                ));
                 return Ok(history.join("\n"));
             }
         }

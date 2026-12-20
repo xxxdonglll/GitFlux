@@ -56,6 +56,8 @@ impl Display {
 pub struct Project {
     pub display: Option<Display>,
     pub trusted: bool,
+    pub ai_check: PathBuf,
+    pub unity_merge: PathBuf,
     pub auto: Option<Fetch>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -306,6 +308,8 @@ mod tests {
                     ..Default::default()
                 }),
                 trusted: false,
+                ai_check: PathBuf::new(),
+                unity_merge: PathBuf::new(),
                 auto: Some(Fetch {
                     remote: "origin".into(),
                     endpoint: "example".into(),

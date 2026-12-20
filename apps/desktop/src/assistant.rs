@@ -244,9 +244,9 @@ impl Desktop {
                 group
                     .child(div().text_size(px(12.)).child(
                         if self.prefs.ai.subscription().is_some() {
-                            "本次冲突片段将发送至 ChatGPT"
+                            "冲突全文及关联代码将发至 ChatGPT（含未提交）"
                         } else {
-                            "本次冲突片段将发送至 DeepSeek"
+                            "冲突全文及关联代码将发至 DeepSeek（含未提交）"
                         },
                     ))
                     .child(
@@ -318,6 +318,16 @@ impl Desktop {
         let c = Cancel::default();
         self.ai.job = Some(c.clone());
         let (tx, rx) = async_channel::unbounded::<String>();
+        let checks = self
+            .prefs
+            .projects
+            .get(repo.path())
+            .filter(|p| p.trusted)
+            .map(|p| repo_session::Verification {
+                checker: (!p.ai_check.as_os_str().is_empty()).then(|| p.ai_check.clone()),
+                unity: (!p.unity_merge.as_os_str().is_empty()).then(|| p.unity_merge.clone()),
+            })
+            .unwrap_or_default();
         let selection = self.prefs.ai.clone();
         let epoch = self.epoch.repo;
         cx.spawn(async move |this, cx| {
@@ -336,9 +346,15 @@ impl Desktop {
             move || {
                 if solve {
                     let model = provider(&selection, &c)?;
-                    repo.solve_pull(&id, model.as_ref(), &c, |s| {
-                        let _ = tx.try_send(s);
-                    })
+                    repo.solve_checked(
+                        &id,
+                        model.as_ref(),
+                        &c,
+                        |s| {
+                            let _ = tx.try_send(s);
+                        },
+                        &checks,
+                    )
                 } else {
                     repo.resume_pull()
                 }

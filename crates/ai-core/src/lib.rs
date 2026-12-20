@@ -87,5 +87,9 @@ pub struct Response {
     pub tokens: Option<u64>,
 }
 pub trait ModelProvider: Send + Sync {
+    /// Conservative serialized input allowance, separate from the output token budget.
+    fn conflict_input_bytes(&self) -> usize {
+        96 * 1024
+    }
     fn generate(&self, req: Request<'_>, stop: &Stop<'_>) -> Result<Response>;
 }

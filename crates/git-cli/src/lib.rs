@@ -395,8 +395,8 @@ impl Git {
             out.len() <= cap,
             "结果过大，已停止加载。请使用更小的范围或外部工具查看"
         );
-        let conflict =
-            (args.contains(&"--no-index") || args[0] == "merge-tree") && status.code() == Some(1);
+        let conflict = (args.contains(&"--no-index") || matches!(args[0], "merge-tree" | "grep"))
+            && status.code() == Some(1);
         if !status.success() && !conflict {
             let msg = safe_error(if diag.is_empty() { &out } else { &diag });
             bail!(

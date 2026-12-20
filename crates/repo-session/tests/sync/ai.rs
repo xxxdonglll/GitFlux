@@ -1,4 +1,6 @@
 use super::*;
+#[path = "context.rs"]
+mod context;
 use ai_core::{ModelProvider, Request, Response, Stop};
 use std::sync::Mutex;
 struct Fake<F>(F);

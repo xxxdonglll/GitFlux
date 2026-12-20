@@ -5,6 +5,43 @@ use git_model::Action;
 use std::collections::BTreeSet;
 
 impl Git {
+    /// Export raw objects for a temporary verification tree, without checkout filters or hooks.
+    pub fn snapshot_blobs(&self, ids: &[&str], c: &Cancel) -> Result<Vec<Vec<u8>>> {
+        ensure!(
+            !ids.is_empty()
+                && ids.len() <= 128
+                && ids
+                    .iter()
+                    .all(|id| matches!(id.len(), 40 | 64)
+                        && id.bytes().all(|b| b.is_ascii_hexdigit())),
+            "无效的对象列表"
+        );
+        let input = format!("{}\n", ids.join("\n"));
+        let data = self.run(
+            &["cat-file", "--batch"],
+            Some(input.as_bytes()),
+            Some(c),
+            32 * 1024 * 1024,
+        )?;
+        let mut rest = &data[..];
+        let mut out = Vec::new();
+        for &id in ids {
+            let n = rest
+                .iter()
+                .position(|&b| b == b'\n')
+                .context("对象头缺失")?;
+            let header = std::str::from_utf8(&rest[..n])?;
+            let len = header
+                .strip_prefix(&format!("{id} blob "))
+                .context("对象不一致")?
+                .parse::<usize>()?;
+            rest = &rest[n + 1..];
+            ensure!(rest.get(len) == Some(&b'\n'), "对象长度异常");
+            out.push(rest[..len].to_vec());
+            rest = &rest[len + 1..];
+        }
+        Ok(out)
+    }
     /// Keep diff3 for subsequent replay conflicts without changing unrelated rebases.
     pub fn advance_pull(&self, action: &Action) -> Result<String> {
         let step = match action {
