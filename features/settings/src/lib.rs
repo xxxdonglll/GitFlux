@@ -86,13 +86,15 @@ pub enum Page {
     Display,
     Tools,
     Repository,
+    Ai,
     Updates,
 }
-pub const TABS: [(Page, &str); 5] = [
+pub const TABS: [(Page, &str); 6] = [
     (Page::Git, "Git 与身份"),
     (Page::Display, "外观与差异"),
     (Page::Tools, "外部工具"),
     (Page::Repository, "仓库与同步"),
+    (Page::Ai, "AI"),
     (Page::Updates, "软件更新"),
 ];
 

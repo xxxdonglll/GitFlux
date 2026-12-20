@@ -1,3 +1,4 @@
+pub mod credentials;
 mod preferences;
 use anyhow::{Context, Result, ensure};
 pub use preferences::*;
@@ -12,6 +13,7 @@ use std::{
 #[serde(default)]
 pub struct Preferences {
     pub theme: ThemePreference,
+    pub ai: AiPreferences,
     pub display: Display,
     pub projects: std::collections::BTreeMap<PathBuf, Project>,
     pub tools: Tools,
@@ -22,6 +24,36 @@ pub struct Preferences {
     pub recent: Vec<PathBuf>,
     pub git: PathBuf,
     pub last: Option<PathBuf>,
+}
+
+/// Provider IDs only. Missing fields follow the adapter's defaults on upgrade.
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiPreferences {
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+#[test]
+fn ai_settings_are_global_and_legacy_files_keep_their_preferences() {
+    let mut prefs: Preferences =
+        serde_json::from_str(r#"{"theme":"light","projects":{"example":{"trusted":true}}}"#)
+            .unwrap();
+    assert_eq!(prefs.ai, AiPreferences::default());
+    prefs.ai = AiPreferences {
+        model: Some("deepseek-v4-pro".into()),
+        reasoning_effort: Some("max".into()),
+    };
+    let json = serde_json::to_value(&prefs).unwrap();
+    assert_eq!(
+        json["ai"],
+        serde_json::json!({"model":"deepseek-v4-pro","reasoning_effort":"max"})
+    );
+    assert!(json["projects"]["example"].get("ai").is_none());
+    let restored: Preferences = serde_json::from_value(json).unwrap();
+    assert_eq!(restored.ai, prefs.ai);
+    assert!(restored.trusted(Path::new("example")));
+    assert_eq!(restored.theme, ThemePreference::Light);
 }
 #[derive(Default, Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]

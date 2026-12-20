@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod appearance;
 mod assets_workflow;
+mod assistant;
 mod commit;
 mod conflicts;
 mod context_menu;
@@ -153,6 +154,7 @@ struct Desktop {
     focus: FocusHandle,
     amend: Option<commit::Amend>,
     undo: undo::UndoState,
+    ai: assistant::State,
     sidebar_scroll: UniformListScrollHandle,
     file_scroll: [UniformListScrollHandle; 3],
     splitter: Option<u8>,
@@ -362,6 +364,7 @@ impl Desktop {
             focus,
             amend: None,
             undo: Default::default(),
+            ai: Default::default(),
             splitter: None,
             sidebar: sidebar.clamp(145., 340.),
             list_width: list_width.clamp(228., 1000.),

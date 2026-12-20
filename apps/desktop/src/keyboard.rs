@@ -135,8 +135,12 @@ impl Desktop {
         if self.context.is_some() || self.menu.is_some() || self.organizer.is_some() {
             return false;
         }
+        if let Some(handled) = self.ai_picker_keys(k, w, cx) {
+            return handled;
+        }
         if let Some(form) = &self.form {
             if key == "escape" {
+                self.stop_key_test();
                 self.cancel_theme_preview(cx);
                 self.cancel_sync_dialog();
                 self.form = None;

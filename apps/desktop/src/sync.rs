@@ -94,6 +94,11 @@ impl Desktop {
                         plan.target()
                     ));
                 }
+                if matches!(plan.op(), Request::Pull { .. }) {
+                    prompt.push_str(
+                        "\n\n有已跟踪的本地改动时会自动贮藏，整合后恢复。未跟踪文件保留原位。",
+                    );
+                }
                 if let Some(oid) = plan.expected() {
                     prompt.push_str(&format!("\n预期远端  {oid}"))
                 }
@@ -121,6 +126,7 @@ impl Desktop {
         let task = self.start_transfer(cx);
         self.sync.divergence = None;
         let push = plan.is_push();
+        let pulling = matches!(plan.op(), Request::Pull { .. });
         if push {
             self.sync.last_push = Some(plan.clone())
         }
@@ -166,7 +172,12 @@ impl Desktop {
                             fields: vec![],
                         });
                     }
-                    Err(e) => s.fail(format!("{e:#}")),
+                    Err(e) => {
+                        s.fail(format!("{e:#}"));
+                        if pulling {
+                            s.enter_files(cx)
+                        }
+                    }
                 }
                 s.refresh(true, cx);
             },

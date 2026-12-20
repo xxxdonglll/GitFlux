@@ -36,7 +36,7 @@ impl Desktop {
     }
     pub(crate) fn options_modal(&self, form: &Form, cx: &mut Context<Self>) -> Div {
         let o = &self.options;
-        let mut tabs = row().gap(px(5.));
+        let mut tabs = row().flex_wrap().gap(px(5.));
         for (tab, title) in TABS {
             tabs = tabs.child(button(title, title, o.tab == tab).on_click(cx.listener(
                 move |s, _, w, cx| {
@@ -49,6 +49,7 @@ impl Desktop {
         let hint = |t: &'static str| div().text_color(rgb(palette().muted)).child(t);
         let mut body = col().gap(px(10.)).py(px(10.));
         match o.tab {
+            Panel::Ai => body = body.child(self.connection_panel(form, cx)),
             Panel::Updates => body = body.child(self.updates_panel(cx)),
             Panel::Git => {
                 body=body.child(Self::setting_row(form,GitPath,"Git 程序",cx))
@@ -153,6 +154,7 @@ impl Desktop {
             .justify_end()
             .child(
                 button("cancel", "取消", false).on_click(cx.listener(|s, _, w, cx| {
+                    s.options.key_test.cancel();
                     s.cancel_theme_preview(cx);
                     s.form = None;
                     s.focus.focus(w, cx);

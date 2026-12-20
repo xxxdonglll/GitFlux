@@ -173,7 +173,7 @@ impl Desktop {
                     });
                 });
             }
-            "search" | "options" | "tools" | "display" | "sync-options" | "updates"
+            "search" | "options" | "tools" | "display" | "sync-options" | "updates" | "ai"
                 if !self.timeline.rows.is_empty() =>
             {
                 self.diagnostics.done = true;
@@ -186,6 +186,7 @@ impl Desktop {
                         "tools" => ::settings::Page::Tools,
                         "sync-options" => ::settings::Page::Repository,
                         "updates" => ::settings::Page::Updates,
+                        "ai" => ::settings::Page::Ai,
                         _ => ::settings::Page::Git,
                     };
                 }

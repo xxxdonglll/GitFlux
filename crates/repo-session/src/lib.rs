@@ -9,7 +9,9 @@ mod operations;
 mod tools;
 pub use git_cli::{Identity, Scope};
 pub use tools::ToolInputs;
+mod assistant;
 mod preview;
+mod pull;
 mod recent_history;
 mod scope;
 mod sync;
@@ -261,7 +263,7 @@ impl Repository {
         if let Action::Commit { expected, .. } = op {
             git_read::verify_commit(&self.git, expected)?;
         }
-        let result = self.git.apply(op);
+        let result = self.execute_with_pull(op);
         self.clear_previews();
         result
     }

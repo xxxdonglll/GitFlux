@@ -28,10 +28,7 @@ impl Repository {
             s.operation.is_none() && s.conflicts == 0,
             "请先处理冲突或完成当前操作"
         );
-        ensure!(
-            s.staged.is_empty() && s.unstaged.is_empty(),
-            "请先提交或贮藏跟踪文件的修改，再拉取"
-        );
+        ensure!(!self.pull_pending(), "请先完成上一次拉取的恢复");
         Ok(())
     }
     pub fn synchronize(&self, plan: &SyncPlan, task: &Transfer) -> Result<SyncOutcome> {
@@ -42,7 +39,12 @@ impl Repository {
         if matches!(plan.op(), SyncRequest::Pull { .. }) {
             self.can_integrate()?
         }
-        let out = self.git.synchronize(plan, task);
+        let out = match self.git.transfer_plan(plan, task, true) {
+            Ok(SyncOutcome::Diverged(d)) if d.counts().0 == 0 => self
+                .integrate_guarded(&d, Integration::Merge)
+                .map(SyncOutcome::Complete),
+            other => other,
+        };
         self.clear_previews();
         out
     }
@@ -56,7 +58,7 @@ impl Repository {
             .lock()
             .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
         self.can_integrate()?;
-        let result = self.git.integrate(d, mode);
+        let result = self.integrate_guarded(d, mode);
         self.clear_previews();
         result
     }

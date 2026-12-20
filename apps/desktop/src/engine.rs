@@ -53,6 +53,9 @@ impl Desktop {
         self.error = true;
     }
     fn stop(&mut self) {
+        self.cancel_ai();
+        self.stop_key_test();
+        self.ai = Default::default();
         self.undo.cancel();
         self.schedule = None;
         self.author_query.clear();
@@ -319,9 +322,9 @@ impl Desktop {
                 if let Some(dir) = scoped
                     && let Ok(Some(status)) = g.folder_status(&previous, &dir, &token)
                 {
-                    return Ok((status, true));
+                    return Ok((status, true, g.active_pull()));
                 }
-                g.status(&token).map(|s| (s, false))
+                g.status(&token).map(|s| (s, false, g.active_pull()))
             },
             move |s, r, cx| {
                 if s.epoch.status != epoch {
@@ -329,7 +332,11 @@ impl Desktop {
                 }
                 s.status_folder = None;
                 match r {
-                    Ok((result, partial)) => {
+                    Ok((result, partial, pull)) => {
+                        if s.ai.pull.is_some() && pull.is_none() {
+                            s.browser.checked.clear();
+                        }
+                        s.ai.pull = pull;
                         s.status_current = true;
                         if partial {
                             timings::mark("folder_status");
@@ -346,13 +353,16 @@ impl Desktop {
                         }
                         let had_conflicts = s.status.conflicts > 0;
                         let recover = s.status.branch.is_empty()
-                            && (result.operation.is_some() || result.conflicts > 0)
+                            && (result.operation.is_some()
+                                || result.conflicts > 0
+                                || s.ai.pull.is_some())
                             && !s.preview_latest_stash;
                         if recover {
                             timings::mark("conflict_recovery_ready")
                         }
                         let check_undo = full || s.status.head != result.head;
                         s.status = Arc::new(result);
+                        s.recheck_message();
                         if check_undo {
                             s.check_undo(cx);
                         }
@@ -914,6 +924,7 @@ impl Desktop {
                             out
                         });
                         if is_commit {
+                            s.cancel_ai();
                             s.amend = None;
                             s.undo.inserted = None;
                             if let Some(g) = &s.repo {

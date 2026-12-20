@@ -196,6 +196,7 @@ impl Desktop {
     }
     fn try_restart(&mut self, cx: &mut Context<Self>) {
         if self.busy
+            || self.ai.active()
             || self.sync.task.is_some()
             || self.organizer.is_some()
             || self.form.is_some() && !self.clean_settings(cx)

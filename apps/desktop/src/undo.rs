@@ -74,6 +74,7 @@ impl Desktop {
 
     pub(super) fn can_undo(&self) -> bool {
         self.status_current
+            && self.ai.pull.is_none()
             && self.undo.unpublished
             && self.status.head.is_some()
             && self.status.branch != "HEAD (detached)"

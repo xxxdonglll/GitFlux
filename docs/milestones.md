@@ -1,6 +1,6 @@
 # GitFlux 开发里程碑与验收计划
 
-首个公开稳定版为 [0.14.4 安装与自动更新](architecture/auto-update.md)，后续保留 0.15.0 的 AI 模块规划。前期进展见[0.14.3 本地提交撤销](parity/v0143.md)、[文件列表和差异性能复测](performance/v0141/README.md)和[本地发布验证](release/README.md)。历史报告记录各版当时的范围。后续开发与验收以本计划为准，模块职责见[架构说明](architecture/README.md)，七项性能目标见[性能基准](performance/README.md)。
+首个公开稳定版为 [0.14.4 安装与自动更新](architecture/auto-update.md)，[0.15.0 AI 模块](architecture/ai.md)已进入本地验证。前期进展见[0.14.3 本地提交撤销](parity/v0143.md)、[文件列表和差异性能复测](performance/v0141/README.md)和[本地发布验证](release/README.md)。历史报告记录各版当时的范围。后续开发与验收以本计划为准，模块职责见[架构说明](architecture/README.md)，七项性能目标见[性能基准](performance/README.md)。
 
 # 0.3.0 之后的功能范围
 
@@ -63,6 +63,7 @@ GitHub Desktop 支持[提交管理](https://docs.github.com/zh/desktop/managing-
 | 0.14.2 | M11 | 文件状态页仅保留列表和文件树两种视图，保留类型筛选与路径搜索，历史详情独立排序 |
 | 0.14.3 | M11 | 文件状态页逐次撤销本地提交，覆盖无上游、首次提交、合并、说明回填与历史备份，移除顶部命令行按钮 |
 | 0.14.4 | M12 | 首个公开稳定版。Windows x64 安装与便携分发、检查更新、签名校验、重启恢复、MIT 许可与 GitHub Releases 发布 |
+| 0.15.0 | M5、M6、M7 | DeepSeek 密钥与连接测试、暂存差异生成说明、自动保护本地修改、拉取冲突连续处理和恢复 |
 
 # 交付顺序与依赖
 

@@ -11,6 +11,9 @@ diagnostics = ["dep:stats"]
 embed-resource = "3"
 
 [dependencies]
+ai.workspace = true
+ai-core.workspace = true
+ai-deepseek.workspace = true
 updates.workspace = true
 update-windows.workspace = true
 update-core.workspace = true

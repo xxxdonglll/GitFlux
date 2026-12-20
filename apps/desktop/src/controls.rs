@@ -415,6 +415,8 @@ impl Desktop {
         cx.notify();
         match f.id {
             "settings" => return self.save_options(f, cx),
+            "ai-candidate" => return self.adopt_message(w, cx),
+            "pull-keep" => return self.keep_backup(cx),
             "workflow" => return self.update_assets(cx),
             "external" => return self.launch_external(cx),
             _ => {}
@@ -669,6 +671,8 @@ impl Desktop {
                 let label = match form.id {
                     "confirm" if matches!(form.action, Some(Op::Undo(_))) => "确认撤销",
                     "workflow" => "确认更新",
+                    "ai-candidate" => "使用这份说明",
+                    "pull-keep" => "保留为贮藏",
                     "external" => "启动工具",
                     "repo-user" => "保存到仓库",
                     "global-user" => "保存到全局",

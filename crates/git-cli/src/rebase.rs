@@ -117,17 +117,19 @@ impl Git {
             Some(txn.as_bytes()),
         )
         .context("无法核对分支或保存历史备份，已停止变基")?;
-        self.write(
-            &[
-                "rebase",
-                "--no-autostash",
-                "--no-fork-point",
-                "--no-update-refs",
-                &plan.target_tip,
-            ],
-            None,
-        )
-        .context("变基未完成。原提交已保存到「历史备份」，如有冲突可解决后继续或中止")?;
+        let mut args = Vec::new();
+        if tracking.is_some() {
+            args.extend(["-c", "merge.conflictStyle=diff3"]);
+        }
+        args.extend([
+            "rebase",
+            "--no-autostash",
+            "--no-fork-point",
+            "--no-update-refs",
+            &plan.target_tip,
+        ]);
+        self.write(&args, None)
+            .context("变基未完成。原提交已保存到「历史备份」，如有冲突可解决后继续或中止")?;
         Ok(format!(
             "变基完成。可在侧栏「历史备份」从 {} 新建恢复分支",
             &old[..8]

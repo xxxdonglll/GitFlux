@@ -45,8 +45,12 @@ pub struct Divergence {
     ahead: usize,
     behind: usize,
     preview: Option<Box<RebasePlan>>,
+    work: Option<String>,
 }
 impl Divergence {
+    pub fn work(&self) -> Option<&str> {
+        self.work.as_deref()
+    }
     pub fn counts(&self) -> (usize, usize) {
         (self.ahead, self.behind)
     }
@@ -214,6 +218,14 @@ impl Git {
         Ok(())
     }
     pub fn synchronize(&self, p: &SyncPlan, t: &Transfer) -> Result<SyncOutcome> {
+        self.transfer_plan(p, t, false)
+    }
+    pub fn transfer_plan(
+        &self,
+        p: &SyncPlan,
+        t: &Transfer,
+        defer_fast_forward: bool,
+    ) -> Result<SyncOutcome> {
         use SyncRequest::*;
         t.begin("核对远端和本地分支")?;
         self.verify_sync(p)?;
@@ -291,19 +303,21 @@ impl Git {
                         "无需拉取，本地领先 {ahead} 个提交"
                     )));
                 }
-                if ahead > 0 {
+                if ahead > 0 || defer_fast_forward {
                     return Ok(SyncOutcome::Diverged(Divergence {
                         plan: Box::new(p.clone()),
                         fetched,
                         ahead,
                         behind,
                         preview: None,
+                        work: self.tracked_snapshot()?,
                     }));
                 }
                 self.write(
                     &[
                         "merge",
                         "--ff-only",
+                        "--no-overwrite-ignore",
                         "--no-edit",
                         "--no-autostash",
                         &fetched,
@@ -338,7 +352,7 @@ impl Git {
         };
         Ok(SyncOutcome::Complete(message))
     }
-    fn verify_divergence(&self, d: &Divergence) -> Result<(String, String)> {
+    pub fn verify_divergence(&self, d: &Divergence) -> Result<(String, String)> {
         let SyncRequest::Pull { branch, upstream } = &d.plan.op else {
             bail!("缺少拉取预览")
         };
@@ -366,8 +380,11 @@ impl Git {
         match mode {
             Integration::Merge => self.write(
                 &[
+                    "-c",
+                    "merge.conflictStyle=diff3",
                     "merge",
-                    "--no-ff",
+                    if d.ahead == 0 { "--ff-only" } else { "--no-ff" },
+                    "--no-overwrite-ignore",
                     "--no-edit",
                     "--no-autostash",
                     &d.fetched,

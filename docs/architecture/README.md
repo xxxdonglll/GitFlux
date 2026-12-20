@@ -2,13 +2,20 @@
 
 ## 当前实现
 
-目前工作区有 22 个包。[Windows 自动更新](auto-update.md)由启动器、签名验证、安装切换与更新服务四个包组成。应用程序位于 `apps/desktop`，窗口装配在 `main.rs`，异步查询和结果版本检查在 `engine.rs`，命令与对话框在 `controls.rs`，键盘路由在 `keyboard.rs`，带目标对象的右键操作在 `context_menu.rs`，主视图在 `views.rs` 和 `views/`。公共样式在 `crates/ui-kit`，图标由 GPUI Kit 内嵌。仓库集成测试位于 `crates/repo-session/tests`。
+目前工作区有 25 个包。[Windows 自动更新](auto-update.md)由启动器、签名验证、安装切换与更新服务四个包组成。应用程序位于 `apps/desktop`，窗口装配在 `main.rs`，异步查询和结果版本检查在 `engine.rs`，命令与对话框在 `controls.rs`，键盘路由在 `keyboard.rs`，带目标对象的右键操作在 `context_menu.rs`，主视图在 `views.rs` 和 `views/`。公共样式在 `crates/ui-kit`，图标由 GPUI Kit 内嵌。仓库集成测试位于 `crates/repo-session/tests`。
 
 `crates/platform` 只在全局偏好中保存主题。`apps/desktop/src/appearance.rs` 管理当前选择和系统外观通知，预览独立于持久化配置。切换仓库只应用该仓库的显示设置。实际深浅发生变化时，桌面端更新 `crates/ui-kit/src/palette.rs` 中 UI 线程使用的静态色板、GPUI Kit 控件主题与工具栏缓存，历史图绘制和虚拟行直接读取当前色板。Git 会话和查询不依赖主题。
 
 窗口通过 GPUI Kit 的 `TitleBar` 处理 Windows 窗口边缘和系统按钮。菜单的命中区和下拉菜单共用定位规则，标题栏高度由 `layout.rs` 提供。弹层从标题栏下方开始，在设置对话框打开时仍能拖动窗口。
 
-七个常规模块声明面板和菜单，`features/history` 维护历史列表和图布局进度，`features/workspace` 维护文件展示规则和按路径记录的多选范围。`git-read` 解析提交比较与逐行归属信息，`repo-session` 负责跨分页恢复选中提交。`features/stats` 是按需编译的可插拔只读面板。更复杂的面板目前仍需在桌面端实现绘制和命令分发。下文描述目标职责，独立资源目录、共享 UI 基准、凭据服务和完整插件生命周期尚待实现。
+七个常规模块声明面板和菜单，`features/history` 维护历史列表和图布局进度，`features/workspace` 维护文件展示规则和按路径记录的多选范围。`git-read` 解析提交比较与逐行归属信息，`repo-session` 负责跨分页恢复选中提交。`features/stats` 是按需编译的可插拔只读面板。更复杂的面板目前仍需在桌面端实现绘制和命令分发。下文描述目标职责，独立资源目录、共享 UI 基准和完整插件生命周期尚待实现。
+
+## 0.15.0 的 AI 助手
+
+- [ai-core](../../crates/ai-core/src/lib.rs) 定义连接、凭据、权益和生成接口。[ai-deepseek](../../crates/ai-deepseek/src/lib.rs) 实现固定地址的 DeepSeek 调用。[平台层](../../crates/platform/src/credentials.rs)负责 Windows 凭据读写。
+- [features/ai](../../features/ai/src/lib.rs) 只接收受限的差异或冲突快照，负责敏感内容筛选、分段、请求与响应校验。该层无 Git 句柄，模型回复不能指定写入路径。
+- [repo-session](../../crates/repo-session/src/assistant.rs) 在写锁内获取快照，释放锁后等待推理，写入前重新核对仓库与磁盘。[拉取记录](../../crates/repo-session/src/pull.rs)跟随工作树，只保存恢复所需状态，重启后不恢复授权。
+- [桌面端](../../apps/desktop/src/assistant.rs)控制候选草稿、任务取消、进度和恢复入口。[实现与验证](ai.md)列出了支持的冲突类型、异常处理与扩展边界。
 
 ## 0.13.0 的拉取与历史界面
 

@@ -15,7 +15,7 @@ foreach($key in 'GITFLUX_HOME','GITFLUX_TIMINGS','GITFLUX_DPI_TEST','GITFLUX_CAS
 }
 try{
 $env:GITFLUX_TIMINGS='1'
-foreach($case in 'ime','files','history','select-file','search','options','display','tools','sync-options','compact','home','small'){
+foreach($case in 'ime','files','history','select-file','search','options','display','tools','sync-options','ai','compact','home','small'){
     $env:GITFLUX_HOME=(New-Item -ItemType Directory -Path (Join-Path $qa $case)).FullName
     if($Theme){@{theme=$Theme}|ConvertTo-Json|Set-Content -LiteralPath "$env:GITFLUX_HOME/settings.json"}
     $env:GITFLUX_CASE=$case

@@ -612,7 +612,7 @@ impl Desktop {
     pub(super) fn files_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let files = self.pending_files(cx);
         let mut view = col().flex_1().h_full().child(self.file_filters(cx));
-        if self.status.operation.is_some() || self.status.conflicts > 0 {
+        if self.status.operation.is_some() || self.status.conflicts > 0 || self.ai.pull.is_some() {
             view = view.child(self.operation_banner(cx));
         }
         let enabled = self.can_commit();
@@ -674,6 +674,7 @@ impl Desktop {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .flex_1(),
                         )
+                        .child(self.ai_draft_buttons(cx))
                         .child(
                             button("author-edit", "提交身份…", false)
                                 .h(px(23.))

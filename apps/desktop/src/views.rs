@@ -890,6 +890,7 @@ impl Render for Desktop {
                 .clone();
         }
         self.restore_undo_draft(w, cx);
+        self.receive_message(w, cx);
         let active = self
             .repo
             .as_ref()

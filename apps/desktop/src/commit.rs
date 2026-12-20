@@ -10,6 +10,7 @@ impl Desktop {
         if self.busy {
             return;
         }
+        self.cancel_ai();
         cx.notify();
         if let Some(previous) = self.amend.take() {
             if let Some(original) = previous.inserted {
@@ -73,6 +74,7 @@ impl Desktop {
 
     pub fn can_commit(&self) -> bool {
         self.page == Page::Files
+            && self.ai.pull.is_none()
             && !self.busy
             && !self.browser.pending
             && self.status.conflicts == 0

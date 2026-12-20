@@ -141,7 +141,13 @@ impl Desktop {
             .progress
             .map(|(i, n)| format!(" {i}/{n}"))
             .unwrap_or_default();
-        let label = operation.map(refs::operation_name).unwrap_or("文件冲突");
+        let label = operation
+            .map(refs::operation_name)
+            .unwrap_or(if self.ai.pull.is_some() {
+                "恢复本地修改"
+            } else {
+                "文件冲突"
+            });
         let mut strip = row()
             .flex_shrink_0()
             .h(px(40.))
@@ -149,6 +155,9 @@ impl Desktop {
             .gap(px(7.))
             .bg(rgb(palette().warning_panel))
             .child(ellipsis(format!("{label}{progress}   ·   {unresolved} 个冲突待解决")).flex_1());
+        if self.ai.pull.is_some() {
+            strip = strip.child(self.ai_pull_buttons(cx));
+        }
         if unresolved > 0 {
             strip = strip.child(
                 button("view-conflicts", "查看冲突", false).on_click(cx.listener(|s, _, w, cx| {

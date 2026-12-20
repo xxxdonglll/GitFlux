@@ -3,6 +3,7 @@ use ::settings::{Page as Panel, TABS, fetch_minutes};
 use anyhow::{Result, anyhow};
 use gpui_kit::component::diff::DiffMode;
 use repo_session::{Identity, Scope, Transfer};
+mod connection;
 mod identity;
 mod panel;
 use Field::*;
@@ -21,6 +22,7 @@ enum Field {
     MergeArgs,
     Minutes,
     Remote,
+    ApiKey,
 }
 
 #[derive(Default)]
@@ -31,11 +33,18 @@ pub(super) struct Options {
     trusted: bool,
     error: String,
     initial: Option<Snapshot>,
+    bound: bool,
+    checking: bool,
+    remove_key: bool,
+    key_test: Cancel,
+    feedback: String,
+    selectors: Option<connection::Selectors>,
 }
 
 #[derive(PartialEq)]
 struct Snapshot {
     inputs: Vec<String>,
+    ai: native::AiPreferences,
     display: [native::Display; 2],
     trusted: bool,
     theme: native::ThemePreference,
@@ -44,9 +53,11 @@ impl Desktop {
     fn settings_snapshot(&self, cx: &Context<Self>) -> Option<Snapshot> {
         let form = self.form.as_ref().filter(|f| f.id == "settings")?;
         Some(Snapshot {
+            ai: self.ai_selection(cx),
             inputs: form
                 .fields
                 .iter()
+                .take(ApiKey as usize)
                 .map(|i| i.read(cx).value().to_string())
                 .collect(),
             display: self.options.display.clone(),
@@ -56,7 +67,10 @@ impl Desktop {
     }
     pub(super) fn clean_settings(&self, cx: &Context<Self>) -> bool {
         self.form.as_ref().is_some_and(|f| {
-            f.id == "settings" && !f.fields.iter().any(|i| i.read(cx).is_composing())
+            f.id == "settings"
+                && !self.options.remove_key
+                && f.fields[ApiKey as usize].read(cx).text().len() == 0
+                && !f.fields.iter().any(|i| i.read(cx).is_composing())
         }) && self.settings_snapshot(cx) == self.options.initial
     }
     pub(super) fn open_options(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -74,7 +88,7 @@ impl Desktop {
             .unwrap_or_else(|| remotes::preferred(&self.refs.remote_names, &self.status.upstream));
         let minutes = project.auto.as_ref().map_or(0, |f| f.minutes);
         let tools = &self.prefs.tools;
-        let fields = [
+        let mut fields: Vec<_> = [
             ("留空使用系统 Git", self.prefs.git.display().to_string()),
             ("界面字体", global.font.clone()),
             ("11 到 16", global.size.to_string()),
@@ -97,7 +111,19 @@ impl Desktop {
             })
         })
         .collect();
+        fields.push(cx.new(|cx| {
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder("输入新的 API Key，留空保留原连接")
+        }));
+        self.options.key_test.cancel();
         self.options = Options {
+            selectors: Some(connection::Selectors::new(
+                &self.prefs.ai,
+                &fields[ApiKey as usize],
+                w,
+                cx,
+            )),
             local: project.display.is_some(),
             display: [global, local],
             trusted: project.trusted,
@@ -111,6 +137,7 @@ impl Desktop {
             action: None,
         });
         self.options.initial = self.settings_snapshot(cx);
+        self.probe_connection(cx);
         self.focus.focus(w, cx);
         self.probe_tools(cx)
     }
@@ -150,6 +177,10 @@ impl Desktop {
             Ok(d)
         };
         let mut p = self.prefs.clone();
+        if let Some(pickers) = &self.options.selectors {
+            pickers.validate(cx)?;
+        }
+        p.ai = self.ai_selection(cx);
         p.theme = self.appearance.choice;
         p.git = value(GitPath).into();
         p.display = display(0, Font, Size)?;
@@ -195,6 +226,16 @@ impl Desktop {
     }
 
     pub(super) fn save_options(&mut self, form: Form, cx: &mut Context<Self>) {
+        self.options.key_test.cancel();
+        self.options.checking = false;
+        let secret = match self.connection_change(&form, cx) {
+            Ok(value) => value,
+            Err(e) => {
+                self.options.error = e.to_string();
+                self.form = Some(form);
+                return;
+            }
+        };
         let mut prefs = match self.draft_options(&form, cx) {
             Ok(p) => p,
             Err(e) => {
@@ -208,6 +249,12 @@ impl Desktop {
         let tools_changed = prefs.tools != self.prefs.tools;
         let root = self.repo.as_ref().map(Repository::path);
         let display_changed = prefs.display_for(root) != self.prefs.display_for(root);
+        let key_changed = secret.is_some();
+        if key_changed
+            || assistant::profile(&prefs.ai).ok() != assistant::profile(&self.prefs.ai).ok()
+        {
+            self.cancel_ai();
+        }
         self.busy = true;
         self.info("正在验证选项…");
         engine::worker(
@@ -245,6 +292,9 @@ impl Desktop {
                         fetch.endpoint = plan.endpoint().to_owned();
                     }
                 }
+                if let Some(value) = secret {
+                    native::credentials::replace(value.as_ref())?;
+                }
                 Ok((prefs, report))
             },
             move |s, result, cx| {
@@ -257,7 +307,14 @@ impl Desktop {
                     current.tools = prefs.tools;
                     current.theme = prefs.theme;
                     current.display = prefs.display;
-                    current.save()?;
+                    current.ai = prefs.ai;
+                    current.save().map_err(|error| {
+                        if key_changed {
+                            anyhow!("AI 凭据已更新，其他设置保存失败。{error}")
+                        } else {
+                            error
+                        }
+                    })?;
                     s.prefs = current;
                     Ok(report)
                 });
@@ -359,6 +416,7 @@ impl Options {
             Panel::Display if self.local => &[RepoFont, RepoSize],
             Panel::Display => &[Font, Size],
             Panel::Tools => &[Editor, Compare, CompareArgs, Merge, MergeArgs],
+            Panel::Ai => &[ApiKey],
             Panel::Repository if has_repo => &[Remote, Minutes],
             Panel::Repository | Panel::Updates => &[],
         };
