@@ -92,7 +92,7 @@ fn install(mut exe: File, quiet: bool) -> Result<()> {
     if !quiet
         && message(
             &format!(
-                "安装 GitFlux {} · Windows x64\n\n安装至 {}\n将创建开始菜单快捷方式，仅供当前用户使用。\n\n请先安装 Git for Windows。继续安装吗？",
+                "安装 GitFlux {} · Windows x64\n\n安装至 {}\n将创建开始菜单快捷方式，仅供当前用户使用。\n\n继续安装吗？",
                 r.version,
                 dir.display()
             ),

@@ -61,7 +61,7 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 ## 安装与更新
 
-先安装 [Git for Windows](https://git-scm.com/download/win)。使用 Git LFS 的项目还需在本机配置 Git LFS。
+打开仓库、克隆、拉取和提交等操作需要 [Git for Windows](https://git-scm.com/download/win)。如果已安装 Git 但程序找不到它，请在「设置 → Git 与身份 → Git 程序」中指定 `git.exe`。使用 Git LFS 的项目还需在本机配置 Git LFS。
 
 | 版本 | 使用方式 |
 | --- | --- |

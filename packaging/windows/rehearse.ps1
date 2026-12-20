@@ -14,7 +14,7 @@ function Invoke-TestBuild {
     if($LASTEXITCODE){Get-Content "$test/build.log" -Tail 18; throw 'Build failed'}
 }
 function Invoke-TestPack($source,$out){
-    $tempKey | & "$bin/flux-release.exe" $source "$bin/gitflux-bootstrap.exe" "$test/$out" "$PSScriptRoot/notes.md"
+    $tempKey | & "$bin/flux-release.exe" $source "$bin/gitflux-bootstrap.exe" "$test/$out" "$PSScriptRoot/update-notes.md"
     if($LASTEXITCODE){throw 'Fixture creation failed'}
 }
 function Invoke-Transition([string]$RootPath,[string]$Candidate,[bool]$ExpectRollback){

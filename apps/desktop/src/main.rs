@@ -258,7 +258,6 @@ impl Desktop {
             }
         })
         .detach();
-        let initial = path.or_else(|| prefs.last.clone());
         let repo_filter = cx.new(|c| InputState::new(window, c).placeholder("搜索本地仓库"));
         cx.subscribe(&repo_filter, |s, input, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) && !input.read(cx).is_composing() {
@@ -371,8 +370,10 @@ impl Desktop {
             history_height: history_height.clamp(135., 1600.),
         };
         desktop.init_updates(window, cx);
-        if let Some(path) = initial {
+        if let Some(path) = path {
             desktop.open(path, None, cx)
+        } else if let Some(path) = desktop.prefs.last.clone() {
+            desktop.restore_tab(path, cx)
         }
         desktop
     }

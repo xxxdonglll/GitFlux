@@ -158,6 +158,11 @@ impl Desktop {
                 // Re-read the effective identity after an external git config edit.
                 self.epoch.author += 1;
                 self.author_line = None;
+                // Clear the previous error before retrying. Any failed read can
+                // then report its own error without a later success hiding it.
+                if self.error && self.repo.is_some() {
+                    self.info("就绪");
+                }
                 self.refresh(true, cx);
                 return;
             }

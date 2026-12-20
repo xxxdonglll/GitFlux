@@ -388,16 +388,24 @@ impl Desktop {
         let Some(repo) = self.repo.clone() else {
             return;
         };
+        let previous = (self.note.clone(), self.error);
         let task = self.track_transfer(Transfer::background(), cx);
         self.info(format!("自动获取 {}…", fetch.remote));
         cx.notify();
         engine::worker(
             cx,
             move || repo.auto_fetch(&fetch.remote, &fetch.endpoint, &task),
-            |s, result, cx| {
+            move |s, result, cx| {
                 s.sync.task = None;
                 s.busy = false;
-                s.refresh(true, cx);
+                if result
+                    .as_ref()
+                    .is_err_and(|e| e.is::<repo_session::MissingGit>())
+                {
+                    (s.note, s.error) = previous;
+                    return;
+                }
+                s.background_refresh(true, cx);
                 match result {
                     Ok(()) => s.info("自动获取完成"),
                     Err(e) => {

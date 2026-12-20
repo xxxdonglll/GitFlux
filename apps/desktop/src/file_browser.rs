@@ -161,7 +161,7 @@ impl Desktop {
         self.keys_state.file_row = row;
         self.browser.list = list;
         if refresh || self.selected != candidate {
-            self.preview(candidate, cx);
+            self.preview_automatic(candidate, cx);
         }
         timings::mark("file_rows_ready");
         self.browser.trace_frame = timings::enabled();

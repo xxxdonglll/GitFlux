@@ -15,6 +15,8 @@ use std::{
 mod config;
 pub use config::{Identity, Scope};
 mod ignore;
+mod launch;
+pub use launch::MissingGit;
 mod pull;
 mod rebase;
 mod resolve;
@@ -349,7 +351,7 @@ impl Git {
         {
             command.args(["-c", "core.preloadindex=false", "-c", "index.threads=4"]);
         }
-        let mut child = command
+        command
             .args(args.iter().map(OsStr::new))
             .stdin(if data.is_some() {
                 Stdio::piped()
@@ -357,9 +359,8 @@ impl Git {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("无法运行 Git，请检查 Git 路径与仓库目录")?;
+            .stderr(Stdio::piped());
+        let mut child = launch::spawn(&mut command, "无法运行 Git，请检查 Git 路径与仓库目录")?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let read = thread::spawn(move || read_capped(stdout, cap));

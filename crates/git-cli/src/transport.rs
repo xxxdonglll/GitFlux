@@ -1,6 +1,6 @@
 //! Only accept known progress stages and numbers. Never forward raw remote messages.
 use super::{Git, wait_for_read};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use std::{
     io::Read,
     process::Stdio,
@@ -189,7 +189,7 @@ impl Git {
             .stderr(Stdio::piped());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.spawn().context("无法启动 Git 传输")?;
+        let mut child = super::launch::spawn(&mut command, "无法启动 Git 传输")?;
         #[cfg(windows)]
         let job = job::Group::attach(&child);
         let stdout = child.stdout.take().unwrap();

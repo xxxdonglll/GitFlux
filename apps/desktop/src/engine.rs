@@ -1,5 +1,26 @@
 use super::*;
 use anyhow::Result;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    User,
+    Background,
+    Watcher,
+}
+
+impl Trigger {
+    fn silent(self, error: &anyhow::Error) -> bool {
+        self != Self::User && error.is::<repo_session::MissingGit>()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+    Normal,
+    Only,
+    Restore,
+}
+
 pub(super) fn worker<T: Send + 'static>(
     cx: &mut Context<Desktop>,
     work: impl FnOnce() -> Result<T> + Send + 'static,
@@ -117,7 +138,7 @@ impl Desktop {
         if self.repo.as_ref().is_some_and(|g| g.path() == path) {
             self.home(cx);
             if let Some(next) = next {
-                self.open(next, None, cx);
+                self.restore_tab(next, cx);
             }
         } else {
             self.save_session();
@@ -144,22 +165,30 @@ impl Desktop {
             self.prefs.tabs.retain(|p| p == path);
             self.save_session();
         } else {
-            self.open_tab(path.to_owned(), None, true, cx)
+            self.open_tab(path.to_owned(), None, OpenMode::Only, cx)
         }
     }
     pub fn open(&mut self, path: PathBuf, create: Option<String>, cx: &mut Context<Self>) {
-        self.open_tab(path, create, false, cx);
+        self.open_tab(path, create, OpenMode::Normal, cx);
+    }
+    pub(super) fn restore_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_tab(path, None, OpenMode::Restore, cx);
     }
     fn open_tab(
         &mut self,
         path: PathBuf,
         create: Option<String>,
-        only: bool,
+        mode: OpenMode,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
             return;
         }
+        let trigger = if mode == OpenMode::Restore {
+            Trigger::Background
+        } else {
+            Trigger::User
+        };
         self.busy = true;
         self.info("正在打开仓库…");
         let transfer = create
@@ -188,6 +217,11 @@ impl Desktop {
                 s.sync.task = None;
                 let (repo, watch) = match r {
                     Ok(v) => v,
+                    Err(e) if trigger.silent(&e) => {
+                        // Keep the last workspace and tabs available for a later retry.
+                        s.info("就绪");
+                        return;
+                    }
                     Err(e) => {
                         s.fail(format!("{e:#}"));
                         return;
@@ -196,7 +230,7 @@ impl Desktop {
                 s.stop();
                 timings::mark("repository_open");
                 let root = repo.path().to_owned();
-                if only {
+                if mode == OpenMode::Only {
                     s.prefs.tabs.clear();
                 }
                 s.prefs.remember(&root);
@@ -238,7 +272,7 @@ impl Desktop {
                     Ok(w) => s.listen(w, cx),
                     Err(e) => s.fail(format!("监听不可用，按 F5 刷新 · {e}")),
                 }
-                s.refresh(true, cx);
+                s.read_changes(true, trigger, cx);
             },
         );
         cx.notify()
@@ -275,7 +309,7 @@ impl Desktop {
                         }
                         // A post-write read may already have consumed this burst.
                         if s.watch.as_ref().is_some_and(Watch::pending) {
-                            s.read_changes(false, true, cx)
+                            s.read_changes(false, Trigger::Watcher, cx)
                         }
                         true
                     })
@@ -288,10 +322,14 @@ impl Desktop {
         .detach();
     }
     pub fn refresh(&mut self, full: bool, cx: &mut Context<Self>) {
-        self.read_changes(full, false, cx)
+        self.read_changes(full, Trigger::User, cx)
     }
-    fn read_changes(&mut self, mut full: bool, from_watcher: bool, cx: &mut Context<Self>) {
+    pub(super) fn background_refresh(&mut self, full: bool, cx: &mut Context<Self>) {
+        self.read_changes(full, Trigger::Background, cx)
+    }
+    fn read_changes(&mut self, mut full: bool, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(g) = self.repo.clone() else { return };
+        let from_watcher = trigger == Trigger::Watcher;
         let folder = self.watch.as_ref().and_then(|watch| {
             let _ = watch.events.try_recv();
             full |= watch.refs.try_recv().is_ok();
@@ -345,7 +383,7 @@ impl Desktop {
                                 cx.background_executor().timer(Duration::from_secs(2)).await;
                                 let _ = this.update(cx, |s, cx| {
                                     if s.epoch.status == epoch && !s.busy {
-                                        s.refresh(false, cx)
+                                        s.background_refresh(false, cx)
                                     }
                                 });
                             })
@@ -384,6 +422,7 @@ impl Desktop {
                             s.rebuild_files(true, cx);
                         }
                     }
+                    Err(e) if trigger.silent(&e) => {}
                     Err(e) => s.fail(e),
                 }
             },
@@ -401,7 +440,7 @@ impl Desktop {
             {
                 // Metadata (attributes, replacement refs, shallow boundaries)
                 // can change an already displayed patch even for the same SHA.
-                self.load_commit(i, self.compare_base.clone(), cx);
+                self.load_commit_from(i, self.compare_base.clone(), trigger, cx);
             }
             let epoch = self.epoch.refs;
             let token = next(&mut self.refs_token);
@@ -432,6 +471,7 @@ impl Desktop {
                                     }
                                 }
                             }
+                            Err(e) if trigger.silent(&e) => {}
                             Err(e) => {
                                 if std::mem::take(&mut s.preview_latest_stash) {
                                     s.load_history(false, cx);
@@ -448,7 +488,7 @@ impl Desktop {
                 if let Some((key, base)) = self.start_commit.take() {
                     self.navigate(&key, base, cx)
                 } else {
-                    self.load_history(false, cx)
+                    self.load_history_from(false, trigger, cx)
                 }
             }
         }
@@ -545,6 +585,9 @@ impl Desktop {
         )
     }
     pub fn load_history(&mut self, append: bool, cx: &mut Context<Self>) {
+        self.load_history_from(append, Trigger::User, cx)
+    }
+    fn load_history_from(&mut self, append: bool, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
@@ -629,12 +672,13 @@ impl Desktop {
                             s.timeline_scroll = UniformListScrollHandle::new();
                             if let Some(i) = s.timeline.selected {
                                 let base = s.nav.after_jump.take();
-                                s.load_commit(i, base, cx)
+                                s.load_commit_from(i, base, trigger, cx)
                             } else {
                                 s.reset_preview(cx)
                             }
                         }
                     }
+                    Err(e) if trigger.silent(&e) => {}
                     Err(e) => {
                         if append {
                             s.timeline.more = false;
@@ -667,6 +711,15 @@ impl Desktop {
         self.load_commit(i, None, cx)
     }
     pub fn load_commit(&mut self, i: usize, base: Option<String>, cx: &mut Context<Self>) {
+        self.load_commit_from(i, base, Trigger::User, cx)
+    }
+    fn load_commit_from(
+        &mut self,
+        i: usize,
+        base: Option<String>,
+        trigger: Trigger,
+        cx: &mut Context<Self>,
+    ) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
@@ -722,6 +775,7 @@ impl Desktop {
                         s.details = details;
                         s.refresh_detail_files(selected, cx)
                     }
+                    Err(e) if trigger.silent(&e) => {}
                     Err(e) => s.fail(e),
                 }
             },
@@ -729,6 +783,12 @@ impl Desktop {
         cx.notify();
     }
     pub fn preview(&mut self, file: Option<Change>, cx: &mut Context<Self>) {
+        self.preview_from(file, Trigger::User, cx)
+    }
+    pub(super) fn preview_automatic(&mut self, file: Option<Change>, cx: &mut Context<Self>) {
+        self.preview_from(file, Trigger::Background, cx)
+    }
+    fn preview_from(&mut self, file: Option<Change>, trigger: Trigger, cx: &mut Context<Self>) {
         self.blame = None;
         self.epoch.diff += 1;
         let epoch = self.epoch.diff;
@@ -808,6 +868,7 @@ impl Desktop {
                         timings::mark("diff_model_ready");
                         s.diagnostics.diff_ready = timings::enabled();
                     }
+                    Err(e) if trigger.silent(&e) => s.summary.clear(),
                     Err(e) => s.summary = e.to_string(),
                 }
             },
@@ -949,5 +1010,22 @@ impl Desktop {
 impl Drop for Desktop {
     fn drop(&mut self) {
         self.stop()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Trigger;
+
+    #[test]
+    fn only_background_missing_git_is_silent() {
+        let missing = anyhow::Error::new(repo_session::MissingGit).context("读取仓库");
+        assert!(!Trigger::User.silent(&missing));
+        for source in [Trigger::Watcher, Trigger::Background] {
+            assert!(source.silent(&missing));
+            for message in ["权限不足", "仓库不存在", "网络超时", "未找到 Git"] {
+                assert!(!source.silent(&anyhow::anyhow!(message)));
+            }
+        }
     }
 }

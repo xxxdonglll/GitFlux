@@ -1,7 +1,7 @@
 //! Per-worktree facade. No GPUI entities may cross the worker boundary.
 use anyhow::{Result, ensure};
 use git_cli::Git;
-pub use git_cli::{Cancel, WorkflowPlan};
+pub use git_cli::{Cancel, MissingGit, WorkflowPlan};
 pub use git_history::Graph;
 use git_model::{Action, Change, Details, HistoryPage, Query, Refs, Status};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};

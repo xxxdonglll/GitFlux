@@ -72,15 +72,21 @@ fn data_file() -> Option<PathBuf> {
 }
 pub fn system_git() -> PathBuf {
     #[cfg(windows)]
-    if let Some(paths) = std::env::var_os("PATH") {
+    {
+        let paths = std::env::var_os("PATH").unwrap_or_default();
         for path in std::env::split_paths(&paths).filter(|p| p.is_absolute()) {
             let file = path.join("git.exe");
             if file.is_file() {
                 return file;
             }
         }
-        return PathBuf::from(r"C:\Program Files\Git\cmd\git.exe");
+        std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
+            .join(r"Git\cmd\git.exe")
     }
+    #[cfg(not(windows))]
     PathBuf::from("git")
 }
 pub fn bundled_git() -> Option<PathBuf> {

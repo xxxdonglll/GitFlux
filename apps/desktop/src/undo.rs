@@ -65,6 +65,7 @@ impl Desktop {
                 if !cancel.cancelled() {
                     match result {
                         Ok(allowed) => s.undo.unpublished = allowed,
+                        Err(err) if err.is::<repo_session::MissingGit>() => {}
                         Err(err) => s.fail(format!("无法核对撤销范围：{err:#}")),
                     }
                 }

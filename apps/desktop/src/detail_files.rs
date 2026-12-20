@@ -101,7 +101,7 @@ impl Desktop {
             self.file_scroll[Side::Commit as usize].scroll_to_item(i, ScrollStrategy::Nearest);
         }
         if self.selected != next {
-            self.preview(next, cx);
+            self.preview_automatic(next, cx);
         }
         cx.notify()
     }
