@@ -22,6 +22,7 @@ update-core.workspace = true
 stats = { path = "../../features/stats", optional = true }
 gpui-kit.workspace = true
 anyhow.workspace = true
+zeroize.workspace = true
 async-channel.workspace = true
 git-model.workspace = true
 git-history.workspace = true

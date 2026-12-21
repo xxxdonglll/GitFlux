@@ -13,6 +13,8 @@ use std::{
     thread,
 };
 mod config;
+mod credentials;
+pub use credentials::CredentialTarget;
 mod limits;
 pub use config::{Identity, Scope};
 mod ignore;
@@ -28,7 +30,9 @@ mod transport;
 mod undo;
 mod workflows;
 mod write;
-pub use sync::{Divergence, SyncOutcome, SyncPlan};
+pub use sync::{
+    Divergence, LoginReason, PushNotSent, ResumeSync, SyncLogin, SyncOutcome, SyncPlan,
+};
 pub use transport::{Progress, Transfer};
 pub use workflows::WorkflowPlan;
 pub use write::hunk_patch;

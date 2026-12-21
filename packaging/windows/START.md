@@ -1,10 +1,12 @@
-# GitFlux 0.19.0 · Windows x64
+# GitFlux 0.19.1 · Windows x64
 
 ## Language and installation
 
 To switch to English, open 设置 → 外观与差异, select English and save. The AI output language is a separate global preference under Settings → AI. For repository operations, install Git for Windows.
 
 The installer is per user. For a portable installation, extract the entire ZIP to a writable folder and run the top-level GitFlux.exe. Updates are available in Settings → Updates. The uninstaller offers to remove settings and AI credentials by default. Clear that option to keep them. Your repositories and Git credentials are preserved.
+
+For HTTP or HTTPS remotes, select Repository → Save Git credentials. Manual pulls, fetches and pushes also open this dialog for embedded, missing or rejected credentials. Check the address, especially if you push and fetch through different URLs. Saving returns you to confirmation or retries a confirmed operation once. If a push may have reached the server, GitFlux checks the remote ref without repeating the push. Use HTTPS to protect your password or token in transit.
 
 AI is optional. Commit messages use the proposed diff. Conflict resolution may send full files, base and branch versions, and related code to the selected provider, including uncommitted work. Only use it where your project allows this.
 
@@ -19,6 +21,14 @@ AI is optional. Commit messages use the proposed diff. Conflict resolution may s
 再次运行安装向导会沿用原目录。同版本的「覆盖安装」会替换程序文件，「修复安装」只恢复缺失或损坏的文件。两者均保留个人设置和 AI 凭据。要更换位置，请先卸载再重新安装。如需沿用设置，请在卸载时取消勾选清理选项。
 
 使用便携版时，请完整解压到可写目录，双击顶层的 GitFlux.exe。便携版不需要运行安装向导。
+
+## 保存 Git 凭据
+
+打开已有的 HTTPS 仓库，选择「仓库 → 保存 Git 凭据」，核对远端地址，输入账号和密码或访问令牌。点击「保存」后先用「获取」验证权限。账号写入本仓库配置，密码或令牌由 Git for Windows 的 `wincred` 存入 Windows 凭据管理器。地址里原有的登录信息会在保存时移除。SSH 仓库继续使用 SSH 密钥。
+
+手动拉取、获取或推送时，若 HTTP 或 HTTPS 地址含登录信息、Git 取不到凭据或登录认证失败，会自动打开「保存 Git 凭据」。推送和获取地址不同的仓库，凭据按实际地址分别保存。建议使用 HTTPS，HTTP 会明文传输凭据。
+
+保存后会回到原确认窗口。若已确认，拉取、获取和推送前的登录检查失败时会自动重试一次。推送结果不确定时，点击「保存并核对推送结果」只读取远端目标，不会再次推送。取消、保存失败或目标变化时停止。后台自动获取失败时会暂停，不会弹窗。
 
 ## 卸载与数据清理
 

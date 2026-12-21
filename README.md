@@ -12,7 +12,7 @@
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -81,6 +81,8 @@ Windows x64 · [v0.19.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 **撤销未推送的提交**　改动回到暂存区，未暂存的工作仍保留。原提交有历史备份，可恢复到新分支。
 
+**[保存 Git 凭据](docs/guide.md#为当前仓库保存-git-凭据)**　手动拉取、获取或推送时遇到登录问题，保存凭据后即可继续。若推送可能已生效，GitFlux 会核对远端结果，避免重复推送。
+
 ## 技术栈与核心优势
 
 - **Rust + GPUI**　提交历史按页加载，滚动时只绘制可见区域内的分支和连线。
@@ -104,7 +106,7 @@ Windows x64 · [v0.19.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/GitFlux-0.19.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/GitFlux-0.19.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.1
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/SHA256SUMS.txt

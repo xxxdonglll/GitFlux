@@ -69,6 +69,14 @@ pub fn module() -> Module {
                 needs_repo: true,
             },
             Command {
+                id: "git-credentials",
+                label: i18n::id::SAVE_GIT_CREDENTIALS,
+                menu: i18n::id::REPOSITORY,
+                shortcut: "",
+                icon: "user",
+                needs_repo: true,
+            },
+            Command {
                 id: "remote-edit",
                 label: i18n::id::CHANGE_REMOTE_URL,
                 menu: i18n::id::REPOSITORY,

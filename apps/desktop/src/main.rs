@@ -6,6 +6,7 @@ mod commit;
 mod conflicts;
 mod context_menu;
 mod controls;
+mod credentials;
 mod detail_files;
 mod diagnostics;
 mod engine;
@@ -69,6 +70,7 @@ struct Epoch {
     refs: u64,
 }
 enum FormAction {
+    Credentials(Box<credentials::Dialog>),
     Git(Op),
     Continue {
         expected: Arc<Status>,

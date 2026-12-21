@@ -9,7 +9,9 @@ mod operations;
 mod worktree;
 pub use worktree::WorktreePlan;
 mod tools;
-pub use git_cli::{Identity, Scope};
+pub use git_cli::{
+    CredentialTarget, Identity, LoginReason, PushNotSent, ResumeSync, Scope, SyncLogin,
+};
 pub use tools::ToolInputs;
 mod assistant;
 pub use assistant::{

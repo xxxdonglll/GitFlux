@@ -2,11 +2,83 @@
 use super::{Git, wait_for_read};
 use anyhow::{Result, bail, ensure};
 use std::{
+    fmt,
     io::Read,
     process::Stdio,
     sync::{Arc, Mutex},
     thread,
 };
+
+/// Only Git's own diagnostics can request a login. A URL, progress line or
+/// free-form server message may contain numbers such as 401 or 403.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Issue {
+    MissingLogin,
+    InvalidLogin,
+    Forbidden,
+    Other(&'static str),
+}
+impl Issue {
+    fn priority(self) -> u8 {
+        match self {
+            Self::Forbidden => 3,
+            Self::MissingLogin | Self::InvalidLogin => 2,
+            Self::Other(_) => 1,
+        }
+    }
+    fn combine(self, next: Self) -> Self {
+        if next.priority() > self.priority() {
+            next
+        } else {
+            self
+        }
+    }
+}
+impl fmt::Display for Issue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::MissingLogin | Self::InvalidLogin => i18n::ui().git_auth_failed,
+            Self::Forbidden => i18n::ui().git_access_denied,
+            Self::Other(message) => message,
+        })
+    }
+}
+impl std::error::Error for Issue {}
+
+fn http_issue(line: &str) -> Option<Issue> {
+    let msg = line
+        .strip_prefix("fatal: ")
+        .or_else(|| line.strip_prefix("error: "))?;
+    if msg.starts_with("could not read username for ")
+        || msg.starts_with("could not read password for ")
+        || msg.starts_with("could not get a username from the user")
+        || msg.starts_with("could not get a password from the user")
+        // Git for Windows with credential.interactive=false.
+        || matches!(msg, "unable to get password from user" | "unable to get username from user")
+    {
+        return Some(Issue::MissingLogin);
+    }
+    if msg.starts_with("authentication failed for ")
+        || msg == "authentication failed"
+        || msg == "authentication required"
+    {
+        return Some(Issue::InvalidLogin);
+    }
+    let status = if let Some(rpc) = msg.strip_prefix("rpc failed; http ") {
+        rpc.split_whitespace().next()?
+    } else {
+        let detail = msg
+            .strip_prefix("unable to access '")
+            .and_then(|s| s.rsplit_once("': "))
+            .map_or(msg, |(_, detail)| detail);
+        detail.strip_prefix("the requested url returned error: ")?
+    };
+    match status {
+        "401" => Some(Issue::InvalidLogin),
+        "403" => Some(Issue::Forbidden),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
@@ -31,6 +103,9 @@ pub struct Transfer(Arc<Mutex<Progress>>, bool);
 impl Transfer {
     pub fn background() -> Self {
         Self(Default::default(), true)
+    }
+    pub(super) fn is_background(&self) -> bool {
+        self.1
     }
     pub fn progress(&self) -> Progress {
         *self.0.lock().unwrap()
@@ -57,7 +132,7 @@ impl Transfer {
         state.cancellable = false;
         Ok(())
     }
-    fn line(&self, raw: &[u8]) -> Option<&'static str> {
+    fn line(&self, raw: &[u8]) -> Option<Issue> {
         let line = String::from_utf8_lossy(raw);
         let progress = line
             .trim_start()
@@ -86,8 +161,11 @@ impl Transfer {
             }
         }
         let s = line.to_ascii_lowercase();
+        if let Some(kind) = http_issue(s.trim()) {
+            return Some(kind);
+        }
         let has = |terms: &[&str]| terms.iter().any(|t| s.contains(t));
-        if has(&[
+        let message = if has(&[
             "stale info",
             "non-fast-forward",
             "fetch first",
@@ -112,8 +190,6 @@ impl Transfer {
             "could not read username",
             "could not read password",
             "terminal prompts disabled",
-            "401",
-            "403",
             "access denied",
             "permission denied",
             "authentication required",
@@ -140,22 +216,27 @@ impl Transfer {
             Some(i18n::ui().remote_repository_or_ref_missing_check_url)
         } else {
             None
-        }
+        };
+        message.map(Issue::Other)
     }
-    fn consume(&self, mut r: impl Read) -> std::io::Result<Option<&'static str>> {
+    fn consume(&self, mut r: impl Read) -> std::io::Result<Option<Issue>> {
         let mut buf = [0; 8192];
         let mut line = Vec::with_capacity(256);
         let mut issue = None;
         loop {
             let n = r.read(&mut buf)?;
             if n == 0 {
-                return Ok(issue.or_else(|| self.line(&line)));
+                return Ok(issue
+                    .into_iter()
+                    .chain(self.line(&line))
+                    .reduce(Issue::combine));
             }
             for &b in &buf[..n] {
                 if matches!(b, b'\r' | b'\n') {
                     if !line.is_empty() {
-                        let diagnostic = self.line(&line);
-                        issue = issue.or(diagnostic);
+                        if let Some(diagnostic) = self.line(&line) {
+                            issue = Some(issue.map_or(diagnostic, |old| old.combine(diagnostic)));
+                        }
                         line.clear();
                     }
                 } else if line.len() < 4096 {
@@ -237,7 +318,9 @@ impl Git {
             .join()
             .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_transfer_result))??;
         if !status.success() {
-            bail!("{}", diag.unwrap_or(i18n::ui().transfer_failed))
+            return Err(diag
+                .unwrap_or(Issue::Other(i18n::ui().transfer_failed))
+                .into());
         }
         ensure!(data.len() <= 4096, i18n::ui().remote_ref_result_too_long);
         Ok(data)
@@ -285,25 +368,70 @@ mod job {
 mod tests {
     use super::*;
     #[test]
+    fn login_requires_a_git_diagnostic_and_explicit_forbidden_wins() {
+        let issue = |message: &str| Transfer::default().consume(message.as_bytes()).unwrap();
+        for msg in [
+            "fatal: could not read Username for 'https://git.invalid': terminal prompts disabled",
+            "fatal: could not read Password for 'https://account@git.invalid': terminal prompts disabled",
+            "fatal: could not get a username from the user",
+            "fatal: unable to get password from user",
+        ] {
+            assert_eq!(issue(msg), Some(Issue::MissingLogin));
+        }
+        for msg in [
+            "remote: HTTP Basic: Access denied\r\nfatal: Authentication failed for 'https://git.invalid/repo/'",
+            "fatal: unable to access 'https://git.invalid/': The requested URL returned error: 401",
+            "error: RPC failed; HTTP 401 curl 22",
+        ] {
+            assert_eq!(issue(msg), Some(Issue::InvalidLogin));
+        }
+        let forbidden =
+            "fatal: unable to access 'https://git.invalid/': The requested URL returned error: 403";
+        let rejected = "fatal: Authentication failed";
+        for msg in [
+            format!("{forbidden}\r{rejected}"),
+            format!("{rejected}\n{forbidden}"),
+        ] {
+            assert_eq!(issue(&msg), Some(Issue::Forbidden));
+        }
+        for msg in [
+            "remote: fatal: Authentication failed",
+            "remote: Access denied",
+            "fatal: unable to access 'https://git.invalid:4010/403.git': Failed to connect",
+            "fatal: unable to access 'https://git.invalid/401.git': SSL certificate problem",
+            "fatal: unable to access 'https://git.invalid/': The requested URL returned error: 404",
+            "Permission denied (publickey).",
+        ] {
+            assert!(matches!(issue(msg), None | Some(Issue::Other(_))));
+        }
+    }
+
+    #[test]
     fn progress_accepts_cr_lf_but_never_echoes_servers() {
         let t = Transfer::default();
         let result=t.consume(&b"remote: Counting objects:  72% (36/50)\rReceiving objects:  93% (93/100)\r\nfatal: Authentication failed for https://id:secret@host/repo\n"[..]).unwrap().unwrap();
-        assert!(result.contains("凭据管理器") && !result.contains("secret"));
+        assert_eq!(result, Issue::InvalidLogin);
+        assert!(
+            result.to_string().contains("凭据管理器") && !result.to_string().contains("secret")
+        );
         assert_eq!(t.progress().percent, Some(93));
         assert_eq!(t.progress().stage, "接收对象");
         assert!(
             t.line(b"Permission denied (publickey).")
                 .unwrap()
+                .to_string()
                 .contains("SSH")
         );
         assert!(
             t.line(b"Host key verification failed.")
                 .unwrap()
+                .to_string()
                 .contains("指纹")
         );
         assert!(
             t.line(b"fatal: unable to access https://x/?token=secret")
                 .unwrap()
+                .to_string()
                 .contains("网络")
         );
         t.integrating().unwrap();

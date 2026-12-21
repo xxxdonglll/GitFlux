@@ -1,7 +1,7 @@
 //! Default tests use local loopback, disposable repositories or an SSH stub.
 //! The explicitly gated, ignored subscription smoke test only sends generated fixtures.
 use git_model::{Integration, SyncRequest::*};
-use repo_session::{Cancel, Repository, SyncOutcome, Transfer};
+use repo_session::{Cancel, LoginReason, Repository, ResumeSync, SyncLogin, SyncOutcome, Transfer};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -86,6 +86,145 @@ fn push(lease: bool) -> git_model::SyncRequest {
 fn run(r: &Repository, op: git_model::SyncRequest) -> anyhow::Result<SyncOutcome> {
     r.synchronize(&r.sync_plan(op)?, &Transfer::default())
 }
+
+#[test]
+fn inline_login_is_bound_to_the_confirmed_operation_and_remote() {
+    let f = fixture();
+    let p = f.repo.path();
+    git(
+        p,
+        &["remote", "add", "origin", "https://other.invalid/project"],
+    );
+    for user in ["old-user", "old-user:synthetic-secret"] {
+        let url = format!("https://{user}@example.invalid/team/repo.git");
+        git(p, &["remote", "set-url", "team", &url]);
+        let before = fs::read(p.join(".git/config")).unwrap();
+        for op in [
+            push(false),
+            push(true),
+            Fetch {
+                remote: "team".into(),
+                tags: false,
+            },
+            Fetch {
+                remote: "team".into(),
+                tags: true,
+            },
+            Publish {
+                remote: "team".into(),
+                branch: "main".into(),
+                destination: "other".into(),
+            },
+        ] {
+            let login = f
+                .repo
+                .sync_plan(op.clone())
+                .err()
+                .unwrap()
+                .downcast::<SyncLogin>()
+                .unwrap();
+            assert!(matches!(login.resume(), ResumeSync::Confirm(p) if p.op() == &op));
+            assert_eq!(
+                login.credentials().url(),
+                "https://example.invalid/team/repo.git"
+            );
+        }
+        let err = f.repo.sync_plan(pull()).err().unwrap();
+        assert!(!format!("{err:?} {err:#}").contains("old-user"));
+        let login = err.downcast::<SyncLogin>().unwrap();
+        assert_eq!(login.reason(), LoginReason::Embedded);
+        assert!(!login.confirmed());
+        let target = login.credentials();
+        assert_eq!(target.remote(), "team");
+        assert_eq!(target.url(), "https://example.invalid/team/repo.git");
+        assert!(target.username().is_empty());
+        assert_eq!(fs::read(p.join(".git/config")).unwrap(), before);
+        if user.contains(':') {
+            git(p, &["config", "branch.main.merge", "refs/heads/other"]);
+        } else {
+            commit(p, "moved-head");
+        }
+        let changed = fs::read(p.join(".git/config")).unwrap();
+        assert!(
+            f.repo
+                .save_sync_credentials(login, "qa", "synthetic")
+                .is_err()
+        );
+        assert_eq!(fs::read(p.join(".git/config")).unwrap(), changed);
+    }
+}
+
+#[test]
+fn separate_push_login_preserves_tag_and_rejects_moved_target_or_unsupported_lease() {
+    let f = fixture();
+    let repo = &f.repo;
+    let p = repo.path();
+    git(
+        p,
+        &[
+            "remote",
+            "set-url",
+            "team",
+            "https://reader@read.invalid/a.git",
+        ],
+    );
+    git(
+        p,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "team",
+            "https://writer@write.invalid/b.git",
+        ],
+    );
+    git(p, &["tag", "test-1"]);
+    let tag = PushTag {
+        remote: "team".into(),
+        tag: "test-1".into(),
+    };
+    let get = |op| {
+        repo.sync_plan(op)
+            .err()
+            .unwrap()
+            .downcast::<SyncLogin>()
+            .unwrap()
+    };
+    let login = get(tag.clone());
+    assert_eq!(login.credentials().url(), "https://write.invalid/b.git");
+    assert_eq!(login.resume().plan().target(), "refs/tags/test-1");
+    assert_eq!(
+        get(push(false)).credentials().url(),
+        login.credentials().url()
+    );
+    assert_eq!(
+        get(pull()).credentials().url(),
+        "https://read.invalid/a.git"
+    );
+    assert!(!repo.sync_plan(push(true)).err().unwrap().is::<SyncLogin>());
+    commit(p, "new-tip");
+    git(p, &["tag", "-f", "test-1"]);
+    let old = fs::read(p.join(".git/config")).unwrap();
+    assert!(repo.save_sync_credentials(login, "qa", "unused").is_err());
+    assert_eq!(old, fs::read(p.join(".git/config")).unwrap());
+    let login = get(push(false));
+    git(
+        p,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "team",
+            "https://other@write.invalid/b.git",
+        ],
+    );
+    let old = fs::read(p.join(".git/config")).unwrap();
+    assert!(repo.save_sync_credentials(login, "qa", "unused").is_err());
+    assert_eq!(old, fs::read(p.join(".git/config")).unwrap());
+    git(p, &["config", "remote.team.mirror", "true"]);
+    assert!(!repo.sync_plan(tag).err().unwrap().is::<SyncLogin>());
+}
+
 fn diverge(f: &Fixture) -> repo_session::Divergence {
     let p = f.repo.path();
     commit(p, "local");
@@ -493,6 +632,42 @@ fn cancelling_an_inflight_fetch_releases_the_socket_and_write_lock() {
 #[cfg(windows)]
 #[test]
 fn https_failure_uses_only_a_loopback_certificate_and_no_real_credentials() {
+    let error = https_failure(
+        Fetch {
+            remote: "team".into(),
+            tags: false,
+        },
+        true,
+    );
+    assert!(!error.is::<SyncLogin>());
+}
+
+#[cfg(windows)]
+#[test]
+fn sync_without_https_credentials_can_resume_after_confirmation() {
+    for op in [
+        pull(),
+        Fetch {
+            remote: "team".into(),
+            tags: true,
+        },
+        push(false),
+    ] {
+        let error = https_failure(op.clone(), false);
+        assert_eq!(
+            error.is::<repo_session::PushNotSent>(),
+            matches!(op, Push { .. })
+        );
+        let login = error.downcast::<SyncLogin>().unwrap();
+        assert!(matches!(login.resume(), ResumeSync::Retry(p) if p.op() == &op));
+        assert!(login.confirmed());
+        assert_eq!(login.reason(), LoginReason::Missing);
+        assert_eq!(login.credentials().remote(), "team");
+    }
+}
+
+#[cfg(windows)]
+fn https_failure(op: git_model::SyncRequest, background: bool) -> anyhow::Error {
     use std::{
         io::{BufRead, BufReader},
         process::Stdio,
@@ -530,30 +705,100 @@ fn https_failure_uses_only_a_loopback_certificate_and_no_real_credentials() {
     );
     git(p, &["config", "http.sslBackend", "openssl"]);
     git(p, &["config", "http.sslVerify", "true"]);
-    git(
-        p,
-        &[
-            "remote",
-            "add",
-            "auth",
-            &format!("https://127.0.0.1:{port}/test.git"),
-        ],
-    );
-    let error = run(
-        &f.repo,
-        Fetch {
-            remote: "auth".into(),
-            tags: false,
-        },
-    )
-    .err()
-    .unwrap()
-    .to_string();
+    let url = format!("https://127.0.0.1:{port}/test.git");
+    git(p, &["remote", "set-url", "team", &url]);
+    let error = if background {
+        f.repo
+            .auto_fetch("team", &url, &Transfer::background())
+            .err()
+            .unwrap()
+    } else {
+        run(&f.repo, op).err().unwrap()
+    };
     let ok = server.wait().unwrap();
+    let message = format!("{error:#}");
     assert!(
-        ok.success() && error.contains("凭据") && !error.contains("127.0.0.1"),
+        ok.success() && message.contains("凭据") && !message.contains("127.0.0.1"),
         "{error}"
     );
+    error
+}
+
+/// Advertise the branch to both the dry run and the real push. Once a POST
+/// was possible, the same 401 must no longer yield permission to resend.
+#[test]
+fn late_push_login_only_allows_verification_of_the_original_ref() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    let f = fixture();
+    let p = f.repo.path();
+    let old = git(p, &["rev-parse", "HEAD"]);
+    commit(p, "next");
+    let tip = git(p, &["rev-parse", "HEAD"]);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/test.git", server.local_addr().unwrap());
+    git(p, &["remote", "set-url", "--push", "team", &url]);
+    let service = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let packet = |s: &str| format!("{:04x}{s}", s.len() + 4);
+        let refs = format!(
+            "{}0000{}0000",
+            packet("# service=git-receive-pack\n"),
+            packet(&format!("{old} refs/heads/main\0report-status ofs-delta\n"))
+        );
+        let mut reads = 0;
+        loop {
+            assert!(Instant::now() < deadline, "missing push request");
+            let Ok((mut socket, _)) = server.accept() else {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut input = BufReader::new(&socket);
+            let mut request = String::new();
+            input.read_line(&mut request).unwrap();
+            let mut size = 0;
+            loop {
+                let mut line = String::new();
+                assert!(input.read_line(&mut line).unwrap() > 0);
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = n.trim().parse::<usize>().unwrap();
+                }
+            }
+            if request.starts_with("GET /test.git/info/refs?service=git-receive-pack ") {
+                reads += 1;
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-receive-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{refs}",refs.len()).unwrap();
+            } else {
+                assert!(request.starts_with("POST /test.git/git-receive-pack "));
+                assert_eq!(reads, 2);
+                assert!((1..65536).contains(&size));
+                input.read_exact(&mut vec![0; size]).unwrap();
+                socket.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Local\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+                break;
+            }
+        }
+    });
+    let error = run(&f.repo, push(false)).err().unwrap();
+    service.join().unwrap();
+    assert!(!error.is::<repo_session::PushNotSent>());
+    let login = error.downcast::<SyncLogin>().unwrap();
+    let ResumeSync::VerifyPush(plan) = login.resume() else {
+        panic!("must not resend a push")
+    };
+    assert_eq!(plan.endpoint(), url);
+    assert_eq!(plan.source(), tip);
+    assert_eq!(plan.target(), "refs/heads/main");
 }
 
 /// The server has moved the branch but has not returned the final result.

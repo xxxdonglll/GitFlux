@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.19.1 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/SHA256SUMS.txt) · [保存 Git 凭据](../guide.md#为当前仓库保存-git-凭据)
+
+1. 运行工作区检查，验证手动拉取、获取和推送在保存凭据后继续。检查独立推送地址、后台获取不弹窗，以及推送结果不确定时只读取远端进行核对。
+2. 确认主分支检查通过、标签指向同一提交。使用 `packaging/windows/rehearse.ps1 -Installed` 演练安装版和便携版升级、回滚与卸载隔离。
+3. 核对中英文首页和正式发布页的下载链接，下载五项附件并校验摘要。运行 `verify-release` 检查两个发行包、公开更新通道与同版本跳过逻辑。
+
 ## 0.19.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/SHA256SUMS.txt) · [语言与配置验证](../architecture/configuration.md#验证)

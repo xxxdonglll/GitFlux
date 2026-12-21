@@ -1,3 +1,3 @@
-提交说明和冲突处理可分别选择 ChatGPT 或 DeepSeek，冲突解决记录自动保留。界面与 AI 输出语言可独立设置，暂存时减少闪烁。
+手动拉取、获取或推送遇到登录问题时，保存 Git 凭据即可继续。推送结果不确定时自动核对远端。后台获取不弹窗。
 
-Choose ChatGPT or DeepSeek per task, keep conflict resolution notes, and set interface and AI languages independently. Staging now keeps the file list and diff in view.
+Save Git credentials to resume a manual pull, fetch or push. GitFlux checks uncertain pushes with the remote. Background fetches stay quiet.

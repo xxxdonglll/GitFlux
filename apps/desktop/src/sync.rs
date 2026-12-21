@@ -2,14 +2,20 @@
 use super::*;
 use engine::worker;
 use git_model::{Integration, SyncRequest as Request};
-use repo_session::{Divergence, Progress, SyncOutcome, SyncPlan, Transfer};
+use repo_session::{Divergence, Progress, ResumeSync, SyncOutcome, SyncPlan, Transfer};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoginPrompt {
+    Available,
+    Used,
+}
 
 #[derive(Default)]
 pub(super) struct SyncUi {
     pub(super) task: Option<Transfer>,
     pub(super) progress: Progress,
     serial: u64,
-    pub(super) plan: Option<SyncPlan>,
+    pub(super) plan: Option<(SyncPlan, LoginPrompt)>,
     pub(super) last_push: Option<SyncPlan>,
     divergence: Option<Divergence>,
 }
@@ -60,7 +66,7 @@ impl Desktop {
             cx.notify()
         }
     }
-    pub(super) fn request_sync(&mut self, op: Request, cx: &mut Context<Self>) {
+    pub(super) fn request_sync(&mut self, op: Request, w: &mut Window, cx: &mut Context<Self>) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
@@ -69,53 +75,75 @@ impl Desktop {
         }
         self.busy = true;
         self.info(i18n::ui().checking_remote_and_refs);
-        worker(
+        self.repo_window_worker(
+            w,
             cx,
             move || repo.sync_plan(op),
-            |s, result, cx| {
+            |s, result, w, cx| {
                 s.busy = false;
-                let plan = match result {
-                    Ok(plan) => plan,
-                    Err(e) => {
-                        s.fail(format!("{e:#}"));
-                        return;
-                    }
-                };
-                let mut prompt = i18n::fmt!(
-                    remote_url,
-                    plan.remote(),
-                    plan.endpoint(),
-                    remotes::describe(plan.op())
-                );
-                if !plan.source().is_empty() {
-                    prompt.push_str(&i18n::fmt!(
-                        local_object_target_ref,
-                        plan.source(),
-                        plan.target()
-                    ));
+                match result {
+                    Ok(plan) => s.confirm_sync(plan, LoginPrompt::Available, cx),
+                    Err(e) => s.prompt_or_fail(e, false, w, cx),
                 }
-                if matches!(plan.op(), Request::Pull { .. }) {
-                    prompt.push_str(i18n::ui().autostash_hint);
-                }
-                if let Some(oid) = plan.expected() {
-                    prompt.push_str(&i18n::fmt!(expected_remote, oid))
-                }
-                s.form = Some(Form {
-                    id: "sync-confirm",
-                    title: i18n::fmt!(confirm_action, remotes::action_name(plan.op())),
-                    prompt,
-                    fields: vec![],
-                    action: None,
-                });
-                s.sync.plan = Some(plan);
-                timings::mark("sync_confirmation_ready");
-                s.info(i18n::ui().review_remote_url_and_operation_scope);
-                cx.notify()
             },
-        )
+        );
     }
-    pub(super) fn submit_sync(&mut self, cx: &mut Context<Self>) {
-        let (Some(repo), Some(plan)) = (self.repo.clone(), self.sync.plan.take()) else {
+
+    fn confirm_sync(&mut self, plan: SyncPlan, login: LoginPrompt, cx: &mut Context<Self>) {
+        let mut prompt = i18n::fmt!(
+            remote_url,
+            plan.remote(),
+            plan.endpoint(),
+            remotes::describe(plan.op())
+        );
+        if !plan.source().is_empty() {
+            prompt.push_str(&i18n::fmt!(
+                local_object_target_ref,
+                plan.source(),
+                plan.target()
+            ));
+        }
+        if matches!(plan.op(), Request::Pull { .. }) {
+            prompt.push_str(i18n::ui().autostash_hint);
+        }
+        if let Some(oid) = plan.expected() {
+            prompt.push_str(&i18n::fmt!(expected_remote, oid))
+        }
+        self.form = Some(Form {
+            id: "sync-confirm",
+            title: i18n::fmt!(confirm_action, remotes::action_name(plan.op())),
+            prompt,
+            fields: vec![],
+            action: None,
+        });
+        self.sync.plan = Some((plan, login));
+        timings::mark("sync_confirmation_ready");
+        self.info(i18n::ui().review_remote_url_and_operation_scope);
+        cx.notify()
+    }
+    pub(super) fn submit_sync(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some((plan, login)) = self.sync.plan.take() {
+            self.run_sync(plan, login, w, cx);
+        }
+    }
+    pub(super) fn resume_sync(&mut self, next: ResumeSync, w: &mut Window, cx: &mut Context<Self>) {
+        match next {
+            ResumeSync::Confirm(plan) => self.confirm_sync(plan, LoginPrompt::Used, cx),
+            ResumeSync::Retry(plan) => self.run_sync(plan, LoginPrompt::Used, w, cx),
+            ResumeSync::VerifyPush(plan) => {
+                self.sync.last_push = Some(plan);
+                self.verify_push(cx);
+            }
+        }
+    }
+    fn run_sync(
+        &mut self,
+        plan: SyncPlan,
+        login: LoginPrompt,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.repo.clone() else {
             return;
         };
         if self.busy {
@@ -128,11 +156,12 @@ impl Desktop {
         if push {
             self.sync.last_push = Some(plan.clone())
         }
-        worker(
+        self.repo_window_worker(
+            w,
             cx,
             move || repo.synchronize(&plan, &task),
-            move |s, result, cx| {
-                s.sync.task = None;
+            move |s, result, w, cx| {
+                let cancelled = s.sync.task.take().is_some_and(|t| t.progress().cancelled);
                 s.busy = false;
                 match result {
                     Ok(SyncOutcome::Complete(msg)) => s.info(msg),
@@ -158,6 +187,22 @@ impl Desktop {
                         s.info(i18n::ui().upstream_fetched_choose_how_to_integrate);
                         timings::mark("pull_diverged");
                         s.sync.divergence = Some(d);
+                    }
+                    Err(e)
+                        if !cancelled
+                            && login == LoginPrompt::Available
+                            && e.downcast_ref::<repo_session::SyncLogin>()
+                                .is_some_and(|l| l.confirmed()) =>
+                    {
+                        s.prompt_or_fail(e, true, w, cx);
+                        return;
+                    }
+                    Err(e) if e.is::<repo_session::PushNotSent>() => {
+                        if e.is::<repo_session::SyncLogin>() {
+                            s.fail(i18n::ui().push_login_failed);
+                        } else {
+                            s.fail(format!("{e:#}"));
+                        }
                     }
                     Err(e) if push => {
                         let msg = i18n::fmt!(verify_push_hint, e);
@@ -217,6 +262,13 @@ impl Desktop {
         )
     }
     pub(super) fn cancel_sync_dialog(&mut self) {
+        if let Some(login) = self.form.as_ref().and_then(Form::sync_login) {
+            self.info(if matches!(login.resume(), ResumeSync::VerifyPush(_)) {
+                i18n::ui().verify_login_cancelled
+            } else {
+                i18n::ui().sync_login_cancelled
+            });
+        }
         self.sync.divergence = None;
         self.sync.plan = None;
         self.keys_state.integration = None;
@@ -310,10 +362,12 @@ impl Desktop {
     }
     pub(super) fn remote_options(&self, mut body: Div, cx: &mut Context<Self>) -> Div {
         let Some(f) = &self.form else { return body };
-        if !matches!(
-            f.id,
-            "push" | "fetch" | "fetch-tags" | "remote-edit" | "remote-remove" | "push-tag"
-        ) {
+        if !(f.id == "git-credentials" && f.action.is_none())
+            && !matches!(
+                f.id,
+                "push" | "fetch" | "fetch-tags" | "remote-edit" | "remote-remove" | "push-tag"
+            )
+        {
             return body;
         }
         let Some(field) = f.fields.first() else {

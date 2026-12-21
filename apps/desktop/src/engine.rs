@@ -21,20 +21,28 @@ enum OpenMode {
     Restore,
 }
 
+fn spawn_work<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> impl Future<Output = Result<T>> {
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(work());
+    });
+    async move {
+        rx.recv()
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!(i18n::ui().background_task_interrupted)))
+    }
+}
+
 pub(super) fn worker<T: Send + 'static>(
     cx: &mut Context<Desktop>,
     work: impl FnOnce() -> Result<T> + Send + 'static,
     done: impl FnOnce(&mut Desktop, Result<T>, &mut Context<Desktop>) + 'static,
 ) {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let _ = tx.send_blocking(work());
-    });
+    let pending = spawn_work(work);
     cx.spawn(async move |this, cx| {
-        let result = rx
-            .recv()
-            .await
-            .unwrap_or_else(|_| Err(anyhow::anyhow!(i18n::ui().background_task_interrupted)));
+        let result = pending.await;
         let _ = this.update(cx, move |s, cx| {
             done(s, result, cx);
             cx.notify();
@@ -48,6 +56,28 @@ pub(super) fn next(t: &mut Cancel) -> Cancel {
     t.clone()
 }
 impl Desktop {
+    /// A credential form needs a live window for focus. Drop stale completions
+    /// rather than opening a prompt on a different repository.
+    pub(super) fn repo_window_worker<T: Send + 'static>(
+        &self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let epoch = self.epoch.repo;
+        let pending = spawn_work(work);
+        cx.spawn_in(w, async move |this, cx| {
+            let result = pending.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                if epoch == s.epoch.repo {
+                    done(s, result, w, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
     pub fn probe_tools(&self, cx: &mut Context<Self>) {
         let exe = self.prefs.git.clone();
         worker(

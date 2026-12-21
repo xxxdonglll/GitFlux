@@ -345,6 +345,7 @@ impl Desktop {
                             lease: id == "push-lease",
                         }
                     },
+                    w,
                     cx,
                 );
                 return;
@@ -353,14 +354,19 @@ impl Desktop {
                 self.fail(i18n::ui().set_an_upstream_and_fetch_first);
                 return;
             }
-            "fetch" | "fetch-tags" | "remote-edit" | "remote-remove" | "push-tag" | "push" => {
+            "fetch" | "fetch-tags" | "remote-edit" | "remote-remove" | "push-tag" | "push"
+            | "git-credentials" => {
                 if self.refs.remote_names.is_empty() {
                     self.fail(i18n::ui().add_a_remote_first);
                     return;
                 }
                 let name = remotes::preferred(&self.refs.remote_names, &self.status.upstream);
+                if id == "git-credentials" && self.refs.remote_names.len() == 1 {
+                    return self.open_credentials(name, w, cx);
+                }
                 fields.push((i18n::ui().remote_name, name));
                 prompt = match id {
+                    "git-credentials" => i18n::ui().git_credential_remote,
                     "push" => {
                         if !self.refs.branch_info.contains_key(&self.status.branch) {
                             self.fail(i18n::ui().check_out_a_local_branch_with_commits);
@@ -457,6 +463,7 @@ impl Desktop {
         cx.notify();
         match f.id {
             "settings" => return self.save_options(f, cx),
+            "git-credentials" => return self.accept_credentials(f, w, cx),
             "ai-candidate" => return self.adopt_message(w, cx),
             "pull-keep" => return self.keep_backup(cx),
             "workflow" => return self.update_assets(cx),
@@ -480,7 +487,7 @@ impl Desktop {
                 );
             }
             "sync-confirm" => {
-                self.submit_sync(cx);
+                self.submit_sync(w, cx);
                 return;
             }
             "sync-verify" => {
@@ -522,7 +529,7 @@ impl Desktop {
                         tags: f.id == "fetch-tags",
                     },
                 };
-                self.request_sync(request, cx);
+                self.request_sync(request, w, cx);
                 return;
             }
             _ => {}
@@ -699,7 +706,25 @@ impl Desktop {
         }
         body = self.remote_options(body, cx);
         for (i, f) in form.fields.iter().enumerate() {
-            let mut line = row().gap(px(7.)).child(flex().child(Input::new(f)));
+            let mut line = row()
+                .gap(px(7.))
+                .when(
+                    matches!(form.action, Some(FormAction::Credentials(_))),
+                    |line| {
+                        let label = if i == 0 {
+                            i18n::ui().git_credential_username
+                        } else {
+                            i18n::ui().git_credential_password
+                        };
+                        line.gap(px(10.)).child(
+                            div()
+                                .w(px(155.))
+                                .text_color(rgb(palette().muted))
+                                .child(label),
+                        )
+                    },
+                )
+                .child(flex().child(Input::new(f)));
             if matches!(form.id, "clone" | "create") && i + 1 == form.fields.len() {
                 let field = f.clone();
                 line =
@@ -769,13 +794,14 @@ impl Desktop {
                     "external" => i18n::ui().launch_tool,
                     "repo-user" => i18n::ui().save_to_repository,
                     "global-user" => i18n::ui().save_globally,
+                    "git-credentials" => form.credential_button(),
                     "sync-verify" => i18n::ui().verify_remote,
                     "pull-rebase" => i18n::ui().back_up_and_rebase,
                     "sync-confirm" => self
                         .sync
                         .plan
                         .as_ref()
-                        .map_or(i18n::ui().confirm, |p| remotes::action_name(p.op())),
+                        .map_or(i18n::ui().confirm, |(p, _)| remotes::action_name(p.op())),
                     "ignore-pattern" | "rebase" | "push" | "fetch" | "fetch-tags"
                     | "remote-edit" | "remote-remove" | "push-tag" => i18n::ui().next,
                     _ => i18n::ui().ok,

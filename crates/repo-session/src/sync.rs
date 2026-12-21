@@ -1,9 +1,43 @@
-use super::{Cancel, Divergence, Git, Repository, SyncOutcome, SyncPlan, Transfer};
+use super::{
+    Cancel, CredentialTarget, Divergence, Git, Repository, SyncOutcome, SyncPlan, Transfer,
+};
 use anyhow::{Result, ensure};
 use git_model::{Integration, SyncRequest};
 use std::path::Path;
 
 impl Repository {
+    pub fn save_sync_credentials(
+        &self,
+        login: super::SyncLogin,
+        username: &str,
+        password: &str,
+    ) -> Result<super::ResumeSync> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
+        let result = self.git.save_sync_credentials(login, username, password);
+        self.clear_previews();
+        result
+    }
+
+    pub fn credential_target(&self, remote: &str) -> Result<CredentialTarget> {
+        self.git.credential_target(remote)
+    }
+    pub fn save_credentials(
+        &self,
+        target: &CredentialTarget,
+        username: &str,
+        password: &str,
+    ) -> Result<()> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
+        self.git.save_credentials(target, username, password)?;
+        self.clear_previews();
+        Ok(())
+    }
     pub fn clone_remote(path: &Path, exe: &Path, url: &str, task: &Transfer) -> Result<Self> {
         Self::wrap(Git::create_with_transfer(path, exe, Some(url), task)?)
     }

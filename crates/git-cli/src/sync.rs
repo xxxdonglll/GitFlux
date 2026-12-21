@@ -1,6 +1,77 @@
-use super::{Cancel, Git, Transfer, validate_ref, validate_url};
+use super::{
+    Cancel, CredentialTarget, Git, Transfer, transport::Issue, validate_ref, validate_url,
+};
 use anyhow::{Context, Result, bail, ensure};
 use git_model::{Integration, RebasePlan, SyncRequest};
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginReason {
+    Embedded,
+    Missing,
+    Rejected,
+}
+
+/// The only permitted next action after a successful save.
+pub enum ResumeSync {
+    Confirm(SyncPlan),
+    Retry(SyncPlan),
+    VerifyPush(SyncPlan),
+}
+
+impl ResumeSync {
+    pub fn plan(&self) -> &SyncPlan {
+        match self {
+            Self::Confirm(p) | Self::Retry(p) | Self::VerifyPush(p) => p,
+        }
+    }
+}
+
+/// A one-use continuation. Never put an address, account or secret into diagnostics.
+pub struct SyncLogin {
+    reason: LoginReason,
+    credentials: CredentialTarget,
+    resume: Box<ResumeSync>,
+}
+impl SyncLogin {
+    pub fn reason(&self) -> LoginReason {
+        self.reason
+    }
+    pub fn credentials(&self) -> &CredentialTarget {
+        &self.credentials
+    }
+    pub fn resume(&self) -> &ResumeSync {
+        &self.resume
+    }
+    pub fn confirmed(&self) -> bool {
+        !matches!(self.resume(), ResumeSync::Confirm(_))
+    }
+}
+impl fmt::Debug for SyncLogin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SyncLogin").field(&self.reason).finish()
+    }
+}
+impl fmt::Display for SyncLogin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.confirmed() {
+            i18n::ui().git_auth_failed
+        } else {
+            i18n::ui().remote_credentials_warning
+        })
+    }
+}
+impl std::error::Error for SyncLogin {}
+
+/// A failed push check cannot have changed a remote ref. The UI can report
+/// this directly instead of asking the user to verify a possible write.
+#[derive(Debug)]
+pub struct PushNotSent;
+impl fmt::Display for PushNotSent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(i18n::ui().push_not_sent)
+    }
+}
 
 /// Immutable confirmation. Callers cannot replace a validated endpoint or object.
 #[derive(Clone, PartialEq, Eq)]
@@ -11,6 +82,7 @@ pub struct SyncPlan {
     source: String,
     target: String,
     expected: Option<String>,
+    publish_upstream: Option<String>,
 }
 impl SyncPlan {
     pub fn op(&self) -> &SyncRequest {
@@ -30,6 +102,9 @@ impl SyncPlan {
     }
     pub fn expected(&self) -> Option<&str> {
         self.expected.as_deref()
+    }
+    fn http(&self) -> bool {
+        self.url.starts_with("https://") || self.url.starts_with("http://")
     }
     pub fn is_push(&self) -> bool {
         matches!(
@@ -71,6 +146,11 @@ pub enum SyncOutcome {
 
 impl Git {
     fn remote_address(&self, name: &str, push: bool) -> Result<String> {
+        let url = self.single_remote_url(name, push)?;
+        validate_url(&url)?;
+        Ok(url)
+    }
+    pub(super) fn single_remote_url(&self, name: &str, push: bool) -> Result<String> {
         validate_ref(name)?;
         ensure!(
             self.text(&["remote"])?.lines().any(|r| r == name),
@@ -84,7 +164,6 @@ impl Git {
         let mut lines = result.lines();
         let url = lines.next().context(i18n::ui().set_remote_url_first)?;
         ensure!(lines.next().is_none(), i18n::ui().multiple_remote_urls);
-        validate_url(url)?;
         Ok(url.into())
     }
     fn sync_oid(&self, reference: &str) -> Result<String> {
@@ -121,7 +200,21 @@ impl Git {
         Ok((remote, target))
     }
     pub fn sync_plan(&self, op: SyncRequest) -> Result<SyncPlan> {
+        let (plan, credentials) = self.prepare_sync(op)?;
+        if let Some(credentials) = credentials {
+            return Err(SyncLogin {
+                reason: LoginReason::Embedded,
+                resume: Box::new(ResumeSync::Confirm(plan)),
+                credentials,
+            }
+            .into());
+        }
+        Ok(plan)
+    }
+
+    fn prepare_sync(&self, op: SyncRequest) -> Result<(SyncPlan, Option<CredentialTarget>)> {
         use SyncRequest::*;
+        let mut publish_upstream = None;
         let mut expected = None;
         let mut target = String::new();
         let mut source = String::new();
@@ -159,6 +252,14 @@ impl Git {
                 destination,
             } => {
                 self.check_branch(branch)?;
+                // Publishing sets upstream. Do not overwrite a tracking choice
+                // made in another client while the prompt was open.
+                publish_upstream = Some(self.text(&[
+                    "for-each-ref",
+                    "--format=%(upstream)",
+                    "--",
+                    &format!("refs/heads/{branch}"),
+                ])?);
                 validate_ref(destination)?;
                 target = format!("refs/heads/{destination}");
                 self.text(&["check-ref-format", &target])?;
@@ -176,7 +277,21 @@ impl Git {
             }
         };
         let push = matches!(op, Push { .. } | Publish { .. } | PushTag { .. });
-        let url = self.remote_address(&remote, push)?;
+        let mut url = self.single_remote_url(&remote, push)?;
+        let mut inline = None;
+        if let Err(error) = validate_url(&url) {
+            if (push || matches!(op, Pull { .. } | Fetch { .. }))
+                && (url.starts_with("https://") || url.starts_with("http://"))
+                && let Ok(target) = self.sync_credential_target(&remote, push)
+                && target.removes_login()
+                && target.matches_original(&url)
+            {
+                url = target.url().to_owned();
+                inline = Some(target);
+            } else {
+                return Err(error);
+            }
+        }
         if push {
             let mirror = self.text(&[
                 "config",
@@ -188,8 +303,15 @@ impl Git {
             ensure!(mirror.trim() == "false", i18n::ui().unsupported_mirror);
         }
         if matches!(op, SetUrl { .. }) || expected.is_some() {
+            // An inherited push URL will be cleaned in the same config
+            // entry. An independent push URL must still match the fetch URL
+            // for a lease based on our remote-tracking ref to be valid.
+            let opposite = self.single_remote_url(&remote, !push)?;
+            let inherited = inline
+                .as_ref()
+                .is_some_and(|c| c.shared_push() && c.matches_original(&opposite));
             ensure!(
-                self.remote_address(&remote, !push)? == url,
+                inherited || (opposite == url && validate_url(&opposite).is_ok()),
                 i18n::ui().fetch_and_push_urls_differ_verify_both
             );
             if matches!(op, SetUrl { .. }) {
@@ -200,21 +322,73 @@ impl Git {
                 );
             }
         }
-        Ok(SyncPlan {
-            op,
-            remote,
-            url,
-            source,
-            target,
-            expected,
-        })
+        Ok((
+            SyncPlan {
+                op,
+                remote,
+                url,
+                source,
+                target,
+                expected,
+                publish_upstream,
+            },
+            inline,
+        ))
     }
+
     fn verify_sync(&self, p: &SyncPlan) -> Result<()> {
+        let (fresh, inline) = self.prepare_sync(p.op.clone())?;
         ensure!(
-            &self.sync_plan(p.op.clone())? == p,
+            inline.is_none() && &fresh == p,
             i18n::ui().sync_target_changed
         );
         Ok(())
+    }
+
+    pub fn save_sync_credentials(
+        &self,
+        login: SyncLogin,
+        username: &str,
+        password: &str,
+    ) -> Result<ResumeSync> {
+        let p = login.resume.plan();
+        let (fresh, inline) = self.prepare_sync(p.op.clone())?;
+        ensure!(
+            &fresh == p && inline.as_ref() == (!login.confirmed()).then_some(&login.credentials),
+            i18n::ui().sync_target_changed
+        );
+        // The config lock also protects the original URL, account and key.
+        self.save_credentials(&login.credentials, username, password)?;
+        self.verify_sync(p)?;
+        Ok(*login.resume)
+    }
+
+    fn login_error(
+        &self,
+        p: &SyncPlan,
+        error: anyhow::Error,
+        next: fn(SyncPlan) -> ResumeSync,
+    ) -> anyhow::Error {
+        let reason = match error.downcast_ref::<Issue>() {
+            Some(Issue::MissingLogin) => LoginReason::Missing,
+            Some(Issue::InvalidLogin) => LoginReason::Rejected,
+            _ => return error,
+        };
+        if !p.http() {
+            return error;
+        }
+        let Ok(credentials) = self.sync_credential_target(&p.remote, p.is_push()) else {
+            return error;
+        };
+        if !credentials.matches_original(&p.url) || self.verify_sync(p).is_err() {
+            return anyhow::anyhow!(i18n::ui().sync_target_changed);
+        }
+        SyncLogin {
+            reason,
+            credentials,
+            resume: Box::new(next(p.clone())),
+        }
+        .into()
     }
     pub fn synchronize(&self, p: &SyncPlan, t: &Transfer) -> Result<SyncOutcome> {
         self.transfer_plan(p, t, false)
@@ -250,7 +424,14 @@ impl Git {
                     ],
                     t,
                     i18n::ui().fetching_remote_refs,
-                )?;
+                )
+                .map_err(|e| {
+                    if t.is_background() {
+                        e
+                    } else {
+                        self.login_error(p, e, ResumeSync::Retry)
+                    }
+                })?;
                 i18n::fmt!(
                     fetched_from,
                     name,
@@ -289,7 +470,8 @@ impl Git {
                     ],
                     t,
                     i18n::ui().fetching_upstream,
-                )?;
+                )
+                .map_err(|e| self.login_error(p, e, ResumeSync::Retry))?;
                 self.verify_sync(p)?;
                 let fetched = self.sync_oid(&tracking)?;
                 let counts = self.text(&[
@@ -354,8 +536,23 @@ impl Git {
                     p.source.clone()
                 };
                 let spec = format!("{source}:{}", p.target);
+                if p.http() {
+                    // Only a dry run can prove that no update was sent. It
+                    // contacts receive-pack (not the fetch URL), runs no
+                    // pre-push hook and never sets tracking configuration.
+                    let mut check = args.clone();
+                    check.retain(|arg| *arg != "--set-upstream");
+                    check.extend(["--dry-run", "--no-verify", "--", name, &spec]);
+                    self.transmit(&check, t, i18n::ui().checking_push_login)
+                        .map_err(|e| self.login_error(p, e, ResumeSync::Retry))
+                        .and_then(|_| self.verify_sync(p))
+                        .context(PushNotSent)?;
+                }
                 args.extend(["--", name, &spec]);
-                self.transmit(&args, t, i18n::ui().pushing_objects)?;
+                // A late 401, even without progress output, is not proof of
+                // rejection. A continuation may only read the original ref.
+                self.transmit(&args, t, i18n::ui().pushing_objects)
+                    .map_err(|e| self.login_error(p, e, ResumeSync::VerifyPush))?;
                 i18n::fmt!(pushed_to, name, p.target)
             }
         };
@@ -416,6 +613,13 @@ impl Git {
         );
         ensure!(
             self.remote_address(&p.remote, true)? == p.url,
+            i18n::ui().push_endpoint_changed
+        );
+        // ls-remote takes a URL here instead of the fetch remote name.
+        // Refuse a second insteadOf expansion of the reviewed push URL.
+        let read_url = self.text(&["ls-remote", "--get-url", "--", &p.url])?;
+        ensure!(
+            read_url.lines().eq([p.url.as_str()]),
             i18n::ui().push_endpoint_changed
         );
         let result = self.transmit(

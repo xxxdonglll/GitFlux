@@ -12,7 +12,7 @@ Stage by line. **ChatGPT or DeepSeek** can draft commit messages, resolve confli
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -81,6 +81,8 @@ Trace a line to its original commit, inspect a commit on another branch and retu
 
 **Undo unpushed commits.** Changes return to the staging area, your unstaged edits stay intact, and a backup lets you recover the original commit on a new branch.
 
+**Save Git credentials.** If a manual pull, fetch or push needs a sign-in, save your credentials to continue. If the push may already have succeeded, GitFlux checks the remote to avoid sending it twice.
+
 ## Technology and design
 
 - **Rust + GPUI.** GitFlux loads history in pages. As you scroll, it draws only the visible part of the commit graph.
@@ -104,7 +106,7 @@ Repository operations require [Git for Windows](https://git-scm.com/download/win
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/GitFlux-0.19.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/GitFlux-0.19.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.1
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/SHA256SUMS.txt
