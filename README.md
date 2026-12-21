@@ -6,9 +6,9 @@
 
 **用 Rust 和 GPUI 构建的高性能 Git 桌面客户端，专为大型仓库优化**
 
-Windows x64　·　简体中文　·　[v0.18.0](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.0)　·　[MIT](LICENSE)
+Windows x64　·　简体中文　·　[v0.18.1](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.1)　·　[MIT](LICENSE)
 
-[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.0/GitFlux-0.18.0-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.0/GitFlux-0.18.0-win-x64-Portable.zip)　·　[性能报告](docs/performance/v0150/README.md)　·　[操作指南](docs/guide.md)
+[**下载安装版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/GitFlux-0.18.1-win-x64-Setup.exe)　·　[**下载便携版**](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/GitFlux-0.18.1-win-x64-Portable.zip)　·　[性能报告](docs/performance/v0150/README.md)　·　[操作指南](docs/guide.md)
 
 </div>
 
@@ -37,9 +37,9 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 ![GitFlux 深色主题下的历史图、分支引用、提交详情与逐行差异](docs/showcase/history.png)
 
-## v0.18.0 · 青墨界面
+## 青墨界面
 
-拉取、推送和提交集中在一行。只开一个仓库时，点击左上角的仓库名即可访问书签或添加仓库。打开第二个仓库后，标签栏自动显示。
+点击左上角的仓库名切换已打开的仓库，右键可管理书签、添加或关闭仓库。点击旁边的分支名切换本地分支。在「文件状态」中右键单个文件，选择「打开文件位置」即可在资源管理器中选中它。
 
 选中有文本冲突的文件，左右对照双方修改。点击「查看工作区」检查手动编辑的结果。若要保留双方改动，可使用外部合并工具。「采用…」会在确认后覆盖整个文件。
 
@@ -49,8 +49,8 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 - **提交前，精确选择改动。** 在列表里勾选多个文件后一次暂存，或在文件树中勾选整个目录。一个文件里有两项修改时，可以只暂存其中一块或几行。
 - **撤销本地提交，保留手上的工作。** 每次确认后撤销最近一次符合条件的本地提交，保留工作区改动，将提交内容放回暂存区并恢复提交说明。可以从历史备份找回原来的提交。
-- **从一行代码追到一次合并。** 在历史图中按分支、作者或提交说明筛选，查看文件历史、逐行追溯、跳转到提交，或比较两个版本。
-- **在多个仓库间切换。** 用标签和书签切换项目。打开历史时先加载首批记录，启动时只恢复活动仓库的数据。深色、浅色和跟随系统三种主题可选。
+- **从一行代码追到一次合并。** 在历史页按分支浏览，输入提交 ID 直接跳转。按 Ctrl+F 可搜索作者或提交说明，也可以查看文件历史、逐行追溯或比较两个版本。
+- **在多个仓库间切换。** 从仓库下拉列表选择项目，或按 Ctrl+Tab 循环切换。打开历史时先加载首批记录，启动时只恢复活动仓库的数据。深色、浅色和跟随系统三种主题可选。
 - **直接打开本地仓库。** 无需绑定托管平台账号。软件更新使用公开发行资源，不上传仓库代码。
 
 <details>
@@ -79,16 +79,16 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 | 版本 | 使用方式 |
 | --- | --- |
-| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.0/GitFlux-0.18.0-win-x64-Setup.exe) | 四步向导仅为当前用户安装，可选择目录和快捷方式。再次运行可原地覆盖或修复同版本。从 Windows「已安装的应用」进入三步卸载向导。 |
-| [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.0/GitFlux-0.18.0-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
+| [安装版 · Setup.exe](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/GitFlux-0.18.1-win-x64-Setup.exe) | 四步向导仅为当前用户安装，可选择目录和快捷方式。再次运行可原地覆盖或修复同版本。从 Windows「已安装的应用」进入三步卸载向导。 |
+| [便携版 · Portable.zip](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/GitFlux-0.18.1-win-x64-Portable.zip) | 完整解压到可写目录，运行顶层 `GitFlux.exe`。请保留同目录的 `current` 和 `versions`。 |
 
 **卸载前请注意**　卸载向导默认清理 GitFlux 个人配置和本机 AI 凭据，使用同一配置的便携版也会受到影响。想保留这些数据，请在确认页取消勾选。仓库和未提交的修改始终保留。[查看卸载说明](packaging/windows/START.md#卸载与数据清理)
 
 **从 0.14.3 及更早的预览版迁移**，请先保存提交草稿并关闭旧版，再安装新版或解压到新目录。两种发行包默认共用 `%LOCALAPPDATA%\GitFlux` 下的配置。
 
-**从 0.14.4、0.15.0、0.16.0 或 0.17.0 升级**，从开始菜单或便携包顶层启动 GitFlux，等待右上角的新版提示。也可按 <kbd>Ctrl</kbd> + <kbd>,</kbd>，打开「软件更新」手动检查。点击「立即更新」后，GitFlux 会下载并校验更新包，等 Git 任务结束后自动安装和重启。
+**从 0.14.4、0.15.0、0.16.0、0.17.0 或 0.18.0 升级**，从开始菜单或便携包顶层启动 GitFlux，等待右上角的新版提示。也可按 <kbd>Ctrl</kbd> + <kbd>,</kbd>，打开「软件更新」手动检查。点击「立即更新」后，GitFlux 会下载并校验更新包，等 Git 任务结束后自动安装和重启。
 
-> 本版尚无受信任的 Windows 发布者证书，系统可能提示未知发布者。请核对[官方发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.0)和 [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.0/SHA256SUMS.txt)。应用内更新另行验证 Ed25519 签名与 SHA-256 摘要。
+> 本版尚无受信任的 Windows 发布者证书，系统可能提示未知发布者。请核对[官方发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.1)和 [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/SHA256SUMS.txt)。应用内更新另行验证 Ed25519 签名与 SHA-256 摘要。
 
 <details>
 <summary>查看旧版检测更新的界面示例</summary>
@@ -99,7 +99,7 @@ GitFlux 用 Rust 重写了工作区扫描、历史首屏读取和分支图绘制
 
 ## 试一次有选择的提交
 
-1. 点击「添加」打开可信仓库，按 <kbd>Ctrl</kbd> + <kbd>1</kbd> 查看文件状态。
+1. 点击「添加仓库」打开可信仓库，按 <kbd>Ctrl</kbd> + <kbd>1</kbd> 查看文件状态。
 2. 在下栏勾选文件，点击「暂存」。如果只想提交一部分，选中文件后在右侧使用「暂存区块」。
 3. 在上栏复核即将提交的内容，输入提交说明，按 <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 提交。
 

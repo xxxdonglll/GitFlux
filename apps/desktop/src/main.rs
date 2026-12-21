@@ -104,16 +104,12 @@ struct Desktop {
     active_panel: Option<Box<dyn extension_api::ReadPanel>>,
     repo_filter: Entity<InputState>,
     repo_query: String,
-    ref_filter: Entity<InputState>,
     branch_trees: refs::BranchTrees,
-    ref_matches: Arc<HashMap<&'static str, Vec<usize>>>,
-    author_filter: Entity<InputState>,
-    author_query: String,
+    jump_input: Entity<InputState>,
     author_line: Option<String>,
     desired: [f32; 3],
     diagnostics: diagnostics::Probe,
     toolbar_cache: Option<views::toolbar::Cached>,
-    tab_scroll: ScrollHandle,
     repo: Option<Repository>,
     page: Page,
     watch: Option<Watch>,
@@ -238,31 +234,10 @@ impl Desktop {
         focus.focus(window, cx);
         let desired = layout::preferences(prefs.layout);
         let [sidebar, list_width, history_height] = desired;
-        let ref_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜索分支、标签和贮藏"));
-        cx.subscribe(&ref_filter, |s, input, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::Change) && !input.read(cx).is_composing() {
-                s.filter_refs(cx)
-            }
-        })
-        .detach();
-        let author_filter = cx.new(|cx| InputState::new(window, cx).placeholder("作者姓名或邮箱"));
-        cx.subscribe(&author_filter, |s, input, e: &InputEvent, cx| {
-            if s.page != Page::History || input.read(cx).is_composing() || s.form.is_some() {
-                return;
-            }
-            let text = input.read(cx).value().trim().to_owned();
-            if matches!(e, InputEvent::PressEnter { .. })
-                || (matches!(e, InputEvent::Change)
-                    && text.is_empty()
-                    && !s.author_query.is_empty())
-            {
-                s.author_query = text;
-                s.timeline = Default::default();
-                s.timeline_scroll = Default::default();
-                s.reset_preview(cx);
-                s.load_history(false, cx);
-                cx.notify()
+        let jump_input = cx.new(|cx| InputState::new(window, cx).placeholder("提交 ID"));
+        cx.subscribe(&jump_input, |s, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                s.jump_to_input(cx);
             }
         })
         .detach();
@@ -315,16 +290,12 @@ impl Desktop {
             active_panel: None,
             repo_filter,
             repo_query: String::new(),
-            ref_filter,
             branch_trees: Default::default(),
-            ref_matches: Default::default(),
-            author_filter,
-            author_query: String::new(),
+            jump_input,
             author_line: None,
             desired,
             diagnostics: diagnostics::Probe::new(),
             toolbar_cache: None,
-            tab_scroll: Default::default(),
             repo: None,
             page: Page::Home,
             watch: None,

@@ -113,9 +113,19 @@ fn switching_providers_and_accounts_preserves_independent_model_choices() {
 #[serde(default)]
 pub struct HistoryView {
     pub current: bool,
-    pub local_only: bool,
-    pub first_parent: bool,
-    pub topological: bool,
+}
+
+#[test]
+fn legacy_history_filters_are_not_restored() {
+    let view: HistoryView = serde_json::from_str(
+        r#"{"current":true,"local_only":true,"first_parent":true,"topological":true}"#,
+    )
+    .unwrap();
+    assert!(view.current);
+    assert_eq!(
+        serde_json::to_value(view).unwrap(),
+        serde_json::json!({"current":true})
+    );
 }
 /// Settings and update recovery data share this location, including portable copies.
 pub fn user_data_dir() -> Option<PathBuf> {

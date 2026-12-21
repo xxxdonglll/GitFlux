@@ -313,7 +313,7 @@ impl Desktop {
         row()
             .absolute()
             .right(px(12.))
-            .top(px(self.header_height() + 10.))
+            .top(px(layout::HEADER + 10.))
             .occlude()
             .rounded(px(9.))
             .shadow_lg()

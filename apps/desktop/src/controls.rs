@@ -58,10 +58,11 @@ impl Desktop {
                 ];
             }
             "jump" => {
-                prompt =
-                    "输入完整或至少 4 位的唯一提交 SHA。列表外的提交会展开其祖先，可返回原列表。"
-                        .into();
-                fields.push(("提交 SHA", String::new()));
+                if self.page != Page::History {
+                    self.trigger("history", w, cx);
+                }
+                self.jump_input.update(cx, |input, cx| input.focus(w, cx));
+                return;
             }
             "rename" => {
                 let b = self.status.branch.clone();
@@ -510,10 +511,6 @@ impl Desktop {
             self.find(cx);
             return;
         }
-        if f.id == "jump" {
-            self.jump(&v, w, cx);
-            return;
-        }
         if f.id == "ignore-pattern" {
             if let Some(FormAction::Git(Op::IgnoreFile(path))) = &f.action {
                 let rule = git_model::IgnoreRule::Pattern(v);
@@ -787,20 +784,11 @@ impl Desktop {
         view: Stateful<Div>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.command_link_with_hover(id, view, palette().tint, cx)
-    }
-    pub(super) fn command_link_with_hover(
-        &self,
-        id: &'static str,
-        view: Stateful<Div>,
-        hover: u32,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
         if !self.command_enabled(id) {
             return view.opacity(0.42);
         }
         view.cursor_pointer()
-            .hover(move |v| v.bg(rgb(hover)))
+            .hover(|v| v.bg(rgb(palette().tint)))
             .on_click(cx.listener(move |s, _, w, cx| s.trigger(id, w, cx)))
     }
     pub fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {

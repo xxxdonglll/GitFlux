@@ -1,10 +1,14 @@
 use super::*;
 mod files;
-use files::FileMenu;
+mod picker;
+use files::{FileMenu, FilePathAction};
+use picker::Picker;
+pub(crate) use picker::PickerKind;
 
 #[derive(Clone)]
 pub enum Target {
-    Tab(PathBuf),
+    Repository(PathBuf),
+    Picker(Picker),
     Filter,
     Commit(String),
     Stash(git_model::StashEntry),
@@ -19,6 +23,7 @@ pub struct Popup {
     pub pos: Point<Pixels>,
     pub target: Target,
     files: Option<FileMenu>,
+    file_path: FilePathAction,
 }
 impl Desktop {
     pub fn popup(&mut self, target: Target, pos: Point<Pixels>, cx: &mut Context<Self>) {
@@ -39,7 +44,12 @@ impl Desktop {
         } else {
             None
         };
-        self.context = Some(Popup { pos, target, files });
+        self.context = Some(Popup {
+            pos,
+            file_path: self.file_path_action(&target),
+            target,
+            files,
+        });
         cx.stop_propagation();
         cx.notify()
     }
@@ -117,7 +127,8 @@ impl Desktop {
     }
     pub(super) fn context_entries(&self, p: &Popup) -> Vec<(&'static str, SharedString)> {
         let actions: &[(&'static str, &'static str)] = match &p.target {
-            Target::Tab(path) => &[
+            Target::Picker(_) => &[],
+            Target::Repository(path) => &[
                 ("home", "本地仓库与书签"),
                 ("open", "添加仓库…"),
                 (
@@ -129,9 +140,9 @@ impl Desktop {
                     },
                 ),
                 ("copy-dir", "复制仓库路径"),
-                ("close", "关闭标签"),
-                ("only", "关闭其他选项卡"),
-                ("close-all", "关闭所有选项卡"),
+                ("close", "关闭仓库"),
+                ("only", "关闭其他仓库"),
+                ("close-all", "关闭所有仓库"),
             ],
             Target::Filter => &workspace::Filter::ALL.map(|v| ("filter", v.label())),
             Target::Stash(_) => &[
@@ -182,7 +193,6 @@ impl Desktop {
                 ("theirs", "采用阶段 3…"),
                 ("edit", "在外部编辑器打开"),
                 ("mark", "标记为已解决…"),
-                ("path", "复制文件路径"),
             ],
             Target::Folder(_) => &[
                 ("batch", "暂存目录内匹配文件"),
@@ -193,12 +203,10 @@ impl Desktop {
             Target::File(f) if f.side == Side::Index => &[
                 ("unstage", "取消暂存文件"),
                 ("history", "选定项目的变更历史…"),
-                ("path", "复制文件路径"),
             ],
             Target::File(f) if f.side == Side::Commit => &[
                 ("history", "选定项目的变更历史…"),
                 ("blame", "按行审阅选定项目…"),
-                ("path", "复制文件路径"),
             ],
             Target::File(f) if f.code == '?' => &[
                 ("stage", "暂存文件"),
@@ -206,13 +214,11 @@ impl Desktop {
                 ("ignore-dir", "忽略所在目录…"),
                 ("ignore-ext", "忽略相同扩展名…"),
                 ("ignore-glob", "按文件名通配符忽略…"),
-                ("path", "复制文件路径"),
             ],
             Target::File(_) => &[
                 ("stage", "暂存文件"),
                 ("history", "选定项目的变更历史…"),
                 ("blame", "按行审阅选定项目…"),
-                ("path", "复制文件路径"),
             ],
             Target::Hunk(..) => &[("discard", "丢弃区块…")],
         };
@@ -222,6 +228,9 @@ impl Desktop {
             .collect::<Vec<_>>();
         if let Some(files) = &p.files {
             files.add_entries(&mut actions);
+        }
+        if let Some(entry) = p.file_path.entry() {
+            actions.push(entry);
         }
         actions
     }
@@ -241,6 +250,9 @@ impl Desktop {
         available && self.action_available(cmd)
     }
     pub fn context_menu(&self, p: &Popup, w: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        if let Target::Picker(picker) = &p.target {
+            return picker.menu(p.pos, w, cx);
+        }
         let actions = self.context_entries(p);
         let size = w.viewport_size();
         let mut menu = col()
@@ -305,6 +317,15 @@ impl Desktop {
         let Some(p) = self.context.as_ref() else {
             return;
         };
+        if let Target::Picker(picker) = &p.target {
+            if let Some(choice) = picker.items.get(i).cloned() {
+                self.context = None;
+                self.keys_state.clear_menu();
+                choice.select(self, cx);
+                cx.notify();
+            }
+            return;
+        }
         let Some(&(cmd, _)) = self.context_entries(p).get(i) else {
             return;
         };
@@ -312,7 +333,10 @@ impl Desktop {
             return;
         }
         let Some(Popup {
-            target: t, files, ..
+            target: t,
+            files,
+            file_path,
+            ..
         }) = self.context.take()
         else {
             return;
@@ -336,15 +360,15 @@ impl Desktop {
             }
         }
         match (&t, cmd) {
-            (Target::Tab(_), "home") => s.home(cx),
-            (Target::Tab(_), "open") => s.trigger("open", w, cx),
-            (Target::Tab(path), "bookmark") => s.bookmark(path, cx),
-            (Target::Tab(path), "copy-dir") => {
+            (Target::Repository(_), "home") => s.home(cx),
+            (Target::Repository(_), "open") => s.trigger("open", w, cx),
+            (Target::Repository(path), "bookmark") => s.bookmark(path, cx),
+            (Target::Repository(path), "copy-dir") => {
                 cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()))
             }
-            (Target::Tab(path), "close") => s.close_tab(path, cx),
-            (Target::Tab(path), "only") => s.only_tab(path, cx),
-            (Target::Tab(_), "close-all") => {
+            (Target::Repository(path), "close") => s.close_tab(path, cx),
+            (Target::Repository(path), "only") => s.only_tab(path, cx),
+            (Target::Repository(_), "close-all") => {
                 s.prefs.tabs.clear();
                 s.home(cx);
             }
@@ -555,6 +579,15 @@ impl Desktop {
             (Target::File(f), "unstage") => s.run(Op::Unstage(vec![f.clone()]), cx),
             (Target::File(f), "path") => {
                 cx.write_to_clipboard(ClipboardItem::new_string(f.path.clone()))
+            }
+            (Target::File(_), "reveal-file") => {
+                if let FilePathAction::Reveal { path, .. } = &file_path
+                    && file_path == s.file_path_action(&t)
+                {
+                    cx.reveal_path(path);
+                } else {
+                    s.fail("文件或选区已变化，请重新选择");
+                }
             }
             (Target::File(f), "history") => s.file_history(&f.path, w, cx),
             (Target::File(f), "blame") => {

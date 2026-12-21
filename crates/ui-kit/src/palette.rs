@@ -24,13 +24,11 @@ pub struct Palette {
     pub on_fill: u32,
     pub input_border: u32,
     pub scrim: u32,
-    pub tabs: u32,
+    pub title_border: u32,
     pub title: u32,
     pub menu_active: u32,
     pub menu_hover: u32,
     pub menu_selection: u32,
-    pub home_tab: u32,
-    pub inactive_tab: u32,
     pub ref_active: u32,
     pub ref_text: u32,
     pub ref_hover: u32,
@@ -71,13 +69,11 @@ const LIGHT: Palette = Palette {
     on_fill: 0xffffff,
     input_border: 0xc8d3de,
     scrim: 0x11263559,
-    tabs: 0xeef3f6,
+    title_border: 0xeef3f6,
     title: 0xedf3f6,
     menu_active: 0xcfe8e7,
     menu_hover: 0xdde9ef,
     menu_selection: 0xd6f0ec,
-    home_tab: 0xeef3f6,
-    inactive_tab: 0xedf3f6,
     ref_active: 0xd9f2ee,
     ref_text: 0x00645e,
     ref_hover: 0xe6eef3,
@@ -119,13 +115,11 @@ const DARK: Palette = Palette {
     on_fill: 0x062724,
     input_border: 0x323c49,
     scrim: 0x03070db0,
-    tabs: 0x0d1117,
+    title_border: 0x0d1117,
     title: 0x0d1117,
     menu_active: 0x222e39,
     menu_hover: 0x202833,
     menu_selection: 0x20383c,
-    home_tab: 0x151a22,
-    inactive_tab: 0x11161e,
     ref_active: 0x1b3339,
     ref_text: 0x64e3d1,
     ref_hover: 0x202934,
@@ -191,7 +185,7 @@ pub fn set_palette(dark: bool, cx: &mut App) {
         t.list_active = rgb(p.nav_active).into();
         t.list_active_border = rgb(p.focus).into();
         t.title_bar = rgb(p.title).into();
-        t.title_bar_border = rgb(p.tabs).into();
+        t.title_bar_border = rgb(p.title_border).into();
         if dark {
             // Diff backgrounds are low-opacity tints of these colors. Use
             // saturated base colors rather than the lighter text colors.

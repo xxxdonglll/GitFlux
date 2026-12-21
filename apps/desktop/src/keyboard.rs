@@ -89,9 +89,8 @@ impl Desktop {
             return true;
         }
         [
-            &self.ref_filter,
             &self.repo_filter,
-            &self.author_filter,
+            &self.jump_input,
             &self.query,
             &self.browser.input,
             &self.detail_files.input,
@@ -248,15 +247,12 @@ impl Desktop {
             if self.page == Page::Home {
                 panes.push(self.repo_filter.read(cx).focus_handle(cx));
             } else {
-                panes.push(self.ref_filter.read(cx).focus_handle(cx));
                 match self.page {
                     Page::Files => {
                         panes.push(self.browser.input.read(cx).focus_handle(cx));
                         panes.push(self.draft.read(cx).focus_handle(cx));
                     }
-                    Page::History if self.nav.anchor.is_none() => {
-                        panes.push(self.author_filter.read(cx).focus_handle(cx))
-                    }
+                    Page::History => panes.push(self.jump_input.read(cx).focus_handle(cx)),
                     Page::Search if self.nav.anchor.is_none() => {
                         panes.push(self.query.read(cx).focus_handle(cx))
                     }
@@ -307,6 +303,21 @@ impl Desktop {
             self.keys_state.clear_menu();
         }
         if matches!(key, "up" | "down" | "home" | "end" | "left" | "right") {
+            if let Some(context_menu::Target::Picker(picker)) =
+                self.context.as_ref().map(|p| &p.target)
+            {
+                let cursor = if matches!(key, "home" | "end") {
+                    None
+                } else {
+                    self.keys_state.cursor
+                };
+                self.keys_state.cursor = cycle(picker.len(), cursor, matches!(key, "up" | "end"));
+                if let Some(i) = self.keys_state.cursor {
+                    picker.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+                }
+                cx.notify();
+                return true;
+            }
             let enabled: Vec<_> = if let Some(p) = &self.context {
                 self.context_entries(p)
                     .iter()

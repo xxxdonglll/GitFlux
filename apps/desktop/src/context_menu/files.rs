@@ -6,6 +6,66 @@ use workspace::{CheckedFiles, PendingList, Selection};
 #[cfg(test)]
 mod tests;
 
+// Staged files and conflicts can have a path action without a batch menu.
+// Resolve it once for stable menu indices, then revalidate before opening.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FilePathAction {
+    Hidden,
+    Copy,
+    Reveal { path: PathBuf, generation: u64 },
+}
+
+impl FilePathAction {
+    fn new(
+        target: &Target,
+        page: Page,
+        root: Option<&Path>,
+        selected: usize,
+        generation: Option<u64>,
+    ) -> Self {
+        let Target::File(file) = target else {
+            return Self::Hidden;
+        };
+        if page != Page::Files {
+            return Self::Copy;
+        }
+        if selected > 1 || file.code == 'D' {
+            return Self::Hidden;
+        }
+        let (Some(root), Some(generation)) = (root, generation) else {
+            return Self::Hidden;
+        };
+        let Ok(path) = native::work_file(root, &file.path) else {
+            return Self::Hidden;
+        };
+        // Git returns forward slashes even on Windows. Explorer expects a native path.
+        match std::path::absolute(path) {
+            Ok(path) => Self::Reveal { path, generation },
+            Err(_) => Self::Hidden,
+        }
+    }
+
+    pub(super) fn entry(&self) -> Option<(&'static str, SharedString)> {
+        match self {
+            Self::Hidden => None,
+            Self::Copy => Some(("path", "复制文件路径".into())),
+            Self::Reveal { .. } => Some(("reveal-file", "打开文件位置".into())),
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn file_path_action(&self, target: &Target) -> FilePathAction {
+        FilePathAction::new(
+            target,
+            self.page,
+            self.repo.as_ref().map(Repository::path),
+            self.files_selected.count(),
+            (!self.browser.pending).then_some(self.browser.generation),
+        )
+    }
+}
+
 /// Freeze both the menu labels and the paths at popup time. A refresh must
 /// never turn the same menu row into a different destructive operation.
 pub(super) struct FileMenu {

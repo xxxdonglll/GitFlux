@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.18.1 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/SHA256SUMS.txt) · [文件右键操作](../guide.md#右键处理未提交文件)
+
+1. 确认 `v0.18.1` 指向主分支上的发布提交。校验 Windows x64 安装包、便携包、更新清单、分离签名及 SHA-256 校验文件。
+2. 使用公开更新地址运行 `verify-release`，确认稳定版返回 0.18.1，校验两种发行包及同版本跳过逻辑。
+3. 核对旧版升级后仍可从仓库下拉列表切换项目，历史页按时间显示提交。检查跨分支跳转后能返回原列表，以及右键定位仅对单个现存文件可用。
+
 ## 0.18.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.0/SHA256SUMS.txt) · [青墨工作区](../guide.md#青墨工作区)

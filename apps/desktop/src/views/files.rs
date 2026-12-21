@@ -719,8 +719,7 @@ impl Desktop {
                     .child(self.diff_panel(w, cx)),
             )
             .child(divider());
-        if self.status.conflicts > 0
-            && f32::from(w.viewport_size().height) - self.header_height() < 510.
+        if self.status.conflicts > 0 && f32::from(w.viewport_size().height) - layout::HEADER < 510.
         {
             let expanded = self.expand_conflict_draft;
             view = view.child(

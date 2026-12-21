@@ -61,7 +61,7 @@ pub fn module() -> Module {
             },
             Command {
                 id: "close",
-                label: "关闭标签",
+                label: "关闭仓库",
                 menu: "文件",
                 shortcut: "ctrl-w",
                 icon: "x",

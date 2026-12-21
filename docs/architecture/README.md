@@ -27,13 +27,13 @@
 ## 0.12.0 的交互与显示
 
 - [键盘事件](../../apps/desktop/src/keyboard.rs)先检查当前窗口、焦点与组合输入，再处理菜单、对话框和列表。快捷键和鼠标复用命令及右键目标。输入框保留剪贴板和文本移动行为。[输入回归](../../apps/desktop/src/diagnostics/input.rs)只在显式开启计时并选择 ime 场景时运行，模拟按键只发往当前 GPUI 窗口。
-- [详情文件](../../apps/desktop/src/detail_files.rs)复用[文件列表](../../features/workspace/src/browser.rs)的匹配和排序规则，维护独立输入和排序。1500 项起在后台计算，等待 25 毫秒合并快速输入。新提交或更新筛选时丢弃过期计算结果。工作区、提交和比较均在原始数据上按下标选择。分支搜索由 [refs](../../features/refs/src/filter.rs) 处理。
+- [详情文件](../../apps/desktop/src/detail_files.rs)复用[文件列表](../../features/workspace/src/browser.rs)的匹配和排序规则，维护独立输入和排序。1500 项起在后台计算，等待 25 毫秒合并快速输入。新提交或更新筛选时丢弃过期计算结果。工作区、提交和比较均在原始数据上按下标选择。
 - [区块解析](../../features/workspace/src/patch.rs)记录原文件和目标文件的行号，删除整段时以原文件为准。桌面端只渲染当前差异对应的操作，保留预览版本检查，最终写入仍由仓库层核实原始补丁。
 - [布局](../../apps/desktop/src/layout.rs)只计算逻辑尺寸和像素对齐。[显示器变化](../../apps/desktop/src/monitor.rs)终止旧拖动、关闭失效菜单，按新的工作区调整普通窗口。Win32 句柄、任务栏和负坐标屏幕约束留在平台条件编译内，Git 模型没有窗口依赖。
 
 ## 0.11.0 的新增边界
 
-- [分支目录](../../features/refs/src/tree.rs)把本地和远程引用投影到同一虚拟列表。目录折叠按分组和完整前缀记录，叶节点持有原引用下标，检出、右键操作和过滤仍使用完整名称。绘制单行时无需重新拆分整棵树。
+- [分支目录](../../features/refs/src/tree.rs)把本地和远程引用投影到同一虚拟列表。目录折叠按分组和完整前缀记录，叶节点持有原引用下标，检出和右键操作仍使用完整名称。绘制单行时无需重新拆分整棵树。
 - [忽略规则](../../crates/git-model/src/ignore.rs)供预览与执行共用。真正写入前由 [Git 命令层](../../crates/git-cli/src/ignore.rs)核实文件仍未跟踪，以原换行格式追加规则。工作区模块不持有文件句柄。
 - [仓库会话](../../crates/repo-session/src/operations.rs)负责变基前的状态检查和确认时重新核对。普通变基使用 `Action::Rebase(Arc<RebasePlan>)`。[执行层](../../crates/git-cli/src/rebase.rs)钉住目标提交，在引用事务内核对源分支并保存恢复引用。与其他 Git 客户端之间没有覆盖整个变基过程的全局锁。
 - [补丁选择](../../crates/git-cli/src/selection.rs)只从重新核对过的差异创建索引补丁，保留末行标记。已暂存重命名或权限变化使用当前路径构造仅含内容的补丁，工作区丢弃仍走独立检查。
@@ -79,7 +79,7 @@
 - `features/workspace` 负责目录可见范围与差异统计。`apps/desktop/src/commit.rs` 负责修改上次提交时的草稿保护、输入法检查和确认流程。
 - `git-model::StashEntry` 保存当时的编号和对象 ID。`repo-session` 复用历史详情与差异缓存读取跟踪文件和额外的未跟踪文件。`views/stash.rs` 负责展示与操作确认，`git-cli` 核验目标并应用或删除。
 
-## 文件状态、历史与仓库标签的模块分工
+## 文件状态、历史与仓库切换的模块分工
 
 - [单次撤销](../../apps/desktop/src/undo.rs)在后台判断远端跟踪分支是否包含当前提交。按钮、仓库菜单和分支右键菜单共用预览与确认。确认后由 `repo-session` 串行执行，[Git CLI](../../crates/git-cli/src/undo.rs) 复核目标、冲突和远端跟踪记录，将本地备份与分支回退放在一次引用事务中。首次提交只删除当前分支引用，保留符号 HEAD 和索引。多提交整理沿用原来的上游及线性历史限制。
 - [文件状态工具栏](../../apps/desktop/src/views/files.rs)通过「列表」与「文件树」按钮直接切换布局。只有切换到另一种视图时才重建行，保留筛选、搜索、勾选和折叠记录。工作区沿用默认状态顺序，历史详情单独管理排序。
@@ -89,7 +89,7 @@
 - [文件树复选框和标签](../../apps/desktop/src/views/files/pending.rs)按暂存状态显示全选、半选或空选，冲突文件禁用复选框。点击行和 Ctrl、Shift 多选只影响预览或所选路径。未暂存和已暂存分别使用原始变更读取差异，切换时清掉旧选行并丢弃迟到的结果。历史详情和贮藏文件仍使用独立的只读列表。
 - `apps/desktop/src/file_browser.rs` 管理输入和刷新时序。达到 2,000 个变更路径时在后台构建列表，连续调整视图时合并 32 毫秒内的输入。结果仅能交付给同一代的文件页。GPUI 按可见范围绘制行。
 - `features/history` 定义搜索范围，`git-read` 负责解释查询和读取 Git 输出。`repo-session/src/preview.rs` 按工作树缓存提交详情与差异。大小边界见[引擎说明](git.md)。
-- `platform::Preferences` 存储标签顺序、活动仓库、书签和最近记录。旧配置缺失字段时使用空列表。`features/repositories` 根据同名路径确定标签标题。非活动标签保留路径和进程内草稿，切走后不再监听该仓库。
+- `platform::Preferences` 通过 `tabs` 保留已打开的仓库顺序，另存活动仓库、书签和最近记录。[工具栏下拉列表](../../apps/desktop/src/context_menu/picker.rs)分别读取已打开的仓库和本地分支，打开时固定列表内容。`features/repositories` 用上级目录区分同名仓库。切走后保留路径和进程内草稿，停止监听该仓库。
 
 ## 规划目录
 
@@ -136,7 +136,7 @@ GitFlux/
 
 | 功能目录 | 保留的功能与后续职责 |
 | --- | --- |
-| `features/repositories` | 新建、添加、克隆、书签、最近仓库、标签恢复和工作树切换 |
+| `features/repositories` | 新建、添加、克隆、书签、最近仓库、仓库会话恢复和工作树切换 |
 | `features/workspace` | 状态与差异、行和区块暂存、撤销、提交、单条贮藏、常用忽略规则及冲突处理 |
 | `features/history` | 历史图、提交详情与比较、搜索、筛选、文件历史、逐行追溯与跳转 |
 | `features/refs` | 分支与标签、检出、合并、普通变基、拣选、回滚、撤销未推送提交、压缩与重排 |

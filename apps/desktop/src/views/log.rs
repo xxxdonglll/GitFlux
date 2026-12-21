@@ -254,9 +254,9 @@ impl Desktop {
             }))
     }
     pub(super) fn log_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
-        let px_height = self.history_height.min(
-            (f32::from(w.viewport_size().height) - layout::reserved(self.show_tabs())).max(135.),
-        );
+        let px_height = self
+            .history_height
+            .min((f32::from(w.viewport_size().height) - layout::RESERVED).max(135.));
         let selected = self.timeline.selected();
         let space = f32::from(w.viewport_size().width) - self.sidebar;
         let cols = Columns::new(space, self.timeline.lanes);
@@ -268,18 +268,14 @@ impl Desktop {
             .w_full()
             .h(px(layout::LOG_FILTERS))
             .px(px(10.))
-            .when(space >= 860., |d| {
+            .when(self.page == Page::Search && space >= 860., |d| {
                 d.child(
                     div()
                         .text_size(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .flex_shrink_0()
                         .mr(px(7.))
-                        .child(if self.page == Page::History {
-                            "历史记录"
-                        } else {
-                            "搜索"
-                        }),
+                        .child("搜索"),
                 )
             })
             .border_b_1()
@@ -338,107 +334,34 @@ impl Desktop {
                         .px(px(6.))
                         .on_click(cx.listener(|s, _, _, cx| s.history_for("HEAD".into(), cx))),
                 );
-            for (id, title, checked) in [
-                ("show-remote", "显示远程分支", !self.history_view.local_only),
-                (
-                    "first-parent",
-                    "仅第一父提交",
-                    self.history_view.first_parent,
-                ),
-            ] {
-                filters = filters.child(
-                    row()
-                        .id(id)
-                        .gap(px(5.))
-                        .px(px(4.))
-                        .h(px(27.))
-                        .cursor_pointer()
-                        .rounded_sm()
-                        .hover(|r| r.bg(rgb(palette().hover)))
-                        .child(icon(
-                            if checked { "square-check" } else { "square" },
-                            14.,
-                            palette().link,
-                        ))
-                        .child(div().text_size(px(12.)).child(title))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if id == "show-remote" {
-                                s.history_view.local_only = !s.history_view.local_only
-                            } else {
-                                s.history_view.first_parent = !s.history_view.first_parent
-                            }
-                            s.persist_view();
-                            s.history_for(s.branch_filter.clone(), cx)
-                        })),
-                );
-            }
-            filters = filters.child(
-                button(
-                    "topo",
-                    if self.history_view.topological {
-                        "拓扑序"
-                    } else {
-                        "时间序"
-                    },
-                    false,
-                )
-                .h(px(28.))
-                .px(px(7.))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.history_view.topological = !s.history_view.topological;
-                    s.persist_view();
-                    s.load_history(false, cx)
-                })),
-            );
             if !self.branch_filter.is_empty() && self.branch_filter != "HEAD" {
                 filters = filters
                     .child(ellipsis(self.branch_filter.clone()).text_color(rgb(palette().link)))
             }
         }
-        if self.page == Page::History && self.nav.anchor.is_none() {
-            filters = filters.child(flex()).child(
-                div()
-                    .w(px(if space >= 850. { 164. } else { 119. }))
-                    .min_w(px(88.))
-                    .child(Input::new(&self.author_filter).small().cleanable(true)),
+        if self.page == Page::History || space > 1130. {
+            filters = filters.child(flex());
+        }
+        if space > 1130. {
+            filters = filters.child(
+                ellipsis(format!("已加载 {} 条", self.timeline.rows.len()))
+                    .text_color(rgb(palette().muted))
+                    .text_size(px(12.)),
             );
         }
-        if self.page == Page::History || space > 925. {
+        if self.page == Page::History {
             filters = filters
-                .when(self.page != Page::History, |r| r.child(flex()))
-                .when(self.page == Page::History, |f| {
-                    f.child(
-                        button(
-                            "jump",
-                            if space < 840. {
-                                "跳转"
-                            } else {
-                                "跳转到提交…"
-                            },
-                            false,
-                        )
-                        .h(px(28.))
-                        .px(px(6.))
-                        .on_click(cx.listener(|s, _, w, cx| s.trigger("jump", w, cx))),
-                    )
-                })
-                .when(space > 1130., |b| {
-                    b.child(
-                        ellipsis(format!("已加载 {} 条", self.timeline.rows.len()))
-                            .text_color(rgb(palette().muted))
-                            .text_size(px(12.)),
-                    )
-                })
                 .child(
-                    row()
-                        .id("find-history")
-                        .size(px(24.))
-                        .justify_center()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|r| r.bg(rgb(palette().border)))
-                        .child(icon("search", 16., palette().muted))
-                        .on_click(cx.listener(|s, _, w, cx| s.trigger("search", w, cx))),
+                    div()
+                        .w(px(if space >= 850. { 210. } else { 160. }))
+                        .flex_shrink_0()
+                        .child(Input::new(&self.jump_input).small().cleanable(true)),
+                )
+                .child(
+                    button("jump", "跳转", false)
+                        .h(px(28.))
+                        .px(px(9.))
+                        .on_click(cx.listener(|s, _, _, cx| s.jump_to_input(cx))),
                 );
         }
         let headers = row()
@@ -662,7 +585,7 @@ impl Desktop {
                     col()
                         .id(("commit-metadata", expanded as usize))
                         .max_h(px(((f32::from(w.viewport_size().height)
-                            - self.header_height()
+                            - layout::HEADER
                             - px_height
                             - 30.)
                             * 0.53)

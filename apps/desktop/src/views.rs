@@ -20,13 +20,7 @@ pub(super) fn menu_key(key: &str) -> Option<&'static str> {
         .map(|i| MENUS[i])
 }
 impl Desktop {
-    fn show_tabs(&self) -> bool {
-        self.prefs.tabs.len() > 1
-    }
-    pub(super) fn header_height(&self) -> f32 {
-        layout::header(self.show_tabs())
-    }
-    fn menubar(&self, w: &Window, cx: &mut Context<Self>) -> component::TitleBar {
+    fn menubar(&self, cx: &mut Context<Self>) -> component::TitleBar {
         let mut line = row()
             .h_full()
             .flex_shrink_0()
@@ -82,57 +76,12 @@ impl Desktop {
                     }),
             );
         }
-        let p = palette();
-        let wide = f32::from(w.viewport_size().width) >= 980.;
-        let mut tools = row().gap(px(10.)).pr(px(6.));
-        if self.repo.is_some() {
-            let search = row()
-                .id("title-search")
-                .occlude()
-                .h(px(26.))
-                .px(px(8.))
-                .rounded(px(6.))
-                .gap(px(7.))
-                .bg(rgb(p.raised))
-                .text_size(px(12.))
-                .text_color(rgb(p.muted))
-                .child(icon("search", 14., p.muted))
-                .when(wide, |d| {
-                    d.w(px(260.))
-                        .child("搜索提交、作者或文件")
-                        .child(flex())
-                        .child(div().text_size(px(11.)).child("Ctrl F"))
-                });
-            tools = tools.child(self.command_link("search", search, cx));
-        }
-        let settings = row()
-            .id("title-settings")
-            .occlude()
-            .size(px(28.))
-            .justify_center()
-            .rounded(px(6.))
-            .relative()
-            .child(icon("settings", 16., p.text))
-            .tooltip(|w, cx| component::tooltip::Tooltip::new("设置").build(w, cx))
-            .when(self.updater.available(), |r| {
-                r.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.))
-                        .rounded_full()
-                        .size(px(6.))
-                        .bg(rgb(p.link)),
-                )
-            });
-        tools = tools.child(self.command_link("settings", settings, cx));
         component::TitleBar::new()
             .h(px(layout::TITLE))
             .pl(px(0.))
             .bg(rgb(palette().title))
             .text_color(rgb(palette().text))
             .child(line)
-            .child(tools)
     }
     fn menu_popup(&self, menu: &'static str, w: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let menu_id = MENUS.iter().position(|m| *m == menu).unwrap_or(0);
@@ -200,114 +149,6 @@ impl Desktop {
             popup = popup.child(self.command_link(command.id, view, cx));
         }
         popup
-    }
-    fn tabs_bar(&self, cx: &mut Context<Self>) -> Div {
-        let mut tabs = row()
-            .h(px(layout::TABS))
-            .pt(px(2.))
-            .px(px(6.))
-            .gap(px(3.))
-            .bg(rgb(palette().tabs))
-            .flex_shrink_0();
-        tabs = tabs.child(
-            row()
-                .id("home")
-                .w(px(42.))
-                .h_full()
-                .justify_center()
-                .rounded_t(px(4.))
-                .bg(rgb(if self.repo.is_none() {
-                    palette().surface
-                } else {
-                    palette().home_tab
-                }))
-                .cursor_pointer()
-                .hover(|r| r.bg(rgb(palette().panel)))
-                .child(icon("folders", 18., palette().link))
-                .on_click(cx.listener(|s, _, _, cx| s.home(cx))),
-        );
-        let mut strip = row()
-            .id("tab-strip")
-            .h_full()
-            .min_w_0()
-            .gap(px(3.))
-            .overflow_x_scroll()
-            .track_scroll(&self.tab_scroll);
-        for (n, p) in self.prefs.tabs.iter().enumerate() {
-            let context = p.clone();
-            let target = p.clone();
-            let close = p.clone();
-            let active = self.repo.as_ref().is_some_and(|r| r.path() == p);
-            let tab = row()
-                .id(("tab", n))
-                .border_b_2()
-                .border_color(rgb(if active {
-                    palette().link
-                } else {
-                    palette().inactive_tab
-                }))
-                .h_full()
-                .min_w_0()
-                .w(px(156.))
-                .flex_shrink_0()
-                .px(px(10.))
-                .gap(px(8.))
-                .rounded_t(px(4.))
-                .cursor_pointer()
-                .bg(rgb(if active {
-                    palette().surface
-                } else {
-                    palette().inactive_tab
-                }))
-                .hover(|r| r.bg(rgb(palette().surface)))
-                .child(icon(
-                    "folder-git-2",
-                    16.,
-                    if active {
-                        palette().link
-                    } else {
-                        palette().muted
-                    },
-                ))
-                .child(ellipsis(repositories::tab_label(p, &self.prefs.tabs)).flex_1())
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                        s.popup(context_menu::Target::Tab(context.clone()), e.position, cx)
-                    }),
-                )
-                .child(
-                    row()
-                        .id(("tab-close", n))
-                        .justify_center()
-                        .size(px(19.))
-                        .rounded_sm()
-                        .hover(|r| r.bg(rgb(palette().border)))
-                        .child(icon("x", 13., palette().muted))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            cx.stop_propagation();
-                            s.close_tab(&close, cx)
-                        })),
-                )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if !active {
-                        s.open(target.clone(), None, cx)
-                    }
-                }));
-            strip = strip.child(tab);
-        }
-        tabs.child(strip).child(
-            row()
-                .id("new-tab")
-                .flex_shrink_0()
-                .cursor_pointer()
-                .justify_center()
-                .w(px(34.))
-                .h_full()
-                .hover(|r| r.bg(rgb(palette().panel)))
-                .child(icon("plus", 17., palette().text))
-                .on_click(cx.listener(|s, _, _, cx| s.home(cx))),
-        )
     }
     fn home_view(&self, cx: &mut Context<Self>) -> Div {
         let mut panel = col()
@@ -480,24 +321,7 @@ impl Desktop {
             _ => &[],
         }
     }
-    pub(super) fn filter_refs(&mut self, cx: &mut Context<Self>) {
-        let filtered = refs::matching_refs(&self.refs, &self.ref_filter.read(cx).value());
-        if filtered.is_empty() {
-            for key in ["branches", "remotes"] {
-                let names = if key == "branches" {
-                    &self.refs.branches
-                } else {
-                    &self.refs.remotes
-                };
-                self.branch_trees.rebuild(key, names);
-            }
-        }
-        self.ref_matches = Arc::new(filtered);
-        self.sidebar_scroll = Default::default();
-        cx.notify()
-    }
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let filtered = self.ref_matches.clone();
         let mut count = 0;
         let mut groups = Vec::with_capacity(5);
         for (key, label, ico) in [
@@ -510,12 +334,10 @@ impl Desktop {
             if key == "backups" && self.refs.backups.is_empty() {
                 continue;
             }
-            let hide = filtered.is_empty() && self.hidden.contains(key);
+            let hide = self.hidden.contains(key);
             let start = count;
             count += 1 + if hide {
                 0
-            } else if let Some(matches) = filtered.get(key) {
-                matches.len()
             } else if let Some(rows) = self.branch_trees.rows(key) {
                 rows.len()
             } else if key == "stashes" {
@@ -566,9 +388,7 @@ impl Desktop {
                         }
                         let pos = i - start - 1;
                         let mut depth = 0;
-                        let n = if let Some(matches) = filtered.get(key) {
-                            *matches.get(pos)?
-                        } else if let Some(rows) = s.branch_trees.rows(key) {
+                        let n = if let Some(rows) = s.branch_trees.rows(key) {
                             match rows.get(pos)? {
                                 refs::BranchRow::Folder {
                                     prefix,
@@ -805,12 +625,6 @@ impl Desktop {
         panel
             .child(div().mx(px(10.)).my(px(7.)).child(divider()))
             .child(
-                div()
-                    .mx(px(9.))
-                    .mb(px(5.))
-                    .child(Input::new(&self.ref_filter).small().cleanable(true)),
-            )
-            .child(
                 flex()
                     .w_full()
                     .relative()
@@ -1034,8 +848,7 @@ impl Render for Desktop {
                 .update(cx, |v, c| v.set_value("", w, c));
             self.detail_files.order = workspace::Order::Status;
             self.browser.input.update(cx, |v, c| v.set_value("", w, c));
-            self.ref_filter.update(cx, |v, c| v.set_value("", w, c));
-            self.author_filter.update(cx, |v, c| v.set_value("", w, c));
+            self.jump_input.update(cx, |v, c| v.set_value("", w, c));
             self.query.update(cx, |v, c| v.set_value("", w, c));
             self.focus.focus(w, cx);
         }
@@ -1065,7 +878,6 @@ impl Render for Desktop {
                 ],
                 w.scale_factor(),
                 self.desired,
-                self.show_tabs(),
             );
         }
         // GPUI measures the diff's viewport during layout. Render once with
@@ -1154,10 +966,9 @@ impl Render for Desktop {
                 match s.splitter {
                     Some(1) => s.sidebar = f32::from(e.position.x).clamp(145., 340.),
                     Some(2) => {
-                        s.history_height = (f32::from(e.position.y) - s.header_height()).clamp(
+                        s.history_height = (f32::from(e.position.y) - layout::HEADER).clamp(
                             135.,
-                            (f32::from(w.viewport_size().height) - layout::reserved(s.show_tabs()))
-                                .max(135.),
+                            (f32::from(w.viewport_size().height) - layout::RESERVED).max(135.),
                         )
                     }
                     Some(3) => {
@@ -1175,12 +986,10 @@ impl Render for Desktop {
                     ],
                     w.scale_factor(),
                     [s.sidebar, s.list_width, s.history_height],
-                    s.show_tabs(),
                 );
                 cx.notify();
             }))
-            .child(self.menubar(w, cx))
-            .when(self.show_tabs(), |d| d.child(self.tabs_bar(cx)))
+            .child(self.menubar(cx))
             .child(self.toolbar_element(w, cx))
             .child(body)
             .when(self.updater.show_notice() && self.form.is_none(), |r| {

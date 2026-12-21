@@ -39,12 +39,6 @@ impl Desktop {
             .or(self.nav.follow_from.as_ref())
             .unwrap_or(&self.branch_filter)
             .clone();
-        if self.page == Page::History && self.nav.anchor.is_none() {
-            q.author = self.author_query.clone()
-        }
-        q.local_only = self.history_view.local_only;
-        q.topological = self.history_view.topological;
-        q.first_parent = self.history_view.first_parent && !q.follow;
         q
     }
     pub fn cancel_history(&mut self) {
@@ -70,6 +64,20 @@ impl Desktop {
             .update(cx, |q, c| q.set_value(path.to_owned(), w, c));
         self.search = format!("path:{path}");
         self.start_search(cx);
+    }
+    pub(super) fn jump_to_input(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::History || !self.command_enabled("jump") || self.form.is_some() {
+            return;
+        }
+        let input = self.jump_input.read(cx);
+        if input.is_composing() {
+            return;
+        }
+        let id = input.value();
+        if self.error {
+            self.info("就绪");
+        }
+        self.navigate(id.as_ref(), None, cx);
     }
     pub fn jump(&mut self, key: &str, _w: &mut Window, cx: &mut Context<Self>) {
         self.navigate(key, None, cx)

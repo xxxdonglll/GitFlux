@@ -79,11 +79,9 @@ impl Desktop {
         self.ai = Default::default();
         self.undo.cancel();
         self.schedule = None;
-        self.author_query.clear();
         self.author_line = None;
         self.history_labels = Default::default();
         self.branch_trees = Default::default();
-        self.ref_matches = Default::default();
         self.external = None;
         self.workflow = None;
         self.identity = None;
@@ -234,9 +232,6 @@ impl Desktop {
                     s.prefs.tabs.clear();
                 }
                 s.prefs.remember(&root);
-                if let Some(index) = s.prefs.tabs.iter().position(|p| p == &root) {
-                    s.tab_scroll.scroll_to_item(index);
-                }
                 s.info("就绪");
                 if let Err(e) = s.prefs.save() {
                     s.fail(e)
@@ -461,7 +456,8 @@ impl Desktop {
                                     }
                                 }
                                 s.refs = r;
-                                s.filter_refs(cx);
+                                s.branch_trees.rebuild("branches", &s.refs.branches);
+                                s.branch_trees.rebuild("remotes", &s.refs.remotes);
                                 if std::mem::take(&mut s.preview_latest_stash) {
                                     if let Some(entry) = s.refs.stashes.first().cloned() {
                                         s.view_stash(entry, cx)
