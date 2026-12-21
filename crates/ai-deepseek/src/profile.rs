@@ -1,5 +1,4 @@
 //! An immutable selection shared by every request in a single task.
-use super::INVALID;
 use ai_core::{Access, Authorization, Connection, ModelInfo, Request};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -47,7 +46,7 @@ impl Profile {
         let model = match model {
             None | Some(Self::FLASH) => Self::FLASH,
             Some(Self::PRO) => Self::PRO,
-            _ => anyhow::bail!("无法识别已保存的模型，请在设置 → AI 中重新选择"),
+            _ => anyhow::bail!(i18n::ui().unknown_model),
         };
         let effort = match effort {
             Some(Self::OFF) => Self::OFF,
@@ -55,7 +54,7 @@ impl Profile {
             // Only old DeepSeek preferences may contain this compatibility alias.
             None | Some(Self::HIGH | "medium") => Self::HIGH,
             Some(Self::MAX) => Self::MAX,
-            _ => anyhow::bail!("无法识别已保存的思考强度，请在设置 → AI 中重新选择"),
+            _ => anyhow::bail!(i18n::ui().unknown_effort),
         };
         Ok(Self { model, effort })
     }
@@ -105,7 +104,9 @@ impl Profile {
     }
 
     pub(super) fn parse_access(response: &Value) -> Result<Access> {
-        let list = response["data"].as_array().context(INVALID)?;
+        let list = response["data"]
+            .as_array()
+            .context(i18n::ui().invalid_deepseek_response)?;
         let mut models = Vec::new();
         for mut model in Self::models() {
             let Some(item) = list.iter().find(|m| m["id"] == model.id) else {
@@ -114,8 +115,13 @@ impl Profile {
             if let Some(support) = item.get("effort").filter(|x| !x.is_null()) {
                 // 'none' turns thinking off, so it is not in supported_levels.
                 let mut levels = vec![Self::OFF];
-                for level in support["supported_levels"].as_array().context(INVALID)? {
-                    let id = level.as_str().context(INVALID)?;
+                for level in support["supported_levels"]
+                    .as_array()
+                    .context(i18n::ui().invalid_deepseek_response)?
+                {
+                    let id = level
+                        .as_str()
+                        .context(i18n::ui().invalid_deepseek_response)?;
                     if let Some(&native) = model.efforts.iter().find(|&&v| v == id)
                         && !levels.contains(&native)
                     {
@@ -125,12 +131,12 @@ impl Profile {
                 let default = support["default_level"]
                     .as_str()
                     .unwrap_or(model.default_effort);
-                ensure!(default != Self::OFF, "{INVALID}");
+                ensure!(default != Self::OFF, i18n::ui().invalid_deepseek_response);
                 model.default_effort = levels
                     .iter()
                     .copied()
                     .find(|&v| v == default)
-                    .context("模型未提供可用的默认思考强度，请核对模型列表")?;
+                    .context(i18n::ui().no_valid_default_effort_check_the_model)?;
                 model.efforts = levels;
             }
             models.push(model);

@@ -89,7 +89,7 @@ impl Desktop {
                 .gap(px(8.))
                 .pl(px(18.))
                 .child(icon("folders", 18., p.link))
-                .child("本地仓库");
+                .child(i18n::ui().local_repositories);
         }
         slot
     }
@@ -122,6 +122,7 @@ impl Desktop {
             Cached(key, cx.new(|_| Toolbar(weak)))
         });
         if cached.0 != key {
+            timings::mark("toolbar_cache_replaced");
             let weak = cx.weak_entity();
             *cached = Cached(key, cx.new(|_| Toolbar(weak)));
         }
@@ -187,11 +188,11 @@ impl Desktop {
             }
             let c = self.commands.get(id).unwrap();
             let label = match id {
-                "open" => "添加仓库",
-                "create" => "创建仓库",
-                "remote" => "添加远端",
-                "explorer" => "资源管理器",
-                _ => c.label,
+                "open" => i18n::ui().toolbar_add_repository,
+                "create" => i18n::ui().toolbar_create_repository,
+                "remote" => i18n::ui().add_remote,
+                "explorer" => i18n::ui().open_current_repository_folder,
+                _ => i18n::localize(c.label),
             };
             let num = self.toolbar_badge(id);
             let show_label = match id {

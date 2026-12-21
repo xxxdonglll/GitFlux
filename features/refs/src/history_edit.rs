@@ -49,20 +49,23 @@ impl Draft {
 }
 pub fn operation_name(op: &str) -> &str {
     match op {
-        "merge" => "合并",
-        "rebase" => "变基",
-        "cherry-pick" => "遴选",
-        "revert" => "回滚",
+        "merge" => i18n::ui().merge,
+        "rebase" => i18n::ui().rebase,
+        "cherry-pick" => i18n::ui().cherry_pick,
+        "revert" => i18n::ui().revert,
         _ => op,
     }
 }
 pub fn conflict_labels(op: Option<&str>) -> [&'static str; 2] {
     match op {
-        Some("rebase") => ["变基目标及已重放的提交", "正在重放的原提交"],
-        Some("cherry-pick") => ["当前分支", "遴选的提交"],
-        Some("revert") => ["当前分支", "回滚后的版本"],
-        Some("merge") => ["当前分支", "合入的分支"],
-        _ => ["当前版本（阶段 2）", "传入版本（阶段 3）"],
+        Some("rebase") => [
+            i18n::ui().rebase_target_and_replayed_commits,
+            i18n::ui().original_commit_being_replayed,
+        ],
+        Some("cherry-pick") => [i18n::ui().current_branch, i18n::ui().cherry_picked_commit],
+        Some("revert") => [i18n::ui().current_branch, i18n::ui().reverted_version],
+        Some("merge") => [i18n::ui().current_branch, i18n::ui().incoming_branch],
+        _ => [i18n::ui().current_stage_2, i18n::ui().incoming_stage_3],
     }
 }
 #[cfg(test)]

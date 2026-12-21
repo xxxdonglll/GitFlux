@@ -32,12 +32,14 @@ fn validate_name(dir: &Path) -> Result<()> {
         dir.is_absolute()
             && dir.file_name().is_some()
             && matches!(dir.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_))),
-        "请选择本地磁盘上的完整文件夹路径，如 D:\\Apps\\GitFlux"
+        i18n::ui().absolute_folder_required
     );
-    let path = dir.to_str().context("请选择有效的安装路径")?;
+    let path = dir
+        .to_str()
+        .context(i18n::ui().select_a_valid_installation_path)?;
     ensure!(
         path.encode_utf16().count() <= 200,
-        "安装路径过长，请选择较短的路径"
+        i18n::ui().choose_a_shorter_path
     );
     for part in path[2..].split(['\\', '/']).filter(|s| !s.is_empty()) {
         let name = part
@@ -58,7 +60,7 @@ fn validate_name(dir: &Path) -> Result<()> {
                 && !part.ends_with([' ', '.'])
                 && !part.contains(['<', '>', ':', '"', '|', '?', '*'])
                 && !part.chars().any(char::is_control),
-            "路径包含无效的文件夹名称，请重新选择"
+            i18n::ui().invalid_folder_name_choose_again
         );
     }
     Ok(())
@@ -70,22 +72,22 @@ pub(super) fn check(dir: &Path, installed: Option<&Existing>, length: u64) -> Re
     if let Some(previous) = installed {
         ensure!(
             same(dir, &previous.dir),
-            "已有安装，若要更换位置请先卸载 GitFlux"
+            i18n::ui().uninstall_before_relocating
         );
         ensure!(
             stable(&previous.version)? <= stable(VERSION)?,
-            "已安装较高版本，请使用相同或更高版本的安装包"
+            i18n::ui().newer_installation
         );
     }
     let mut ancestor = None;
     for path in dir.ancestors().filter(|p| p.parent().is_some()) {
         match path.symlink_metadata() {
             Ok(_) => {
-                regular_dir(path).context("请选择普通目录，不支持文件、链接或目录联接")?;
+                regular_dir(path).context(i18n::ui().regular_directory_required)?;
                 ancestor.get_or_insert(path);
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e).context("无法访问安装目录，请检查权限"),
+            Err(e) => return Err(e).context(i18n::ui().destination_access_error),
         }
     }
     let parent = ancestor.unwrap_or_else(|| dir.ancestors().last().unwrap());
@@ -93,17 +95,20 @@ pub(super) fn check(dir: &Path, installed: Option<&Existing>, length: u64) -> Re
         if installed.is_none() {
             ensure!(
                 dir.read_dir()?.next().is_none(),
-                "目录中已有文件，请选择空目录或新建 GitFlux 文件夹"
+                i18n::ui().empty_install_folder_required
             );
         } else {
             let layout = Install(dir.to_owned());
             if let Ok(current) = layout.current() {
                 ensure!(
                     stable(&current)? <= stable(VERSION)?,
-                    "已安装更高版本，请更换安装包"
+                    i18n::ui().installer_too_old
                 );
             }
-            ensure!(!dir.join(JOURNAL).try_exists()?, "请先完成上次更新");
+            ensure!(
+                !dir.join(JOURNAL).try_exists()?,
+                i18n::ui().finish_previous_update_first
+            );
         }
     }
     let path: Vec<_> = parent.as_os_str().encode_wide().chain([0]).collect();
@@ -111,12 +116,12 @@ pub(super) fn check(dir: &Path, installed: Option<&Existing>, length: u64) -> Re
     // SAFETY: path is terminated and the output pointer is valid for the call.
     ensure!(
         unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, null_mut(), null_mut()) } != 0,
-        "无法读取目标磁盘的可用空间"
+        i18n::ui().cannot_read_free_space
     );
     let need = required_mb(length);
-    ensure!(free / MIB >= need, "空间不足，请至少预留 {need} MB");
+    ensure!(free / MIB >= need, i18n::fmt!(at_least_mb_required, need));
     tempfile::NamedTempFile::new_in(parent)
-        .context("此目录不可写，请选择当前用户有写入权限的位置")?;
+        .context(i18n::ui().choose_a_folder_writable_by_the_current)?;
     Ok(free / MIB)
 }
 

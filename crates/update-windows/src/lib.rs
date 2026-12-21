@@ -45,13 +45,16 @@ struct Journal {
 }
 
 fn regular_dir(p: &Path) -> Result<()> {
-    ensure!(p.symlink_metadata()?.is_dir(), "目录不可用");
+    ensure!(
+        p.symlink_metadata()?.is_dir(),
+        i18n::ui().folder_unavailable
+    );
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         ensure!(
             p.symlink_metadata()?.file_attributes() & 0x400 == 0,
-            "不支持重解析目录"
+            i18n::ui().reparse_directories_unsupported
         );
     }
     Ok(())
@@ -63,11 +66,11 @@ fn wait_lock(file: &File) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    bail!("请关闭该目录中其他 GitFlux 实例后重试")
+    bail!(i18n::ui().close_other_instances)
 }
 pub fn instance() -> Result<Option<Instance>> {
     let exe = env::current_exe()?;
-    let parent = exe.parent().context("无程序目录")?;
+    let parent = exe.parent().context(i18n::ui().missing_program_directory)?;
     if parent.file_name().is_none_or(|n| n != VERSION)
         || parent
             .parent()
@@ -81,14 +84,16 @@ pub fn instance() -> Result<Option<Instance>> {
             .parent()
             .unwrap()
             .parent()
-            .context("无安装目录")?
+            .context(i18n::ui().missing_installation_folder)?
             .to_owned(),
     );
     let lease = install.lock_file()?;
-    lease.try_lock_shared().context("GitFlux 正在更新")?;
+    lease
+        .try_lock_shared()
+        .context(i18n::ui().gitflux_is_updating)?;
     ensure!(
         install.current()? == VERSION,
-        "请从安装目录顶层的 GitFlux.exe 启动"
+        i18n::ui().start_gitflux_exe_in_the_installation
     );
     Ok(Some(Instance {
         install,
@@ -111,7 +116,7 @@ impl Install {
             .truncate(false)
             .open(&p)
             .or_else(|_| File::open(p))
-            .context("无法访问安装目录")
+            .context(i18n::ui().cannot_access_installation_folder)
     }
     pub fn version_dir(&self, v: &str) -> Result<PathBuf> {
         stable(v)?;
@@ -125,14 +130,14 @@ impl Install {
     pub fn verify_current(&self) -> Result<()> {
         let current = self.current()?;
         verify_dir(&self.version_dir(&current)?, &current)
-            .context("当前安装不完整，请重新安装后再试")
+            .context(i18n::ui().incomplete_installation)
     }
     pub fn stage(&self, release: &Release, package: File) -> Result<()> {
         ensure!(
             release.newer(&self.current()?)? && !self.blocked(release),
-            "目标版本不可用"
+            i18n::ui().target_version_unavailable
         );
-        let work = tempfile::tempdir_in(&self.0).context("安装目录不可写或空间不足")?;
+        let work = tempfile::tempdir_in(&self.0).context(i18n::ui().installation_unwritable)?;
         update_core::unpack(package, release, work.path())?;
         let dir = self.version_dir(&release.version)?;
         if dir.try_exists()? {
@@ -146,9 +151,12 @@ impl Install {
     pub fn handoff(&self, release: &Release) -> Result<()> {
         ensure!(
             self.current()? == VERSION && release.newer(VERSION)? && !self.blocked(release),
-            "当前版本已变化，请重新检查"
+            i18n::ui().current_version_changed_check_again
         );
-        ensure!(!self.0.join(JOURNAL).try_exists()?, "上次升级仍在恢复中");
+        ensure!(
+            !self.0.join(JOURNAL).try_exists()?,
+            i18n::ui().previous_upgrade_still_recovering
+        );
         let mut probe = tempfile::NamedTempFile::new_in(&self.0)?;
         probe.write_all(b"GitFlux")?;
         Command::new(self.0.join("GitFlux.exe"))
@@ -184,7 +192,7 @@ impl Install {
             atomic(&self.0.join(FAILED), j.digest.as_bytes())?;
             let old = self.version_dir(&j.from)?;
             regular_dir(&old)?;
-            verify_dir(&old, &j.from).context("旧版校验失败，请重新安装")?;
+            verify_dir(&old, &j.from).context(i18n::ui().previous_version_invalid_reinstall)?;
             atomic(&self.0.join("current"), j.from.as_bytes())?;
         }
         fs::remove_file(self.0.join(JOURNAL))?;
@@ -194,13 +202,17 @@ impl Install {
     pub fn start(&self, args: &[std::ffi::OsString]) -> Result<()> {
         let lock = self.lock_file()?;
         if self.0.join(JOURNAL).try_exists()? {
-            lock.try_lock().context("正在升级，请稍候再启动")?;
+            lock.try_lock()
+                .context(i18n::ui().upgrade_in_progress_try_again_later)?;
             if self.0.join(JOURNAL).try_exists()? {
                 let j: Journal = serde_json::from_slice(&fs::read(self.0.join(JOURNAL))?)?;
                 stable(&j.to)?;
                 stable(&j.from)?;
                 let current = self.current()?;
-                ensure!(current == j.from || current == j.to, "无法确认升级状态");
+                ensure!(
+                    current == j.from || current == j.to,
+                    i18n::ui().cannot_verify_upgrade_status
+                );
                 self.complete(&j)?;
             }
             lock.unlock()?;
@@ -213,13 +225,13 @@ impl Install {
             stable(to)? > stable(from)?
                 && digest.len() == 64
                 && digest.bytes().all(|c| c.is_ascii_hexdigit()),
-            "更新参数无效"
+            i18n::ui().invalid_update_arguments
         );
         let lock = self.lock_file()?;
         wait_lock(&lock)?;
         ensure!(
             self.current()? == from && !self.0.join(JOURNAL).exists(),
-            "安装状态已改变"
+            i18n::ui().installation_state_changed
         );
         let dir = self.version_dir(to)?;
         regular_dir(&dir)?;
@@ -231,7 +243,10 @@ impl Install {
             digest: digest.into(),
         };
         let _ = fs::remove_file(self.0.join(READY));
-        ensure!(!self.0.join(READY).try_exists()?, "无法重置启动标记");
+        ensure!(
+            !self.0.join(READY).try_exists()?,
+            i18n::ui().cannot_reset_launch_marker
+        );
         atomic(&self.0.join(JOURNAL), &serde_json::to_vec(&j)?)?;
         atomic(&self.0.join("current"), to.as_bytes())?;
         lock.unlock()?;
@@ -258,7 +273,7 @@ impl Install {
         Ok(())
     }
     pub fn session(&self) -> Result<PathBuf> {
-        let base = platform::user_data_dir().context("无法定位用户配置")?;
+        let base = platform::user_data_dir().context(i18n::ui().cannot_locate_profile)?;
         fs::create_dir_all(&base)?;
         let hash = update_core::hash(self.0.to_string_lossy().to_lowercase().as_bytes())?;
         Ok(base.join(format!("update-{}.json", &hash[..16])))

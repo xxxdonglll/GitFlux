@@ -19,11 +19,15 @@ impl Desktop {
             && ((id == "edit-current" && !c.editable())
                 || (id == "merge-external" && !c.mergeable()))
         {
-            return self.fail("此冲突类型不适用该外部工具，请从冲突面板选择处理方式");
+            return self.fail(i18n::ui().unsupported_conflict_tool);
         }
         let tools = &self.prefs.tools;
         let (action, label, program) = match id {
-            "edit-current" => (Launch::Edit(path.clone()), "编辑工作区文件", &tools.editor),
+            "edit-current" => (
+                Launch::Edit(path.clone()),
+                i18n::ui().edit_working_file,
+                &tools.editor,
+            ),
             "diff-external" => {
                 let revision = self
                     .stash
@@ -33,7 +37,7 @@ impl Desktop {
                     .unwrap_or_default();
                 (
                     Launch::Compare(file, revision, self.compare_base.clone()),
-                    "比较两个临时副本",
+                    i18n::ui().compare_temporary_copies,
                     &tools.diff,
                 )
             }
@@ -45,35 +49,32 @@ impl Desktop {
                     .find(|c| c.path == path)
                     .cloned()
                 else {
-                    return self.fail("请选择尚未解决的冲突文件");
+                    return self.fail(i18n::ui().select_an_unresolved_file);
                 };
                 (
                     Launch::Merge(conflict),
-                    "将合并结果写入工作文件，退出后请核对并手动标记解决",
+                    i18n::ui().write_the_result_to_the_working_file,
                     &tools.merge,
                 )
             }
             _ => return,
         };
         if id != "edit-current" && program.as_os_str().is_empty() {
-            return self.fail("请在「工具 → 选项 → 外部工具」指定程序和参数");
+            return self.fail(i18n::ui().set_the_executable_and_arguments_in_tools);
         }
         self.external = Some(action);
         if id != "merge-external" && self.prefs.trusted(repo.path()) {
             return self.launch_external(cx);
         }
         let exe = if program.as_os_str().is_empty() {
-            "默认编辑器".into()
+            i18n::ui().default_editor.into()
         } else {
             program.display().to_string()
         };
         self.form = Some(Form {
             id: "external",
-            title: "确认启动外部工具".into(),
-            prompt: format!(
-                "{label}\n\n仓库  {}\n文件  {path}\n程序  {exe}\n\n请仅对可信内容执行。此次确认不会更改仓库信任设置。",
-                repo.path().display()
-            ),
+            title: i18n::ui().launch_external_tool.into(),
+            prompt: i18n::fmt!(launch_tool_prompt, label, path, exe, repo.path().display()),
             fields: vec![],
             action: None,
         });
@@ -85,18 +86,18 @@ impl Desktop {
         };
         let tools = self.prefs.tools.clone();
         self.busy = true;
-        self.info("正在使用外部工具…");
+        self.info(i18n::ui().external_tool_running);
         engine::worker(
             cx,
             move || match action {
                 Launch::Edit(path) => {
                     tools.edit(repo.path(), &path)?;
-                    Ok("已启动编辑器".into())
+                    Ok(i18n::ui().editor_launched.into())
                 }
                 Launch::Compare(file, revision, base) => {
                     let input = repo.compare_inputs(&file, &revision, base.as_deref())?;
                     tools.compare(&input.files[0], &input.files[1])?;
-                    Ok("已结束外部比较".into())
+                    Ok(i18n::ui().external_comparison_finished.into())
                 }
                 Launch::Merge(conflict) => {
                     let input = repo.merge_inputs(&conflict)?;
@@ -106,9 +107,9 @@ impl Desktop {
                     let status = repo.status(&Cancel::default())?;
                     result?;
                     Ok(if status.unmerged.iter().any(|f| f.path == conflict.path) {
-                        "文件仍有冲突，请核对工作文件并手动标记解决".to_string()
+                        i18n::ui().external_conflict_remains.to_string()
                     } else {
-                        "已核对索引，该文件已无冲突".to_string()
+                        i18n::ui().index_checked_file_resolved.to_string()
                     })
                 }
             },

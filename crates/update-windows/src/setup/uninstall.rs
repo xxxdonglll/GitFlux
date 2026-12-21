@@ -10,16 +10,18 @@ pub(super) fn flags(args: &[OsString]) -> Result<bool> {
         match arg.to_str() {
             Some("--silent") if !quiet => quiet = true,
             Some("--purge-user-data") if !purge => purge = true,
-            _ => bail!("卸载参数无效"),
+            _ => bail!(i18n::ui().invalid_uninstall_arguments),
         }
     }
-    ensure!(!purge || quiet, "请通过卸载向导选择是否清理个人数据");
+    ensure!(!purge || quiet, i18n::ui().cleanup_requires_wizard);
     Ok(purge)
 }
 
 fn stage_file(changes: &mut Changes, path: &Path) -> Result<()> {
     if profile::ordinary_file(path)? {
-        let backup = tempfile::NamedTempFile::new_in(path.parent().context("文件位置无效")?)?;
+        let backup = tempfile::NamedTempFile::new_in(
+            path.parent().context(i18n::ui().invalid_file_location)?,
+        )?;
         changes.stage_removal(path, backup.into_temp_path())?;
     }
     Ok(())
@@ -39,7 +41,7 @@ fn stage_versions(versions: &Path, current: &str, changes: &mut Changes) -> Resu
         if regular_dir(&p).is_err() {
             ensure!(
                 p.file_name() != Some(current.as_ref()),
-                "当前版本目录异常，请先修复"
+                i18n::ui().invalid_version_directory
             );
             continue;
         }
@@ -68,7 +70,10 @@ fn stage_versions(versions: &Path, current: &str, changes: &mut Changes) -> Resu
 fn retire_image(dir: &Path, exe: &Path, changes: &mut Changes) -> Result<()> {
     // Windows permits a same-volume rename of the running image, but releases
     // it for deletion only after exit. Use a random name, never the live path.
-    ensure!(profile::ordinary_file(exe)?, "未找到安装入口");
+    ensure!(
+        profile::ordinary_file(exe)?,
+        i18n::ui().installation_entry_missing
+    );
     let temp = env::temp_dir();
     let location = if temp.starts_with(dir) || temp.components().next() != dir.components().next() {
         dir
@@ -82,8 +87,9 @@ fn retire_image(dir: &Path, exe: &Path, changes: &mut Changes) -> Result<()> {
         .into_temp_path();
     let path = backup.to_path_buf();
     changes.stage_removal(exe, backup)?;
-    let powershell = PathBuf::from(env::var_os("SystemRoot").context("找不到 Windows 目录")?)
-        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let powershell =
+        PathBuf::from(env::var_os("SystemRoot").context(i18n::ui().windows_directory_missing)?)
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     const CLEANUP: &str = r#"
         Wait-Process -Id $env:GF_EXIT_PID -ErrorAction SilentlyContinue
         if ([IO.File]::Exists($env:GF_RETIRED)) {
@@ -104,7 +110,7 @@ fn retire_image(dir: &Path, exe: &Path, changes: &mut Changes) -> Result<()> {
             CLEANUP,
         ])
         .spawn()
-        .context("无法安排退出后的临时文件清理")?;
+        .context(i18n::ui().deferred_cleanup_failed)?;
     Ok(())
 }
 
@@ -113,23 +119,27 @@ pub(super) fn remove(installed: &Existing, purge: bool, step: impl Fn(usize)) ->
     let _gate = setup_lock()?;
     ensure!(
         paths::registered()?.as_ref() == Some(installed),
-        "安装信息已变化，请重新打开卸载向导"
+        i18n::ui().uninstall_target_changed
     );
     let dir = &installed.dir;
     profile::check_ancestors(dir)?;
     let layout = Install(dir.clone());
     let lock = layout.lock_file()?;
-    lock.try_lock().context("请先关闭 GitFlux，再重试卸载")?;
-    ensure!(!dir.join(JOURNAL).try_exists()?, "请等待更新完成");
+    lock.try_lock()
+        .context(i18n::ui().close_gitflux_and_retry_uninstall)?;
+    ensure!(
+        !dir.join(JOURNAL).try_exists()?,
+        i18n::ui().wait_for_update_to_finish
+    );
     let current = layout.current()?;
     ensure!(
         current == installed.version,
-        "安装记录与当前版本不符，请先修复"
+        i18n::ui().repair_version_record
     );
     let _shared = purge.then(profile::exclusive).transpose()?;
     let data = if purge {
         Some(profile::Data::prepare(
-            platform::user_data_dir().context("无法定位个人配置目录")?,
+            platform::user_data_dir().context(i18n::ui().cannot_locate_profile_directory)?,
         )?)
     } else {
         None
@@ -140,7 +150,7 @@ pub(super) fn remove(installed: &Existing, purge: bool, step: impl Fn(usize)) ->
     let tx = winreg::transaction::Transaction::new()?;
     RegKey::predef(HKEY_CURRENT_USER)
         .delete_subkey_transacted(REG, &tx)
-        .context("无法移除卸载登记")?;
+        .context(i18n::ui().cannot_remove_uninstall_entry)?;
     shell::shortcuts(dir, Some(installed), false, false, &mut changes)?;
     step(2);
     let versions = dir.join("versions");
@@ -167,9 +177,9 @@ pub(super) fn remove(installed: &Existing, purge: bool, step: impl Fn(usize)) ->
     // has been cleared. Report this exceptional case accurately for a retry.
     step(4);
     tx.commit().context(if purge {
-        "个人数据已清理，但卸载登记未移除，请重试"
+        i18n::ui().retry_unregister
     } else {
-        "无法提交卸载登记变更，请重试"
+        i18n::ui().cannot_save_uninstall_entry_retry
     })?;
     changes.commit();
     for p in dirs {

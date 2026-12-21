@@ -13,7 +13,6 @@ pub const FILE: &str = "chatgpt.dpapi";
 pub const TEMP: &str = "chatgpt.dpapi.tmp";
 pub const LOCK: &str = "chatgpt.lock";
 const LIMIT: usize = 2 * 1024 * 1024;
-const ERROR: &str = "无法访问 ChatGPT 登录凭据，请检查当前 Windows 用户和配置目录";
 
 pub struct Vault {
     dir: PathBuf,
@@ -22,7 +21,7 @@ pub struct Vault {
 impl Vault {
     pub fn lock(dir: &Path, stop: &ai_core::Stop<'_>) -> Result<Self> {
         ai_core::check(stop)?;
-        ensure!(dir.is_absolute(), "{ERROR}");
+        ensure!(dir.is_absolute(), i18n::ui().chatgpt_credentials_error);
         fs::create_dir_all(dir)?;
         let guard = options()
             .read(true)
@@ -30,7 +29,7 @@ impl Vault {
             .create(true)
             .truncate(false)
             .open(dir.join(LOCK))
-            .context(ERROR)?;
+            .context(i18n::ui().chatgpt_credentials_error)?;
         let start = Instant::now();
         loop {
             ai_core::check(stop)?;
@@ -41,7 +40,7 @@ impl Vault {
                 {
                     std::thread::sleep(Duration::from_millis(50))
                 }
-                Err(_) => anyhow::bail!("ChatGPT 登录状态正在使用，请稍后重试"),
+                Err(_) => anyhow::bail!(i18n::ui().chatgpt_sign_in_busy_retry_later),
             }
         }
         Ok(Self {
@@ -53,28 +52,37 @@ impl Vault {
         let f = match options().read(true).open(self.dir.join(FILE)) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => anyhow::bail!(ERROR),
+            Err(_) => anyhow::bail!(i18n::ui().chatgpt_credentials_error),
         };
         let mut data = Vec::new();
         f.take(LIMIT as u64 + 1).read_to_end(&mut data)?;
-        ensure!(!data.is_empty() && data.len() <= LIMIT, "{ERROR}");
+        ensure!(
+            !data.is_empty() && data.len() <= LIMIT,
+            i18n::ui().chatgpt_credentials_error
+        );
         protect(&data, false).map(Some)
     }
     pub fn write(&self, plain: &[u8]) -> Result<()> {
-        ensure!(!plain.is_empty() && plain.len() < LIMIT, "{ERROR}");
+        ensure!(
+            !plain.is_empty() && plain.len() < LIMIT,
+            i18n::ui().chatgpt_credentials_error
+        );
         let encrypted = protect(plain, true)?;
-        ensure!(encrypted.len() <= LIMIT, "{ERROR}");
+        ensure!(
+            encrypted.len() <= LIMIT,
+            i18n::ui().chatgpt_credentials_error
+        );
         let path = self.dir.join(TEMP);
         // Never truncate a pre-existing file through a link.
         if let Ok(meta) = path.symlink_metadata() {
-            ensure!(meta.is_file(), "{ERROR}");
+            ensure!(meta.is_file(), i18n::ui().chatgpt_credentials_error);
             fs::remove_file(&path)?;
         }
         let mut f = options().write(true).create_new(true).open(&path)?;
         f.write_all(&encrypted)?;
         f.sync_all()?;
         drop(f);
-        fs::rename(path, self.dir.join(FILE)).context(ERROR)
+        fs::rename(path, self.dir.join(FILE)).context(i18n::ui().chatgpt_credentials_error)
     }
 }
 
@@ -125,7 +133,10 @@ fn protect(data: &[u8], seal: bool) -> Result<Zeroizing<Vec<u8>>> {
                 &mut out,
             )
         };
-        ensure!(ok != 0 && !out.pbData.is_null(), "{ERROR}");
+        ensure!(
+            ok != 0 && !out.pbData.is_null(),
+            i18n::ui().chatgpt_credentials_error
+        );
         let bytes = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
         let result = Zeroizing::new(bytes.to_vec());
         bytes.zeroize();
@@ -136,7 +147,7 @@ fn protect(data: &[u8], seal: bool) -> Result<Zeroizing<Vec<u8>>> {
 
 #[cfg(not(windows))]
 fn protect(_: &[u8], _: bool) -> Result<Zeroizing<Vec<u8>>> {
-    anyhow::bail!("当前平台尚未支持订阅凭据加密")
+    anyhow::bail!(i18n::ui().unsupported_subscription_store)
 }
 
 #[cfg(all(test, windows))]

@@ -33,9 +33,11 @@ pub fn error(s: &str) {
 }
 fn root() -> Result<PathBuf> {
     Ok(
-        PathBuf::from(env::var_os("LOCALAPPDATA").context("无法确定用户目录")?)
-            .join("Programs")
-            .join("GitFlux"),
+        PathBuf::from(
+            env::var_os("LOCALAPPDATA").context(i18n::ui().cannot_determine_user_folder)?,
+        )
+        .join("Programs")
+        .join("GitFlux"),
     )
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,10 +77,10 @@ impl Options {
     }
     fn action(&self) -> &'static str {
         match &self.previous {
-            None => "安装",
-            Some(i) if i.version != VERSION => "升级",
-            Some(_) if self.repair => "修复",
-            _ => "覆盖安装",
+            None => i18n::ui().install,
+            Some(i) if i.version != VERSION => i18n::ui().upgrade,
+            Some(_) if self.repair => i18n::ui().repair,
+            _ => i18n::ui().replace_installation,
         }
     }
 }
@@ -141,7 +143,7 @@ pub fn ensure_cleanup_entry(layout: &Install) -> Result<()> {
     let exe = layout.version_dir(VERSION)?.join("GitFlux.exe");
     ensure!(
         layout.current()? == VERSION && paths::same(&exe, &env::current_exe()?),
-        "无法确认当前安装版本"
+        i18n::ui().cannot_determine_installed_version
     );
     layout.verify_current()?;
     let tx = winreg::transaction::Transaction::new()?;
@@ -151,7 +153,7 @@ pub fn ensure_cleanup_entry(layout: &Install) -> Result<()> {
             Path::new(&reg.get_value::<String, _>("InstallLocation")?),
             &root
         ),
-        "安装目录已变化"
+        i18n::ui().installation_folder_changed
     );
     let command = format!("\"{}\" --uninstall-current", exe.display());
     reg.set_value("UninstallString", &command)?;
@@ -162,14 +164,15 @@ pub fn ensure_cleanup_entry(layout: &Install) -> Result<()> {
 }
 
 pub fn uninstall_current() -> Result<()> {
+    i18n::set_language(platform::Preferences::load().language);
     let args: Vec<_> = env::args_os().skip(2).collect();
     let purge = uninstall::flags(&args)?;
-    let registered = paths::registered()?.context("没有找到已安装的 GitFlux")?;
+    let registered = paths::registered()?.context(i18n::ui().gitflux_installation_missing)?;
     let layout = Install(registered.dir.clone());
     let exe = layout.version_dir(VERSION)?.join("GitFlux.exe");
     ensure!(
         registered.version == VERSION && paths::same(&exe, &env::current_exe()?),
-        "当前版本不是已登记的安装版本"
+        i18n::ui().registered_version_mismatch
     );
     layout.verify_current()?;
     if args.iter().any(|s| s == "--silent") {
@@ -190,17 +193,20 @@ impl Package {
         let mut len = [0; 8];
         exe.read_exact(&mut len)?;
         let n = u64::from_le_bytes(len);
-        ensure!(n <= 32768, "安装清单损坏");
+        ensure!(n <= 32768, i18n::ui().damaged_installation_manifest);
         let manifest = exe.seek(SeekFrom::End(-80 - n as i64))?;
         let mut bytes = vec![0; n as usize];
         let mut sig = [0; 64];
         exe.read_exact(&mut bytes)?;
         exe.read_exact(&mut sig)?;
         let release = Release::parse(&bytes, &sig)?;
-        ensure!(release.version == VERSION, "安装版本异常");
+        ensure!(
+            release.version == VERSION,
+            i18n::ui().invalid_installed_version
+        );
         let offset = manifest
             .checked_sub(release.length)
-            .context("安装包不完整")?;
+            .context(i18n::ui().incomplete_package)?;
         Ok(Self {
             file: exe,
             release,
@@ -213,7 +219,7 @@ impl Package {
         let _gate = setup_lock()?;
         ensure!(
             paths::registered()? == options.previous,
-            "安装记录已更改，请重新打开安装向导"
+            i18n::ui().setup_record_changed
         );
         paths::check(dir, options.previous.as_ref(), self.release.length)?;
         let created = !dir.try_exists()?;
@@ -233,9 +239,13 @@ impl Package {
         regular_dir(dir)?;
         let layout = Install(dir.clone());
         let lock = layout.lock_file()?;
-        lock.try_lock().context("请关闭 GitFlux 后重试")?;
-        ensure!(!dir.join(JOURNAL).try_exists()?, "请先完成上次更新");
-        let work = tempfile::tempdir_in(dir).context("安装目录不可写或空间不足")?;
+        lock.try_lock()
+            .context(i18n::ui().close_gitflux_and_retry)?;
+        ensure!(
+            !dir.join(JOURNAL).try_exists()?,
+            i18n::ui().finish_previous_update_first
+        );
+        let work = tempfile::tempdir_in(dir).context(i18n::ui().installation_unwritable)?;
         let mut zip = tempfile::tempfile_in(work.path())?;
         let mut source = self.file.try_clone()?;
         source.seek(SeekFrom::Start(self.offset))?;
@@ -258,7 +268,10 @@ impl Package {
         for name in ["GitFlux.exe", "current"] {
             changes.replace(&work.path().join(name), &dir.join(name), options.repair)?;
         }
-        ensure!(layout.current()? == VERSION, "无法切换当前版本");
+        ensure!(
+            layout.current()? == VERSION,
+            i18n::ui().cannot_switch_versions
+        );
         step(5);
         shell::shortcuts(
             dir,
@@ -267,7 +280,7 @@ impl Package {
             options.menu,
             &mut changes,
         )?;
-        register(options).context("无法登记当前用户的安装信息")?;
+        register(options).context(i18n::ui().setup_registration_failed)?;
         changes.commit();
         Ok(())
     }
@@ -292,14 +305,15 @@ fn user_lock(name: &str) -> Result<File> {
         .read(true)
         .write(true)
         .open(env::temp_dir().join(name))
-        .context("无法访问 GitFlux 用户锁")
+        .context(i18n::ui().cannot_access_gitflux_user_lock)
 }
 fn setup_lock() -> Result<File> {
     let gate = user_lock("GitFlux-user-setup.lock")?;
-    gate.try_lock().context("另一个安装或卸载程序正在运行")?;
+    gate.try_lock().context(i18n::ui().setup_busy)?;
     Ok(gate)
 }
 pub fn run() -> Result<()> {
+    i18n::set_language(platform::Preferences::load().language);
     let exe = env::current_exe()?;
     let mut f = File::open(&exe)?;
     let mut footer = [0; 8];
@@ -310,13 +324,17 @@ pub fn run() -> Result<()> {
     ensure!(
         !args.iter().any(|a| a == "--purge-user-data")
             || (&footer != FOOTER && args.first().is_some_and(|a| a == "--uninstall")),
-        "清理参数仅适用于静默卸载"
+        i18n::ui().cleanup_arguments_require_silent_uninstall
     );
     if &footer == FOOTER {
         let path = args
             .iter()
             .position(|s| s == "--install-dir")
-            .map(|i| args.get(i + 1).map(PathBuf::from).context("缺少安装位置"))
+            .map(|i| {
+                args.get(i + 1)
+                    .map(PathBuf::from)
+                    .context(i18n::ui().missing_installation_path)
+            })
             .transpose()?;
         return install(f, quiet, path);
     }
@@ -324,11 +342,12 @@ pub fn run() -> Result<()> {
     match args.first().and_then(|s| s.to_str()) {
         Some("--uninstall") => {
             let purge = uninstall::flags(&args[1..])?;
-            let registered = paths::registered()?.context("没有找到已安装的 GitFlux")?;
+            let registered =
+                paths::registered()?.context(i18n::ui().gitflux_installation_missing)?;
             ensure!(
                 paths::same(&layout.0, &registered.dir)
                     && paths::same(&exe, &registered.dir.join("GitFlux.exe")),
-                "此程序不是已登记的安装入口"
+                i18n::ui().unregistered_installer
             );
             drop(f);
             if quiet {

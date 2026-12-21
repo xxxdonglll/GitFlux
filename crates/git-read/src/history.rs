@@ -7,27 +7,30 @@ pub fn resolve_commit(g: &Git, key: &str, c: &Cancel) -> Result<String> {
     let key = key.trim().to_ascii_lowercase();
     ensure!(
         (4..=64).contains(&key.len()) && key.bytes().all(|ch| ch.is_ascii_hexdigit()),
-        "请输入至少 4 位的提交 SHA"
+        i18n::ui().enter_at_least_four_sha_characters
     );
     let data = g.query(&["rev-parse", &format!("--disambiguate={key}")], c, 4 * MB)?;
     let mut ids = std::str::from_utf8(&data)?.lines();
-    let id = ids.next().context("未找到对应的 Git 对象")?;
-    ensure!(ids.next().is_none(), "短 SHA 对应多个对象，请输入更多位");
+    let id = ids.next().context(i18n::ui().git_object_not_found)?;
+    ensure!(
+        ids.next().is_none(),
+        i18n::ui().ambiguous_sha_enter_more_characters
+    );
     ensure!(
         matches!(id.len(), 40 | 64)
             && id.starts_with(&key)
             && id.bytes().all(|ch| ch.is_ascii_hexdigit()),
-        "提交编号无效"
+        i18n::ui().invalid_commit_identifier
     );
     ensure!(
         g.query(&["cat-file", "-t", id], c, 128)? == b"commit\n",
-        "该 SHA 不属于提交"
+        i18n::ui().sha_does_not_identify_a_commit
     );
     Ok(id.into())
 }
 
 pub fn history(git: &Git, q: &Query, c: &Cancel) -> Result<HistoryPage> {
-    let count = q.limit.clamp(1, 2000);
+    let count = q.limit.clamp(1, git_model::limits::HISTORY_PAGE);
     // With --follow Git must see renames in skipped commits as well.
     let drop = if q.follow { q.skip } else { 0 };
     let skip = format!("--skip={}", q.skip - drop);
@@ -63,7 +66,7 @@ pub fn history(git: &Git, q: &Query, c: &Cancel) -> Result<HistoryPage> {
         if q.follow {
             ensure!(
                 q.path.as_deref().is_some_and(|p| !p.is_empty()) && !q.revision.is_empty(),
-                "跟随重命名需要指定一个起点和文件"
+                i18n::ui().follow_rename_requirements
             );
             args.extend([
                 "--follow",
@@ -116,12 +119,12 @@ pub fn history(git: &Git, q: &Query, c: &Cancel) -> Result<HistoryPage> {
     let mut commits = Vec::with_capacity(count + 1);
     let mut n = 0;
     while let Some(marker) = fields.next() {
-        ensure!(marker.is_empty(), "无法识别历史记录分隔符");
-        let mut next = || fields.next().context("提交记录不完整");
+        ensure!(marker.is_empty(), i18n::ui().unknown_history_delimiter);
+        let mut next = || fields.next().context(i18n::ui().incomplete_commit_record);
         let oid = std::str::from_utf8(next()?)?;
         ensure!(
             matches!(oid.len(), 40 | 64) && oid.bytes().all(|ch| ch.is_ascii_hexdigit()),
-            "无效提交编号"
+            i18n::ui().invalid_commit_hash
         );
         let mut field = || next().map(|s| String::from_utf8_lossy(s));
         let parents = field()?;
@@ -134,9 +137,13 @@ pub fn history(git: &Git, q: &Query, c: &Cancel) -> Result<HistoryPage> {
         while q.follow && fields.peek().is_some_and(|v| !v.is_empty()) {
             let code = std::str::from_utf8(fields.next().unwrap())?.trim_start();
             if code.starts_with(['R', 'C']) {
-                fields.next().context("缺少原始文件名")?;
+                fields
+                    .next()
+                    .context(i18n::ui().original_filename_missing)?;
             }
-            let name = fields.next().context("缺少历史文件名")?;
+            let name = fields
+                .next()
+                .context(i18n::ui().historical_filename_missing)?;
             path = Some(std::str::from_utf8(name)?.to_owned());
         }
         n += 1;

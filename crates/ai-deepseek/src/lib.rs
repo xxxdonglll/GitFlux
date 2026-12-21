@@ -11,19 +11,18 @@ pub struct DeepSeek {
     key: Secret,
     profile: Profile,
 }
-const INVALID: &str = "DeepSeek 返回内容无效或不完整，已丢弃";
-const NETWORK: &str = "无法连接 DeepSeek，请检查网络或代理";
+
 fn validate_status(status: u16, retry: Option<u64>) -> Result<()> {
     match status {
         200 => Ok(()),
-        401 | 403 => bail!("DeepSeek 授权失败，请检查 API Key"),
-        402 => bail!("DeepSeek 余额不足，请检查账户余额"),
+        401 | 403 => bail!(i18n::ui().deepseek_auth_failed),
+        402 => bail!(i18n::ui().insufficient_deepseek_balance),
         429 => match retry {
-            Some(n) => bail!("DeepSeek 请求受限，请在 {n} 秒后重试"),
-            None => bail!("DeepSeek 请求受限，请稍后再试"),
+            Some(n) => bail!(i18n::fmt!(deepseek_rate_limit_retry_in_seconds, n)),
+            None => bail!(i18n::ui().deepseek_rate_limit_retry_later),
         },
-        500..=599 => bail!("DeepSeek 服务暂时不可用，请稍后再试"),
-        _ => bail!("DeepSeek 请求失败（HTTP {status}）"),
+        500..=599 => bail!(i18n::ui().deepseek_unavailable_retry_later),
+        _ => bail!(i18n::fmt!(deepseek_request_failed_http, status)),
     }
 }
 impl DeepSeek {
@@ -43,17 +42,17 @@ impl DeepSeek {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .context("无法启动 AI 任务")?;
+            .context(i18n::ui().cannot_start_ai_task)?;
         let result = rt.block_on(async {
             let work = async {
                 let client = Client::builder()
                     .https_only(true)
                     .redirect(Policy::none())
-                    .connect_timeout(Duration::from_secs(10))
+                    .connect_timeout(ai_core::limits::CONNECT_TIMEOUT)
                     .timeout(Duration::from_secs(timeout))
                     .retry(reqwest::retry::never())
                     .build()
-                    .map_err(|_| anyhow::anyhow!(NETWORK))?;
+                    .map_err(|_| anyhow::anyhow!(i18n::ui().deepseek_network_error))?;
                 let builder = if let Some(req) = request {
                     client
                         .post("https://api.deepseek.com/chat/completions")
@@ -74,10 +73,14 @@ impl DeepSeek {
                 validate_status(res.status().as_u16(), delay)?;
                 let mut buf = Vec::new();
                 while let Some(chunk) = res.chunk().await.map_err(request_error)? {
-                    ensure!(buf.len() + chunk.len() <= 1024 * 1024, "{INVALID}");
+                    ensure!(
+                        buf.len() + chunk.len() <= ai_core::limits::RESPONSE_BYTES,
+                        i18n::ui().invalid_deepseek_response
+                    );
                     buf.extend_from_slice(&chunk);
                 }
-                serde_json::from_slice(&buf).map_err(|_| anyhow::anyhow!(INVALID))
+                serde_json::from_slice(&buf)
+                    .map_err(|_| anyhow::anyhow!(i18n::ui().invalid_deepseek_response))
             };
             let mut task = std::pin::pin!(work);
             loop {
@@ -100,26 +103,28 @@ impl EntitlementProvider for DeepSeek {
 }
 fn request_error(e: reqwest::Error) -> anyhow::Error {
     if e.is_timeout() {
-        anyhow::anyhow!("DeepSeek 请求超时，请稍后重试或降低思考强度")
+        anyhow::anyhow!(i18n::ui().deepseek_timed_out_retry_or_reduce)
     } else {
-        anyhow::anyhow!(NETWORK)
+        anyhow::anyhow!(i18n::ui().deepseek_network_error)
     }
 }
 fn parse(v: &Value) -> Result<Response> {
-    let choices = v["choices"].as_array().context(INVALID)?;
+    let choices = v["choices"]
+        .as_array()
+        .context(i18n::ui().invalid_deepseek_response)?;
     if choices.len() == 1 && choices[0]["finish_reason"] == "length" {
-        bail!("DeepSeek 输出被截断，未应用结果。请降低思考强度或缩小输入范围")
+        bail!(i18n::ui().deepseek_truncated)
     }
     ensure!(
         choices.len() == 1
             && choices[0]["finish_reason"] == "stop"
             && choices[0]["message"]["tool_calls"].is_null(),
-        "{INVALID}"
+        i18n::ui().invalid_deepseek_response
     );
     let json = choices[0]["message"]["content"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .context(INVALID)?
+        .context(i18n::ui().invalid_deepseek_response)?
         .to_string();
     Ok(Response {
         json,

@@ -24,12 +24,15 @@ impl Git {
         ensure!(
             untracked.strip_suffix(&[0]) == Some(path.as_bytes())
                 && self.dir().join(path).symlink_metadata()?.is_file(),
-            "文件已变化或已被跟踪，请刷新后重试"
+            i18n::ui().file_changed_or_tracked_refresh_and_retry
         );
 
         let target = self.dir().join(".gitignore");
         if let Ok(metadata) = target.symlink_metadata() {
-            ensure!(metadata.is_file(), ".gitignore 需要是普通文件");
+            ensure!(
+                metadata.is_file(),
+                i18n::ui().gitignore_must_be_a_regular_file
+            );
         }
         let mut options = OpenOptions::new();
         options.read(true).append(true).create(true);
@@ -43,11 +46,11 @@ impl Git {
         let meta = file.metadata()?;
         ensure!(
             meta.is_file() && meta.len() <= 1024 * 1024,
-            ".gitignore 不是普通文件或超过 1 MiB"
+            i18n::ui().gitignore_must_be_a_regular_file_up
         );
         let mut previous = String::new();
         file.read_to_string(&mut previous)?;
-        ensure!(!previous.contains('\0'), ".gitignore 不是 UTF-8 文本");
+        ensure!(!previous.contains('\0'), i18n::ui().gitignore_must_be_utf_8);
         let nl = if previous.contains("\r\n") {
             "\r\n"
         } else {
@@ -60,6 +63,6 @@ impl Git {
         append.push_str(&line);
         append.push_str(nl);
         file.write_all(append.as_bytes())?;
-        Ok("已追加到 .gitignore，请检查规则后自行暂存".into())
+        Ok(i18n::ui().gitignore_updated.into())
     }
 }

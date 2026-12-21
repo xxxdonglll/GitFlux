@@ -21,7 +21,7 @@ impl crate::Repository {
             conflict.mergeable()
                 && [left, right].iter().all(|id| matches!(id.len(), 40 | 64)
                     && id.as_str().bytes().all(|b| b.is_ascii_hexdigit())),
-            "无法比较冲突版本"
+            i18n::ui().cannot_compare_conflict_versions
         );
         let patch = self.git.query(
             &[
@@ -102,7 +102,7 @@ impl<T: Size> Cache<T> {
         cancel: &Cancel,
         load: impl FnOnce() -> Result<T>,
     ) -> Result<Arc<T>> {
-        ensure!(!cancel.cancelled(), "读取已取消");
+        ensure!(!cancel.cancelled(), i18n::ui().read_canceled);
         let full =
             |oid: &str| matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit());
         if !full(head) || !base.is_none_or(full) {
@@ -125,7 +125,7 @@ impl<T: Size> Cache<T> {
         };
         // Git I/O must never hold the cache lock or block invalidation.
         let value = Arc::new(load()?);
-        ensure!(!cancel.cancelled(), "读取已取消");
+        ensure!(!cancel.cancelled(), i18n::ui().read_canceled);
         let bytes =
             value.bytes() + head.len() + base.map_or(0, str::len) + path.map_or(0, str::len);
         if bytes <= BUDGET {

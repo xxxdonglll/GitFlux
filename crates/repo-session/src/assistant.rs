@@ -6,7 +6,10 @@ use ai_core::ModelProvider;
 use anyhow::{Context, Result, bail, ensure};
 use git_model::Unmerged;
 use std::{collections::BTreeSet, fs, io::Write};
+mod limits;
 mod lookup;
+mod message;
+pub use message::{PendingMessage, append_resolutions, preserve_resolutions};
 mod transaction;
 mod verification;
 pub use verification::Verification;
@@ -15,18 +18,72 @@ struct WriteFile {
     old: String,
     new: String,
     conflict: bool,
+    explanation: String,
 }
 
-const CHANGED: &str = "等待期间仓库、文件或暂存状态已变化，已停止 AI 处理";
 struct Input {
     file: Unmerged,
     disk: String,
     objects: [String; 3],
 }
 struct Round {
-    state: Pull,
+    pull: Option<Pull>,
+    message: Option<PendingMessage>,
     status: Status,
     inputs: Vec<Input>,
+}
+impl Round {
+    fn check_operation(&self, repo: &Repository) -> Result<()> {
+        match &self.pull {
+            Some(pull) => ensure!(&repo.pull_state()? == pull, i18n::ui().ai_snapshot_changed),
+            None => ensure!(!repo.pull_pending(), i18n::ui().ai_snapshot_changed),
+        }
+        ensure!(
+            PendingMessage::capture(repo, &self.status)? == self.message,
+            i18n::ui().ai_snapshot_changed
+        );
+        Ok(())
+    }
+    fn phase(&self) -> (&'static str, &'static str) {
+        match self.status.operation.as_deref() {
+            Some("merge") => (
+                i18n::ui().merge,
+                i18n::output_language().catalog().merge_sides,
+            ),
+            Some("rebase") => (
+                i18n::ui().rebase,
+                i18n::output_language().catalog().rebase_sides,
+            ),
+            Some("cherry-pick") => (
+                i18n::ui().cherry_pick,
+                i18n::output_language().catalog().cherry_pick_sides,
+            ),
+            Some("revert") => (
+                i18n::ui().revert,
+                i18n::output_language().catalog().revert_sides,
+            ),
+            _ if self.pull.is_some() => (
+                i18n::ui().restore_local_changes,
+                i18n::output_language().catalog().restore_sides,
+            ),
+            _ => (
+                i18n::ui().file_conflict,
+                i18n::output_language().catalog().apply_sides,
+            ),
+        }
+    }
+}
+
+/// Keep successfully applied draft notes even if a subsequent step fails.
+pub struct ConflictReport {
+    pub result: Result<String>,
+    pub draft: Vec<String>,
+}
+
+struct SolveSession<'a> {
+    pull: Option<&'a str>,
+    expected: Option<&'a Status>,
+    draft: Vec<String>,
 }
 impl Repository {
     pub fn generate_message(
@@ -40,16 +97,19 @@ impl Repository {
             let _guard = self
                 .lock
                 .lock()
-                .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+                .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
             git_read::verify_commit(&self.git, status)?;
-            ensure!(amend || !status.staged.is_empty(), "没有已暂存的改动");
+            ensure!(
+                amend || !status.staged.is_empty(),
+                i18n::ui().no_staged_changes
+            );
             let patch = self.git.staged_patch(status.head.as_deref(), amend, c)?;
             git_read::verify_commit(&self.git, status)?;
             patch
         };
         let result = ai::summarize(model, &patch, &|| c.cancelled())?;
         git_read::verify_commit(&self.git, status)?;
-        ensure!(!c.cancelled(), "已停止生成");
+        ensure!(!c.cancelled(), i18n::ui().generation_stopped);
         Ok(result)
     }
     pub fn active_pull(&self) -> Option<String> {
@@ -64,23 +124,28 @@ impl Repository {
                 .iter()
                 .all(|m| matches!(m.as_str(), "100644" | "100755"))
                 && file.modes[1] == file.modes[2],
-            "请手工处理文件类型或删除冲突"
+            i18n::ui().manual_type_conflict
         );
         let path = safe_path(self.path(), &file.path)?;
         let meta = path.symlink_metadata()?;
         ensure!(
-            meta.is_file() && meta.len() <= 8 * 1024 * 1024 && !meta.permissions().readonly(),
-            "需手动处理"
+            meta.is_file()
+                && meta.len() <= limits::FILE_BYTES as u64
+                && !meta.permissions().readonly(),
+            i18n::ui().manual_resolution_needed
         );
         let disk = fs::read_to_string(path)?;
-        ensure!(!ai::sensitive(&disk), "敏感或二进制文件");
+        ensure!(!ai::sensitive(&disk), i18n::ui().sensitive_or_binary_file);
         let blobs = self
             .git
             .snapshot_blobs(&file.stages.each_ref().map(String::as_str), c)?;
         let mut blobs = blobs.into_iter();
         let mut take = || -> Result<String> {
-            let data = blobs.next().context(CHANGED)?;
-            ensure!(data.len() <= 8 * 1024 * 1024, "文件超过读取上限");
+            let data = blobs.next().context(i18n::ui().ai_snapshot_changed)?;
+            ensure!(
+                data.len() <= limits::FILE_BYTES,
+                i18n::ui().file_exceeds_read_limit
+            );
             Ok(String::from_utf8(data)?)
         };
         Ok(Input {
@@ -89,40 +154,58 @@ impl Repository {
             objects: [take()?, take()?, take()?],
         })
     }
-    fn round(&self, id: &str, c: &Cancel) -> Result<Round> {
+    fn round(&self, session: &SolveSession<'_>, c: &Cancel) -> Result<Round> {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
-        let state = self.pull_state()?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         let status = self.tracked()?;
         ensure!(
-            !c.cancelled()
-                && state.id == id
-                && status.conflicts > 0
-                && status.conflicts <= 512
-                && Self::staged_keys(&status) == state.staged,
-            "冲突或暂存内容已改变，请手动核对本次拉取"
+            !c.cancelled() && (1..=512).contains(&status.conflicts),
+            i18n::ui().no_conflicts_or_too_many_conflicts
         );
-        if state.phase == Phase::Conflict {
+        if let Some(expected) = session.expected {
             ensure!(
-                status.operation.is_none()
-                    && status.head == state.integrated
-                    && status.branch == state.branch,
-                "恢复目标已改变"
-            );
-        } else {
-            ensure!(
-                state.phase == Phase::Integrate
-                    && state.operation_head.as_deref()
-                        == Some(&self.verify_pull_op(&state, &status)?),
-                "操作目标已改变"
+                expected.head == status.head
+                    && expected.branch == status.branch
+                    && expected.operation == status.operation
+                    && expected.unmerged == status.unmerged
+                    && expected.staged == status.staged
+                    && expected.index_entries == status.index_entries,
+                i18n::ui().ai_snapshot_changed
             );
         }
+        let pull = if let Some(id) = session.pull {
+            let state = self.pull_state()?;
+            ensure!(
+                state.id == id && Self::staged_keys(&status) == state.staged,
+                i18n::ui().conflicts_or_index_changed_check_this_pull
+            );
+            if state.phase == Phase::Conflict {
+                ensure!(
+                    status.operation.is_none()
+                        && status.head == state.integrated
+                        && status.branch == state.branch,
+                    i18n::ui().recovery_target_changed
+                );
+            } else {
+                ensure!(
+                    state.phase == Phase::Integrate
+                        && state.operation_head.as_deref()
+                            == Some(&self.verify_pull_op(&state, &status)?),
+                    i18n::ui().operation_target_changed
+                );
+            }
+            Some(state)
+        } else {
+            ensure!(!self.pull_pending(), i18n::ui().ai_snapshot_changed);
+            None
+        };
+        let message = PendingMessage::capture(self, &status)?;
         let mut inputs = vec![];
         let mut budget = 0;
         let mut ignored = BTreeSet::new();
-        for chunk in status.unmerged.chunks(32) {
+        for chunk in status.unmerged.chunks(limits::BATCH_FILES) {
             ignored.extend(lookup::ignored(
                 self,
                 &chunk.iter().map(|u| u.path.as_str()).collect::<Vec<_>>(),
@@ -134,16 +217,20 @@ impl Repository {
                 continue;
             }
             if c.cancelled() {
-                bail!("AI 处理已停止")
+                bail!(i18n::ui().ai_processing_stopped)
             }
             if let Ok(data) = self.conflict_input(f, c) {
                 budget += data.disk.len() + data.objects.iter().map(String::len).sum::<usize>();
-                ensure!(budget <= 64 * 1024 * 1024, "冲突输入过大，请手动处理");
+                ensure!(
+                    budget <= limits::INPUT_BYTES,
+                    i18n::ui().conflict_input_too_large_resolve_manually
+                );
                 inputs.push(data);
             }
         }
         Ok(Round {
-            state,
+            pull,
+            message,
             status,
             inputs,
         })
@@ -157,25 +244,28 @@ impl Repository {
         writes: &[WriteFile],
         library: &lookup::Library<'_>,
         notes: &[String],
+        draft: &mut Vec<String>,
         c: &Cancel,
     ) -> Result<(bool, String)> {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
+        round.check_operation(self)?;
         ensure!(
-            self.pull_state()? == round.state && self.tracked()? == round.status,
-            "{CHANGED}"
+            self.tracked()? == round.status,
+            i18n::ui().ai_snapshot_changed
         );
         for f in &round.inputs {
-            ensure!(self.disk_matches(f)?, "{CHANGED}")
+            ensure!(self.disk_matches(f)?, i18n::ui().ai_snapshot_changed)
         }
-        if !round.state.restoring() {
+        if let Some(state) = &round.pull
+            && !state.restoring()
+        {
             ensure!(
-                Some(self.verify_pull_op(&round.state, &round.status)?)
-                    == round.state.operation_head,
-                "{CHANGED}"
-            )
+                Some(self.verify_pull_op(state, &round.status)?) == state.operation_head,
+                i18n::ui().ai_snapshot_changed
+            );
         }
         let summary = format!(
             "{} · {}",
@@ -184,41 +274,72 @@ impl Repository {
                 .map(|f| if f.conflict {
                     f.name.clone()
                 } else {
-                    format!("关联修复 {}", f.name)
+                    i18n::fmt!(related_fix, f.name)
                 })
                 .collect::<Vec<_>>()
                 .join("、"),
             notes.join(" · ")
         );
-        ensure!(!writes.is_empty(), "没有可安全自动解决的冲突。{summary}");
+        ensure!(!writes.is_empty(), i18n::fmt!(no_safe_resolutions, summary));
         let current = transaction::apply(self, round, writes, library, c)?;
-        let mut state = round.state.clone();
+        let entries: Vec<_> = writes
+            .iter()
+            .map(|w| {
+                format!(
+                    "- {}{}{}",
+                    w.name,
+                    i18n::output_language().catalog().ai_output_space,
+                    w.explanation
+                )
+            })
+            .collect();
+        if let Some(message) = &round.message {
+            if let Err(e) = message.append(self, &current, &entries) {
+                draft.extend(entries);
+                bail!(i18n::fmt!(conflict_message_failed, e));
+            }
+        } else {
+            draft.extend(entries);
+        }
+        let Some(mut state) = round.pull.clone() else {
+            let next = if current.conflicts > 0 {
+                i18n::fmt!(remaining_conflicts, current.conflicts)
+            } else if current.operation.is_some() {
+                i18n::ui().continue_after_resolution.to_owned()
+            } else {
+                i18n::ui().review_changes_and_commit_manually.to_owned()
+            };
+            return Ok((false, i18n::fmt!(resolution_staged, summary, next)));
+        };
         state.staged = Self::staged_keys(&current);
         ensure!(
             current.conflicts == 0,
-            "已处理 {summary}。请手动处理剩余冲突"
+            i18n::fmt!(partial_resolution, summary)
         );
         ensure!(
             !c.cancelled() && current == self.tracked()? && self.pull_state()? == state,
-            "{CHANGED}"
+            i18n::ui().ai_snapshot_changed
         );
         let msg = if state.restoring() {
             self.restore_staging(&mut state)?
         } else {
             ensure!(
                 Some(self.verify_pull_op(&state, &current)?) == state.operation_head,
-                "{CHANGED}"
+                i18n::ui().ai_snapshot_changed
             );
-            ensure!(!c.cancelled(), "AI 处理已停止");
+            ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
             ensure!(
                 !state.rebase || !current.staged.is_empty(),
-                "本次变基将生成空提交，请手动核对后继续或跳过"
+                i18n::ui().rebase_would_create_an_empty_commit_review
             );
             let result = self.git.advance_pull(&Action::Continue(
-                current.operation.clone().context(CHANGED)?,
+                current
+                    .operation
+                    .clone()
+                    .context(i18n::ui().ai_snapshot_changed)?,
             ));
             if c.cancelled() && self.tracked()?.conflicts == 0 {
-                bail!("已停止。Git 已结束本轮操作，可核对后继续恢复")
+                bail!(i18n::ui().recovery_paused)
             }
             match self.after_git(&mut state, result) {
                 Ok(m) => m,
@@ -245,26 +366,63 @@ impl Repository {
         progress: impl Fn(String),
         checks: &Verification,
     ) -> Result<String> {
+        self.solve_rounds(
+            &mut SolveSession {
+                pull: Some(id),
+                expected: None,
+                draft: vec![],
+            },
+            model,
+            c,
+            progress,
+            checks,
+        )
+    }
+
+    pub fn solve_conflicts(
+        &self,
+        expected: &Status,
+        pull: Option<&str>,
+        model: &dyn ModelProvider,
+        c: &Cancel,
+        progress: impl Fn(String),
+        checks: &Verification,
+    ) -> ConflictReport {
+        let mut session = SolveSession {
+            pull,
+            expected: Some(expected),
+            draft: vec![],
+        };
+        let result = self.solve_rounds(&mut session, model, c, progress, checks);
+        ConflictReport {
+            result,
+            draft: session.draft,
+        }
+    }
+
+    fn solve_rounds(
+        &self,
+        session: &mut SolveSession<'_>,
+        model: &dyn ModelProvider,
+        c: &Cancel,
+        progress: impl Fn(String),
+        checks: &Verification,
+    ) -> Result<String> {
         let mut history = vec![];
         let mut steps = BTreeSet::new();
         let mut usage = ai::Usage::default();
         let started = std::time::Instant::now();
-        for _ in 0..32 {
-            let round = self.round(id, c)?;
-            let phase = if round.state.restoring() {
-                "恢复本地修改"
-            } else if round.state.rebase {
-                "变基"
-            } else {
-                "合并"
-            };
+        for _ in 0..limits::MAX_ROUNDS {
+            let round = self.round(session, c)?;
+            session.expected = None;
+            let (phase, sides) = round.phase();
             ensure!(
                 steps.insert((
                     phase,
-                    round.state.operation_head.clone(),
+                    round.pull.as_ref().and_then(|p| p.operation_head.clone()),
                     round.status.head.clone()
                 )),
-                "冲突处理没有进展，已停止"
+                i18n::ui().no_progress_resolving_conflicts_stopped
             );
             let report = |s: String| progress(format!("{phase} · {s}"));
             let mut library = lookup::Library::new(self, &round, c);
@@ -273,13 +431,7 @@ impl Repository {
                 .iter()
                 .map(|input| ai::ConflictText {
                     path: &input.file.path,
-                    sides: if round.state.restoring() {
-                        "left 是已整合的提交，right 是未提交的本地修改"
-                    } else if round.state.rebase {
-                        "left 是当前变基基线，right 是正在重放的本地提交"
-                    } else {
-                        "left 是本地提交，right 是远端提交"
-                    },
+                    sides,
                     current: &input.disk,
                     stages: input.objects.each_ref().map(String::as_str),
                 })
@@ -292,13 +444,19 @@ impl Repository {
             };
             let mut plan = solver.solve(&files, |q| library.query(q))?;
             let mut writes = library.repairs(&plan.edits)?;
-            for (input, result) in round.inputs.iter().zip(plan.resolved) {
+            for ((input, result), explanation) in round
+                .inputs
+                .iter()
+                .zip(plan.resolved)
+                .zip(plan.explanations)
+            {
                 if let Some(new) = result {
                     writes.push(WriteFile {
                         name: input.file.path.clone(),
                         old: input.disk.clone(),
                         new,
                         conflict: true,
+                        explanation,
                     });
                 }
             }
@@ -308,34 +466,42 @@ impl Repository {
                     .iter()
                     .any(|input| input.file.path == file.path)
                 {
-                    plan.notes.push(format!(
-                        "{} 需手动处理（敏感、忽略、过大或特殊类型）",
-                        file.path
-                    ));
+                    plan.notes
+                        .push(i18n::fmt!(manual_review_required, file.path));
                 }
             }
-            report("核对修改范围和文件内容…".into());
+            report(i18n::ui().checking_scope_and_file_contents.into());
             if !writes.is_empty() {
                 ensure!(
                     !plan.require_test || checks.checker.is_some(),
-                    "本次可能改变单位或关键行为，需要项目验证。请在设置中授权本仓库的验证程序，或手动核对冲突"
+                    i18n::ui().project_validation_required
                 );
                 let result = checks.run(self, &round, &writes, plan.verify, c, &report)?;
                 plan.notes.push(result);
             }
-            let (more, summary) = self.apply_round(&round, &writes, &library, &plan.notes, c)?;
+            let (more, summary) = self.apply_round(
+                &round,
+                &writes,
+                &library,
+                &plan.notes,
+                &mut session.draft,
+                c,
+            )?;
             history.push(format!("{phase} · {summary}"));
             if !more {
                 let metering = if usage.metered == usage.requests {
                     format!("{} tokens", usage.tokens)
                 } else {
-                    format!(
-                        "已计量 {}/{} 次，共 {} tokens",
-                        usage.metered, usage.requests, usage.tokens
+                    i18n::fmt!(
+                        metered_requests_tokens,
+                        usage.metered,
+                        usage.requests,
+                        usage.tokens
                     )
                 };
-                history.push(format!(
-                    "{} 次请求 · {} KiB · {metering} · {:.1} 秒",
+                history.push(i18n::fmt!(
+                    requests_ki_b_s,
+                    metering,
                     usage.requests,
                     usage.bytes.div_ceil(1024),
                     started.elapsed().as_secs_f32()
@@ -343,6 +509,6 @@ impl Repository {
                 return Ok(history.join("\n"));
             }
         }
-        bail!("本次自动解决达到 32 轮，现场已保留")
+        bail!(i18n::fmt!(conflict_round_limit, limits::MAX_ROUNDS))
     }
 }

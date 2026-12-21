@@ -19,10 +19,11 @@ fn hunk_range(text: &str) -> Option<(usize, usize)> {
     Some((start, count))
 }
 impl PatchInfo {
+    pub const MAX_LINES: usize = 30_000;
     pub fn inspect(source: &str) -> Self {
         let mut info = Self::default();
         for (i, line) in source.lines().enumerate() {
-            if i == 30_000 {
+            if i == Self::MAX_LINES {
                 info.too_long = true;
                 break;
             }
@@ -101,7 +102,10 @@ mod tests {
     fn binary_oversize_and_mode_changes_do_not_enable_partial_writes() {
         let binary = PatchInfo::inspect("Binary files a/foo and b/foo differ\n");
         assert!(binary.binary && !binary.can_patch());
-        let large = PatchInfo::inspect(&format!("@@ -1 +1 @@\n{}", "+more\n".repeat(30000)));
+        let large = PatchInfo::inspect(&format!(
+            "@@ -1 +1 @@\n{}",
+            "+more\n".repeat(PatchInfo::MAX_LINES)
+        ));
         assert!(large.too_long && !large.can_patch());
         let mode = PatchInfo::inspect("old mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-A\n+B\n");
         assert!(mode.mode_change && !mode.can_patch());

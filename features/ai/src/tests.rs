@@ -65,6 +65,26 @@ fn prevents_sensitive_inputs_and_partial_patch_outputs() {
     );
 }
 #[test]
+fn output_language_is_captured_for_each_chunk_and_final_summary() {
+    struct Recorder(i18n::Language, AtomicUsize);
+    impl ModelProvider for Recorder {
+        fn generate(&self, req: Request<'_>, _: &Stop<'_>) -> Result<Response> {
+            assert_eq!(req.instruction, self.0.catalog().ai_output_draft);
+            self.1.fetch_add(1, Ordering::Relaxed);
+            Ok(Response {
+                json: r#"{"title":"Title","body":""}"#.into(),
+                tokens: None,
+            })
+        }
+    }
+    let patch = format!("diff --git a/a b/a\n{}", "+change\n".repeat(10000));
+    for language in i18n::Language::ALL {
+        let model = Recorder(language, AtomicUsize::new(0));
+        i18n::with_output(language, || summarize(&model, patch.as_bytes(), &|| false)).unwrap();
+        assert_eq!(model.1.load(Ordering::Relaxed), 3);
+    }
+}
+#[test]
 fn bounded_multi_request_summary() {
     struct Counter(AtomicUsize);
     impl ModelProvider for Counter {

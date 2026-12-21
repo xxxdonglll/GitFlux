@@ -18,7 +18,7 @@ pub struct Progress {
 impl Default for Progress {
     fn default() -> Self {
         Self {
-            stage: "正在连接远端",
+            stage: i18n::ui().connecting_to_remote,
             percent: None,
             cancellable: true,
             cancelled: false,
@@ -43,7 +43,7 @@ impl Transfer {
     }
     pub(crate) fn begin(&self, stage: &'static str) -> Result<()> {
         let mut state = self.0.lock().unwrap();
-        ensure!(!state.cancelled, "已取消传输");
+        ensure!(!state.cancelled, i18n::ui().transfer_canceled);
         state.stage = stage;
         state.percent = None;
         Ok(())
@@ -51,8 +51,8 @@ impl Transfer {
     // Cancellation is safe until Git starts changing the working tree.
     pub(crate) fn integrating(&self) -> Result<()> {
         let mut state = self.0.lock().unwrap();
-        ensure!(!state.cancelled, "已停止拉取，尚未合并本地分支");
-        state.stage = "正在更新工作区";
+        ensure!(!state.cancelled, i18n::ui().pull_stopped_before_merge);
+        state.stage = i18n::ui().updating_working_tree;
         state.percent = None;
         state.cancellable = false;
         Ok(())
@@ -64,14 +64,14 @@ impl Transfer {
             .strip_prefix("remote: ")
             .unwrap_or(line.trim_start());
         for (label, stage) in [
-            ("Enumerating objects:", "枚举对象"),
-            ("Counting objects:", "统计对象"),
-            ("Compressing objects:", "压缩对象"),
-            ("Writing objects:", "发送对象"),
-            ("Receiving objects:", "接收对象"),
-            ("Resolving deltas:", "解析差异"),
-            ("Updating files:", "更新文件"),
-            ("Checking out files:", "检出文件"),
+            ("Enumerating objects:", i18n::ui().enumerating_objects),
+            ("Counting objects:", i18n::ui().counting_objects),
+            ("Compressing objects:", i18n::ui().compressing_objects),
+            ("Writing objects:", i18n::ui().sending_objects),
+            ("Receiving objects:", i18n::ui().receiving_objects),
+            ("Resolving deltas:", i18n::ui().resolving_deltas),
+            ("Updating files:", i18n::ui().updating_files),
+            ("Checking out files:", i18n::ui().checking_out_files),
         ] {
             if let Some(tail) = progress.strip_prefix(label) {
                 let percent = tail
@@ -95,18 +95,18 @@ impl Transfer {
             "remote rejected",
             "would clobber",
         ]) {
-            Some("远端拒绝更新。请先获取并核对分叉、权限和目标引用，本地提交已保留")
+            Some(i18n::ui().push_rejected)
         } else if has(&[
             "host key verification failed",
             "remote host identification has changed",
         ]) {
-            Some("SSH 主机验证失败。请在系统 SSH 中核对主机指纹")
+            Some(i18n::ui().ssh_host_verification_failed)
         } else if has(&[
             "publickey",
             "permission denied (",
             "no supported authentication",
         ]) {
-            Some("SSH 认证失败。请检查系统 SSH 密钥、代理和仓库权限")
+            Some(i18n::ui().ssh_auth_failed)
         } else if has(&[
             "authentication failed",
             "could not read username",
@@ -118,9 +118,9 @@ impl Transfer {
             "permission denied",
             "authentication required",
         ]) {
-            Some("认证或授权失败。请在系统 Git 凭据管理器中重新登录并核对仓库权限")
+            Some(i18n::ui().git_auth_failed)
         } else if has(&["certificate", "ssl problem", "tls handshake"]) {
-            Some("证书验证失败。请检查系统信任设置和服务器证书")
+            Some(i18n::ui().certificate_error)
         } else if has(&[
             "could not resolve",
             "unable to access",
@@ -131,13 +131,13 @@ impl Transfer {
             "could not connect",
             "rpc failed",
         ]) {
-            Some("网络连接失败或中断。请检查地址、网络和代理")
+            Some(i18n::ui().network_error_check_url_network_and_proxy)
         } else if has(&[
             "does not appear to be a git repository",
             "repository not found",
             "couldn't find remote ref",
         ]) {
-            Some("找不到远端仓库或引用，请检查地址、目标分支和权限")
+            Some(i18n::ui().remote_repository_or_ref_missing_check_url)
         } else {
             None
         }
@@ -189,7 +189,7 @@ impl Git {
             .stderr(Stdio::piped());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = super::launch::spawn(&mut command, "无法启动 Git 传输")?;
+        let mut child = super::launch::spawn(&mut command, i18n::ui().cannot_start_git_transfer)?;
         #[cfg(windows)]
         let job = job::Group::attach(&child);
         let stdout = child.stdout.take().unwrap();
@@ -224,25 +224,22 @@ impl Git {
                 let _ = child.kill();
                 let _ = child.wait();
                 if args[0] == "clone" {
-                    bail!("已取消克隆。目标目录可能留有未完成的文件，请检查后再试")
+                    bail!(i18n::ui().clone_canceled)
                 }
-                bail!("已取消传输，请核对仓库状态")
+                bail!(i18n::ui().transfer_canceled_check_repository_status)
             }
             wait_for_read(&child)?;
         };
         let diag = errors
             .join()
-            .map_err(|_| anyhow::anyhow!("无法读取传输状态"))??;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_transfer_status))??;
         let data = output
             .join()
-            .map_err(|_| anyhow::anyhow!("无法读取传输结果"))??;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_transfer_result))??;
         if !status.success() {
-            bail!(
-                "{}",
-                diag.unwrap_or("Git 传输失败。请检查远端、凭据和仓库状态")
-            )
+            bail!("{}", diag.unwrap_or(i18n::ui().transfer_failed))
         }
-        ensure!(data.len() <= 4096, "远端引用结果过长");
+        ensure!(data.len() <= 4096, i18n::ui().remote_ref_result_too_long);
         Ok(data)
     }
 }

@@ -31,7 +31,7 @@ impl Git {
             let mut text = self.text(&args)?;
             ensure!(
                 text.pop() == Some('\0') && !text.contains(['\0', '\n', '\r']),
-                "Git 身份包含特殊字符，请在 Git 配置中检查"
+                i18n::ui().identity_special_characters
             );
             Ok(text)
         };
@@ -46,17 +46,17 @@ impl Git {
                 field.len() <= 512
                     && !field.chars().any(char::is_control)
                     && !field.contains(['<', '>']),
-                "请检查姓名和邮箱，不要包含换行、尖括号或控制字符"
+                i18n::ui().name_and_email_cannot_contain_line_breaks
             );
         }
         ensure!(
             new.email.is_empty()
                 || (new.email.contains('@') && !new.email.chars().any(char::is_whitespace)),
-            "请输入有效邮箱"
+            i18n::ui().enter_a_valid_email
         );
         ensure!(
             &self.identity(Some(scope))? == old,
-            "Git 身份设置已在外部修改，请重新打开选项"
+            i18n::ui().identity_changed
         );
         let set = |key: &str, value: &str| -> Result<()> {
             if value.is_empty() {
@@ -74,13 +74,14 @@ impl Git {
             && let Err(e) = set("user.email", &new.email)
         {
             if name_changed && self.identity(Some(scope))?.name == new.name {
-                set("user.name", &old.name).context("邮箱保存失败且无法还原姓名，请检查配置")?;
+                set("user.name", &old.name)
+                    .context(i18n::ui().could_not_save_email_or_restore_name)?;
             }
             return Err(e);
         }
         ensure!(
             self.identity(Some(scope))? == *new,
-            "配置写入后结果不匹配，请重新核对 Git 配置"
+            i18n::ui().identity_mismatch
         );
         Ok(())
     }

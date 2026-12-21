@@ -48,8 +48,8 @@ impl FilePathAction {
     pub(super) fn entry(&self) -> Option<(&'static str, SharedString)> {
         match self {
             Self::Hidden => None,
-            Self::Copy => Some(("path", "复制文件路径".into())),
-            Self::Reveal { .. } => Some(("reveal-file", "打开文件位置".into())),
+            Self::Copy => Some(("path", i18n::ui().copy_file_path.into())),
+            Self::Reveal { .. } => Some(("reveal-file", i18n::ui().open_file_location.into())),
         }
     }
 }
@@ -165,9 +165,9 @@ impl FileMenu {
         let mut at = if self.folder.is_some() { 2 } else { 1 };
         if let Some(uncheck) = self.uncheck {
             let name = if uncheck {
-                "取消勾选"
+                i18n::ui().uncheck
             } else {
-                "勾选文件"
+                i18n::ui().check_file
             };
             let entry = ("check-files", label(name, self.files.len()));
             if entries.first().is_some_and(|e| e.0 == "stage") {
@@ -178,15 +178,18 @@ impl FileMenu {
         }
         if self.discard > 0 {
             let name = if self.folder.is_some() {
-                "丢弃目录改动"
+                i18n::ui().discard_folder_changes
             } else {
-                "丢弃改动"
+                i18n::ui().discard_edits
             };
             entries.insert(at, ("discard-files", label(name, self.discard)));
             at += 1;
         }
         if self.delete > 0 {
-            entries.insert(at, ("delete-files", label("删除文件", self.delete)));
+            entries.insert(
+                at,
+                ("delete-files", label(i18n::ui().delete_file, self.delete)),
+            );
         }
     }
 
@@ -216,7 +219,7 @@ impl FileMenu {
         self.files.retain(|f| action.accepts(f));
         let expected = s.status.clone();
         s.busy = true;
-        s.info("正在核对文件…");
+        s.info(i18n::ui().checking_files);
         engine::worker(
             cx,
             move || repo.prepare_worktree(action, self.files, expected, self.opened),
@@ -245,19 +248,19 @@ impl Desktop {
         let count = plan.files().len();
         let (title, mut prompt) = match plan.action() {
             DeleteUntracked => (
-                "删除文件",
-                format!("将从磁盘删除 {count} 个未跟踪文件。Git 无法恢复这些文件。"),
+                i18n::ui().delete_file,
+                i18n::fmt!(delete_untracked_warning, count),
             ),
             Discard => (
-                "丢弃改动",
-                format!("将丢弃 {count} 个文件的未暂存改动，保留已暂存内容。此操作无法撤销。"),
+                i18n::ui().discard_edits,
+                i18n::fmt!(discard_files_warning, count),
             ),
         };
         if let Some(dir) = folder {
-            let _ = write!(prompt, "\n目录 {dir}/（含子目录）");
+            let _ = write!(prompt, "{}", i18n::fmt!(folder_including_subfolders, dir));
         }
         if hidden > 0 {
-            let _ = write!(prompt, "\n其中 {hidden} 个文件因折叠或筛选未显示。");
+            let _ = write!(prompt, "{}", i18n::fmt!(hidden_files_notice, hidden));
         }
         prompt.push('\n');
         for file in plan.files() {
@@ -274,7 +277,7 @@ impl Desktop {
             return;
         }
         self.busy = true;
-        self.info("正在处理文件…");
+        self.info(i18n::ui().processing_files);
         engine::worker(
             cx,
             move || repo.execute_worktree(&plan),

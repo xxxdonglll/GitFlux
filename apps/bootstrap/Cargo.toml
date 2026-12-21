@@ -9,5 +9,6 @@ license.workspace = true
 embed-resource = "3"
 
 [dependencies]
+i18n.workspace = true
 anyhow.workspace = true
 update-windows.workspace = true

@@ -75,7 +75,7 @@ impl Desktop {
         }
         let id = input.value();
         if self.error {
-            self.info("就绪");
+            self.info(i18n::ui().ready);
         }
         self.navigate(id.as_ref(), None, cx);
     }

@@ -13,15 +13,13 @@ pub fn profile_lease() -> Result<File> {
     let guard = user_lock("GitFlux-user-profile.lock")?;
     guard
         .try_lock_shared()
-        .context("正在清理 GitFlux 个人数据，请稍后启动")?;
+        .context(i18n::ui().cleaning_gitflux_profile_start_later)?;
     Ok(guard)
 }
 
 pub(super) fn exclusive() -> Result<File> {
     let guard = user_lock("GitFlux-user-profile.lock")?;
-    guard
-        .try_lock()
-        .context("个人配置正在使用，请关闭 GitFlux 和便携版后重试")?;
+    guard.try_lock().context(i18n::ui().profile_busy)?;
     Ok(guard)
 }
 
@@ -51,13 +49,11 @@ pub(super) fn ordinary_file(path: &Path) -> Result<bool> {
     };
     ensure!(
         meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-        "文件类型异常，已停止清理 {}",
-        path.display()
+        i18n::fmt!(cleanup_file_type, path.display())
     );
     ensure!(
         !meta.permissions().readonly(),
-        "文件只读，请检查权限后重试 {}",
-        path.display()
+        i18n::fmt!(read_only_file_check_permissions, path.display())
     );
     Ok(true)
 }
@@ -69,13 +65,13 @@ pub(super) fn check_ancestors(dir: &Path) -> Result<()> {
             && !dir
                 .components()
                 .any(|c| matches!(c, std::path::Component::ParentDir)),
-        "无法确认数据目录，已停止清理"
+        i18n::ui().cannot_verify_data_folder_cleanup_stopped
     );
     for path in dir.ancestors().filter(|p| p.parent().is_some()) {
         if !path.try_exists()? {
             continue;
         }
-        regular_dir(path).context("请检查目录是否包含链接或目录联接")?;
+        regular_dir(path).context(i18n::ui().check_for_links_and_junctions)?;
     }
     Ok(())
 }
@@ -103,9 +99,7 @@ impl Data {
                         .share_mode(FILE_SHARE_DELETE)
                         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                         .open(&path)
-                        .with_context(|| {
-                            format!("无法清理 {}，请关闭占用文件的程序后重试", path.display())
-                        })?;
+                        .with_context(|| i18n::fmt!(cleanup_failed, path.display()))?;
                     files.push((path, guard));
                 }
             }
@@ -114,7 +108,7 @@ impl Data {
     }
 
     pub(super) fn clear(self, remove_key: impl FnOnce() -> Result<()>) -> Result<()> {
-        remove_key().context("未能删除 AI 密钥，请检查 Windows 凭据管理器后重试")?;
+        remove_key().context(i18n::ui().key_cleanup_failed)?;
         for (path, guard) in self.files {
             // Delete the checked file by handle, not whatever later occupies its name.
             use std::os::windows::io::AsRawHandle;
@@ -133,10 +127,7 @@ impl Data {
             } == 0
             {
                 return Err(std::io::Error::last_os_error()).with_context(|| {
-                    format!(
-                        "AI 密钥已清理，个人配置未全部清理，请重试 {}",
-                        path.display()
-                    )
+                    i18n::fmt!(ai_key_removed_retry_profile_cleanup, path.display())
                 });
             }
         }

@@ -4,12 +4,16 @@ pub const MIN: [f32; 2] = [820., 480.];
 pub const FILE_ROW: f32 = 30.;
 pub const LOG_FILTERS: f32 = 48.;
 pub const LOG_COLUMNS: f32 = 28.;
+pub const SETTINGS_NAV: f32 = 186.;
+pub const SETTINGS_HEIGHT: f32 = 546.;
 pub const TITLE: f32 = 38.;
 pub const TOOLBAR: f32 = 54.;
 pub const HEADER: f32 = TITLE + TOOLBAR;
 pub const RESERVED: f32 = HEADER + 259.;
 pub const MENU_START: f32 = 100.;
-pub const MENU_WIDTH: f32 = 44.;
+pub fn menu_width() -> f32 {
+    i18n::ui().menu_width
+}
 pub const DEFAULT: [f32; 3] = [210., 330., 350.];
 
 /// Allow for resize borders and desktop margins. Input is the

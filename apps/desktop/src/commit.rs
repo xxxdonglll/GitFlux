@@ -23,11 +23,11 @@ impl Desktop {
             return;
         }
         let (Some(head), Some(repo)) = (self.status.head.clone(), self.repo.clone()) else {
-            self.fail("当前分支还没有可修改的提交");
+            self.fail(i18n::ui().no_commit_to_amend_on_this_branch);
             return;
         };
         if self.status.operation.is_some() || self.status.conflicts != 0 {
-            self.fail("请先完成当前操作并解决冲突");
+            self.fail(i18n::ui().finish_pending_operation);
             return;
         }
         self.amend = Some(Amend {
@@ -75,7 +75,7 @@ impl Desktop {
     pub fn can_commit(&self) -> bool {
         self.page == Page::Files
             && self.ai.pull.is_none()
-            && !self.busy
+            && !self.global_busy()
             && !self.browser.pending
             && self.status.conflicts == 0
             && self.status.operation.is_none()
@@ -83,13 +83,17 @@ impl Desktop {
     }
 
     pub fn submit_commit(&mut self, cx: &mut Context<Self>) {
-        if !self.can_commit() || self.form.is_some() || self.draft.read(cx).is_composing() {
+        if self.busy
+            || !self.can_commit()
+            || self.form.is_some()
+            || self.draft.read(cx).is_composing()
+        {
             return;
         }
         cx.notify();
         let message = self.draft.read(cx).value().to_string();
         if message.trim().is_empty() {
-            self.fail("请输入提交说明");
+            self.fail(i18n::ui().enter_a_commit_message);
             return;
         }
         let mut warnings = Vec::new();
@@ -98,21 +102,15 @@ impl Desktop {
                 || amend.branch != self.status.branch
                 || self.status.operation.is_some()
             {
-                self.fail("提交目标已改变。请先取消勾选，再重新确认要修改的提交。");
+                self.fail(i18n::ui().amend_target_changed);
                 return;
             }
-            warnings.push(format!(
-                "将改写 {} 的最后一次提交 {}。",
-                amend.branch,
-                &amend.head[..8]
-            ));
+            warnings.push(i18n::fmt!(amend_warning, amend.branch, &amend.head[..8]));
         }
         let total = self.status.staged.len();
         let hidden = total.saturating_sub(self.browser.list.visible.staged);
         if hidden > 0 {
-            warnings.push(format!(
-                "有 {hidden} 个已暂存文件未显示。将提交全部 {total} 个已暂存文件。"
-            ));
+            warnings.push(i18n::fmt!(hidden_staged_warning, hidden, total));
         }
         let op = Op::Commit {
             message,
@@ -122,8 +120,8 @@ impl Desktop {
         if warnings.is_empty() {
             self.run(op, cx);
         } else {
-            warnings.push("确认继续？".into());
-            self.ask("确认提交", warnings.join("\n"), op);
+            warnings.push(i18n::ui().continue_label.into());
+            self.ask(i18n::ui().confirm_commit, warnings.join("\n"), op);
         }
     }
 }

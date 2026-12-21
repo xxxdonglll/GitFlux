@@ -27,6 +27,60 @@ fn example<'a>(current: &'a str, stages: [&'a str; 3]) -> ConflictText<'a> {
 }
 const DISK: &str = "<<<<<<< HEAD\nleft\n||||||| base\nbase\n=======\nright\n>>>>>>> remote\n";
 #[test]
+fn english_resolution_describes_changes_without_translating_source() {
+    struct English;
+    impl ModelProvider for English {
+        fn generate(&self, req: Request<'_>, _: &Stop<'_>) -> Result<Response> {
+            assert!(req.instruction.contains("English"));
+            Ok(Response {
+                json: r#"{"answers":[{"id":1,"text":"合并后的代码","reason":"kept both checks"}]}"#
+                    .to_owned(),
+                tokens: None,
+            })
+        }
+    }
+    let file = example(DISK, ["base", "left", "right"]);
+    let plan = i18n::with_output(i18n::Language::English, || {
+        Solver {
+            model: &English,
+            stop: &|| false,
+            progress: &|_| {},
+            usage: &mut Usage::default(),
+        }
+        .solve(&[file], |_| Ok(vec![]))
+    })
+    .unwrap();
+    assert_eq!(plan.resolved, [Some("合并后的代码\n".to_string())]);
+    assert_eq!(plan.explanations, ["Merged both changes, kept both checks"]);
+}
+#[test]
+fn two_sided_markers_require_matching_stages_and_keep_resolution_details() {
+    let text = "<<<<<<< HEAD\r\nleft\r\n=======\r\nright\r\n>>>>>>> topic\r\n";
+    let file = example(text, ["base", "left", "right"]);
+    let m = Model(|v: Value| {
+        assert_eq!(v["files"][0]["before"], "base");
+        json!({"answers":[{"id":1, "text":"both", "reason":"保留检查并合入分页\n逻辑"}]})
+    });
+    let plan = Solver {
+        model: &m,
+        stop: &|| false,
+        progress: &|_| {},
+        usage: &mut Usage::default(),
+    }
+    .solve(&[file], |_| Ok(vec![]))
+    .unwrap();
+    assert_eq!(plan.resolved, [Some("both\r\n".into())]);
+    assert_eq!(plan.explanations, ["合并双方改动，保留检查并合入分页逻辑"]);
+    assert!(parts(&example(text, ["base", "unrelated", "right"])).is_none());
+    assert!(
+        parts(&example(
+            "<<<<<<< HEAD\nleft\n=======\n",
+            ["base", "left", "right"]
+        ))
+        .is_none()
+    );
+}
+#[test]
 fn long_file_delivers_all_four_versions_without_utf8_gaps() {
     let build = |s: &str| {
         format!(

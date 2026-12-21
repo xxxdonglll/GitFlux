@@ -32,13 +32,12 @@ pub(super) fn detail(s: &str) -> String {
 pub(super) fn candidate(path: &str, s: &str) -> Result<()> {
     ensure!(
         !sensitive(s) && !s.lines().any(|l| marker(l.trim_start()).is_some()),
-        "{} 仍含冲突标记或敏感内容",
-        path
+        i18n::fmt!(forbidden_merge_result, path)
     );
     if path.to_ascii_lowercase().ends_with(".json") {
         ensure!(
             serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).is_ok(),
-            "{path} JSON 格式检查失败"
+            i18n::fmt!(invalid_json, path)
         );
     }
     let mut imports = std::collections::HashSet::new();
@@ -47,7 +46,7 @@ pub(super) fn candidate(path: &str, s: &str) -> Result<()> {
         .filter(|l| l.starts_with("using ") || l.starts_with("import ") || l.starts_with("use "))
     {
         if l.ends_with(';') && !l.contains(['{', '}']) {
-            ensure!(imports.insert(l), "{path} 含重复导入，请核对")
+            ensure!(imports.insert(l), i18n::fmt!(duplicate_imports, path))
         }
     }
     Ok(())
@@ -102,7 +101,7 @@ pub(super) fn edit(e: &Edit, src: &str, evidence: &[Related]) -> Result<()> {
             && evidence
                 .iter()
                 .any(|r| r.file == e.file && r.editable && r.text.contains(&e.old)),
-        "无法核实关联修复的来源、目标或原文，未应用"
+        i18n::ui().unverified_related_fix
     );
     Ok(())
 }

@@ -66,8 +66,8 @@ impl WorkflowPlan {
                 .filter(|f| !f.checkout || !f.downloaded)
                 .take(6)
                 .map(|f| {
-                    format!(
-                        "{} · {} 字节 · {}",
+                    i18n::fmt!(
+                        bytes_detail,
                         f.name,
                         f.size,
                         f.oid.chars().take(12).collect::<String>()
@@ -88,7 +88,7 @@ impl WorkflowPlan {
                         "{}  {} → {}",
                         path,
                         if s.starts_with('-') {
-                            "未初始化"
+                            i18n::ui().uninitialized
                         } else {
                             id.get(..12).unwrap_or(id)
                         },
@@ -104,21 +104,21 @@ impl Git {
     pub fn workflow_plan(&self, kind: Workflow, c: &Cancel) -> Result<WorkflowPlan> {
         let read = |args: &[&str]| self.query(args, c, 32 * 1024 * 1024);
         let head = String::from_utf8(
-            read(&["rev-parse", "--verify", "HEAD"]).context("请先检出已有提交的分支")?,
+            read(&["rev-parse", "--verify", "HEAD"])
+                .context(i18n::ui().check_out_a_branch_with_commits_first)?,
         )?;
         let mut dirty = false;
         let items = match kind {
             Workflow::Lfs => {
-                let version = read(&["lfs", "version"])
-                    .context("未检测到 Git LFS，请安装并在「选项」中重新检测")?;
+                let version = read(&["lfs", "version"]).context(i18n::ui().git_lfs_missing)?;
                 ensure!(
                     version.starts_with(b"git-lfs/"),
-                    "无法识别 Git LFS 版本，请更新工具"
+                    i18n::ui().unknown_git_lfs_version_update_git_lfs
                 );
-                let data = read(&["lfs", "ls-files", "--json"])
-                    .context("无法读取 LFS 清单，请检查本机 Git LFS 是否支持 ls-files --json")?;
-                let parsed: Inventory =
-                    serde_json::from_slice(&data).context("Git LFS 清单格式不兼容，请更新工具")?;
+                let data =
+                    read(&["lfs", "ls-files", "--json"]).context(i18n::ui().lfs_list_error)?;
+                let parsed: Inventory = serde_json::from_slice(&data)
+                    .context(i18n::ui().incompatible_lfs_list_update_git_lfs)?;
                 Contents::Lfs(parsed.files.unwrap_or_default())
             }
             Workflow::Submodules => {
@@ -127,7 +127,7 @@ impl Git {
                     config
                         .symlink_metadata()
                         .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024),
-                    "当前仓库没有可用的 .gitmodules 文件"
+                    i18n::ui().no_usable_gitmodules_in_this_repository
                 );
                 let config = std::fs::read(config)?;
                 let state = read(&[
@@ -157,16 +157,14 @@ impl Git {
                     if cached {
                         args.push("--cached")
                     }
-                    let data = String::from_utf8(
-                        read(&args)
-                            .context("无法读取子模块。请检查 .gitmodules、Git 版本及父仓库索引")?,
-                    )?;
+                    let data =
+                        String::from_utf8(read(&args).context(i18n::ui().submodule_read_error)?)?;
                     ensure!(
                         data.lines().all(|s| matches!(
                             s.as_bytes().first(),
                             Some(b' ' | b'+' | b'-' | b'U')
                         )),
-                        "子模块状态格式不兼容"
+                        i18n::ui().unsupported_submodule_status_format
                     );
                     Ok(data)
                 };
@@ -174,7 +172,7 @@ impl Git {
                 let expected = list(true)?;
                 ensure!(
                     current.lines().count() == expected.lines().count(),
-                    "子模块列表已变化，请重新检查"
+                    i18n::ui().submodule_list_changed_check_again
                 );
                 dirty |= current.lines().any(|s| s.starts_with('U'));
                 Contents::Modules {
@@ -187,23 +185,18 @@ impl Git {
         Ok(WorkflowPlan { head, items, dirty })
     }
     pub fn update_workflow(&self, plan: &WorkflowPlan, t: &Transfer) -> Result<String> {
-        t.begin("重新核对子模块或大文件")?;
-        ensure!(
-            !plan.dirty(),
-            "子模块有本地修改、冲突或配置变更。请先保存并处理，再重试"
-        );
-        ensure!(plan.count() > 0, "没有需要处理的项目");
+        t.begin(i18n::ui().rechecking_submodules_or_large_files)?;
+        ensure!(!plan.dirty(), i18n::ui().submodule_status_changed);
+        ensure!(plan.count() > 0, i18n::ui().nothing_to_process);
         let c = Cancel::default();
         ensure!(
             self.workflow_plan(plan.kind(), &c)? == *plan,
-            "工作区、对象或目标提交已变化，请重新预览"
+            i18n::ui().workflow_target_changed
         );
         match plan.kind() {
             Workflow::Lfs => {
-                self.transmit(&["lfs", "pull"], t, "拉取 Git LFS 对象")
-                    .context(
-                        "LFS 拉取未完成。请核对远端对象、权限和网络，保留本地修改后重新检查",
-                    )?;
+                self.transmit(&["lfs", "pull"], t, i18n::ui().pull_git_lfs_objects)
+                    .context(i18n::ui().lfs_pull_incomplete)?;
             }
             Workflow::Submodules => {
                 self.transmit(
@@ -216,16 +209,17 @@ impl Git {
                         "--progress",
                     ],
                     t,
-                    "递归更新子模块",
+                    i18n::ui().update_submodules_recursively,
                 )
-                .context(
-                    "子模块更新未完成。部分子仓库可能已更新，请核对访问权限、目标提交和本地修改",
-                )?;
+                .context(i18n::ui().submodule_update_incomplete)?;
             }
         }
-        t.begin("复查仓库实际状态")?;
+        t.begin(i18n::ui().rechecking_repository_status)?;
         let after = self.workflow_plan(plan.kind(), &c)?;
-        ensure!(after.head == plan.head, "父仓库的提交已改变，请重新核对");
+        ensure!(
+            after.head == plan.head,
+            i18n::ui().parent_commit_changed_check_again
+        );
         match (&plan.items, &after.items) {
             (Contents::Lfs(old), Contents::Lfs(new)) => {
                 ensure!(
@@ -234,14 +228,13 @@ impl Git {
                             .iter()
                             .zip(new)
                             .all(|(a, b)| a.name == b.name && a.oid == b.oid),
-                    "LFS 指针已改变，请重新检查"
+                    i18n::ui().lfs_pointer_changed_check_again
                 );
                 ensure!(
                     after.pending() == 0,
-                    "仍有 {} 个 LFS 文件缺少对象或尚未检出。请核对过滤规则、远端对象及本地修改",
-                    after.pending()
+                    i18n::fmt!(missing_lfs_objects, after.pending())
                 );
-                Ok(format!("已核对 {} 个 LFS 文件及对象", after.count()))
+                Ok(i18n::fmt!(verified_lfs_files_and_objects, after.count()))
             }
             (
                 Contents::Modules { config, .. },
@@ -251,14 +244,11 @@ impl Git {
             ) => {
                 ensure!(
                     config == updated && !after.dirty && after.pending() == 0,
-                    "子模块仍有修改或目标提交不匹配，请重新检查"
+                    i18n::ui().submodule_mismatch
                 );
-                Ok(format!(
-                    "已核对 {} 个子模块的提交与父仓库引用",
-                    after.count()
-                ))
+                Ok(i18n::fmt!(verified_submodules, after.count()))
             }
-            _ => bail!("工作流已变化，请重新检查"),
+            _ => bail!(i18n::ui().workflow_changed_check_again),
         }
     }
 }

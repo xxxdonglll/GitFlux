@@ -12,7 +12,15 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
     ))
 });
 
-pub(super) const MENUS: [&str; 7] = ["文件", "编辑", "查看", "仓库", "操作", "工具", "帮助"];
+pub(super) const MENUS: [&str; 7] = [
+    i18n::id::FILE,
+    i18n::id::EDIT,
+    i18n::id::VIEW,
+    i18n::id::REPOSITORY,
+    i18n::id::ACTIONS,
+    i18n::id::TOOLS,
+    i18n::id::HELP,
+];
 const KEYS: [&str; 7] = ["F", "E", "V", "R", "A", "T", "H"];
 pub(super) fn menu_key(key: &str) -> Option<&'static str> {
     KEYS.iter()
@@ -49,9 +57,9 @@ impl Desktop {
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                     .h_full()
-                    .w(px(layout::MENU_WIDTH))
+                    .w(px(layout::menu_width()))
                     .justify_center()
-                    .child(menu)
+                    .child(i18n::localize(menu))
                     .tooltip(move |w, cx| {
                         component::tooltip::Tooltip::new(format!("Alt+{}", KEYS[index]))
                             .build(w, cx)
@@ -93,7 +101,9 @@ impl Desktop {
             .absolute()
             .occlude()
             .top(px(layout::TITLE))
-            .left(px(layout::MENU_START + layout::MENU_WIDTH * menu_id as f32))
+            .left(px(
+                layout::MENU_START + layout::menu_width() * menu_id as f32
+            ))
             .w(px(302.))
             .rounded(px(9.))
             .p(px(4.))
@@ -106,7 +116,7 @@ impl Desktop {
                 if event.position.y < px(layout::TITLE)
                     && event.position.x >= px(layout::MENU_START)
                     && event.position.x
-                        < px(layout::MENU_START + layout::MENU_WIDTH * MENUS.len() as f32)
+                        < px(layout::MENU_START + layout::menu_width() * MENUS.len() as f32)
                 {
                     return;
                 }
@@ -134,9 +144,9 @@ impl Desktop {
                 .child(icon(command.icon, 15., palette().muted))
                 .child(
                     ellipsis(if command.id == "stageall" && self.list_mode() {
-                        "全选未暂存文件"
+                        i18n::ui().select_all_unstaged_files
                     } else {
-                        command.label
+                        i18n::localize(command.label)
                     })
                     .flex_1(),
                 )
@@ -163,7 +173,7 @@ impl Desktop {
                     .child(icon("folders", 24., palette().link))
                     .text_size(px(23.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("本地仓库"),
+                    .child(i18n::ui().local_repositories),
             )
             .child(div().h(px(12.)))
             .child(
@@ -175,8 +185,8 @@ impl Desktop {
         let query = self.repo_query.as_str();
         let mut n = 0usize;
         for (pinned, label, paths) in [
-            (true, "书签", &self.prefs.bookmarks),
-            (false, "最近仓库", &self.prefs.recent),
+            (true, i18n::ui().bookmarks, &self.prefs.bookmarks),
+            (false, i18n::ui().recent_repositories, &self.prefs.recent),
         ] {
             let mut header = false;
             for path in paths {
@@ -227,9 +237,9 @@ impl Desktop {
                             button(
                                 ("bookmark", n),
                                 if pinned {
-                                    "删除书签"
+                                    i18n::ui().remove_bookmark
                                 } else {
-                                    "存入书签"
+                                    i18n::ui().bookmark
                                 },
                                 false,
                             )
@@ -267,14 +277,26 @@ impl Desktop {
                 div()
                     .p(px(18.))
                     .text_color(rgb(palette().muted))
-                    .child("没有匹配的仓库"),
+                    .child(i18n::ui().no_matching_repositories),
             );
         }
         if self.prefs.recent.is_empty() && self.prefs.bookmarks.is_empty() {
             for (id, title, desc) in [
-                ("open", "添加已有仓库", "选择本机已存在的工作目录"),
-                ("clone", "克隆仓库", "从远端地址获取一份本地副本"),
-                ("create", "创建新仓库", "在空目录中初始化 Git"),
+                (
+                    "open",
+                    i18n::ui().add_existing_repository,
+                    i18n::ui().choose_a_local_working_folder,
+                ),
+                (
+                    "clone",
+                    i18n::ui().clone_repository,
+                    i18n::ui().get_a_local_copy_from_a_remote,
+                ),
+                (
+                    "create",
+                    i18n::ui().create_repository,
+                    i18n::ui().initialize_git_in_an_empty_folder,
+                ),
             ] {
                 let cmd = self.commands.get(id).unwrap();
                 panel = panel.child(
@@ -325,11 +347,11 @@ impl Desktop {
         let mut count = 0;
         let mut groups = Vec::with_capacity(5);
         for (key, label, ico) in [
-            ("branches", "本地分支", "git-branch"),
-            ("tags", "标签", "tag"),
-            ("remotes", "远程仓库", "cloud"),
-            ("stashes", "贮藏", "archive"),
-            ("backups", "历史备份", "archive-restore"),
+            ("branches", i18n::ui().local_branches, "git-branch"),
+            ("tags", i18n::ui().tag_dialog, "tag"),
+            ("remotes", i18n::ui().remotes, "cloud"),
+            ("stashes", i18n::ui().stash, "archive"),
+            ("backups", i18n::ui().history_backups, "archive-restore"),
         ] {
             if key == "backups" && self.refs.backups.is_empty() {
                 continue;
@@ -558,8 +580,8 @@ impl Desktop {
                                 "branches" if e.click_count() >= 2 && !curr => {
                                     s.form = Some(Form {
                                         id: "checkout",
-                                        title: "检出分支".into(),
-                                        prompt: format!("切换到本地分支 {target}？"),
+                                        title: i18n::ui().check_out_branch.into(),
+                                        prompt: i18n::fmt!(switch_to_local_branch, target),
                                         fields: vec![],
                                         action: Some(FormAction::Git(Op::Switch(target.clone()))),
                                     });
@@ -582,9 +604,9 @@ impl Desktop {
             .bg(rgb(palette().chrome));
         let narrow = self.sidebar < 180.;
         for (id, title, page, glyph) in [
-            ("commit", "文件状态", Page::Files, "files"),
-            ("history", "历史记录", Page::History, "rotate-ccw"),
-            ("search", "搜索", Page::Search, "search"),
+            ("commit", i18n::ui().file_status, Page::Files, "files"),
+            ("history", i18n::ui().history, Page::History, "rotate-ccw"),
+            ("search", i18n::ui().search, Page::Search, "search"),
         ] {
             let active = self.page == page;
             panel = panel.child(
@@ -632,29 +654,22 @@ impl Desktop {
                     .child(side)
                     .child(Scrollbar::vertical(&self.sidebar_scroll)),
             )
-            .children(
-                [
-                    ("explorer", "资源管理器", "folder-open"),
-                    ("settings", "设置", "settings"),
-                ]
-                .into_iter()
-                .map(|(id, label, glyph)| {
-                    self.command_link(
-                        id,
-                        row()
-                            .id(("side-action", id_index(&self.commands, id)))
-                            .h(px(32.))
-                            .flex_shrink_0()
-                            .mx(px(10.))
-                            .px(px(10.))
-                            .gap(px(if narrow { 5. } else { 10. }))
-                            .rounded(px(6.))
-                            .when(narrow, |r| r.mx(px(6.)).px(px(6.)))
-                            .child(icon(glyph, 16., palette().muted))
-                            .child(ellipsis(label)),
-                        cx,
-                    )
-                }),
+            .child(
+                self.command_link(
+                    "settings",
+                    row()
+                        .id("side-settings")
+                        .h(px(32.))
+                        .flex_shrink_0()
+                        .mx(px(10.))
+                        .px(px(10.))
+                        .gap(px(if narrow { 5. } else { 10. }))
+                        .rounded(px(6.))
+                        .when(narrow, |r| r.mx(px(6.)).px(px(6.)))
+                        .child(icon("settings", 16., palette().muted))
+                        .child(ellipsis(i18n::ui().settings)),
+                    cx,
+                ),
             )
     }
     pub(super) fn splitter(&self, id: u8, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -683,14 +698,14 @@ impl Desktop {
         let transmitting = self.sync.task.is_some();
         let note = if transmitting {
             if progress.cancelled {
-                "正在停止传输…".into()
+                i18n::ui().stopping_transfer.into()
             } else if let Some(p) = progress.percent {
                 format!("{}  {p}%", progress.stage)
             } else {
                 format!("{}…", progress.stage)
             }
-        } else if self.reading && !self.error && !self.busy {
-            "正在加载历史记录…".into()
+        } else if self.reading && !self.error && !self.global_busy() {
+            i18n::ui().loading_history.into()
         } else {
             self.note.lines().next().unwrap_or("").to_owned()
         };
@@ -718,7 +733,7 @@ impl Desktop {
             .when(self.error, |d| d.child(icon("info", 13., palette().danger)))
             .when(!self.error, |d| {
                 d.child(div().size(px(6.)).rounded_full().bg(rgb(
-                    if transmitting || self.busy || self.reading {
+                    if transmitting || self.global_busy() || self.reading {
                         palette().warning
                     } else {
                         palette().success
@@ -743,7 +758,7 @@ impl Desktop {
                             .cursor_pointer()
                             .px(px(8.))
                             .text_color(rgb(palette().link))
-                            .child("取消传输  Esc")
+                            .child(i18n::ui().cancel_transfer_esc)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 cx.stop_propagation();
                                 s.cancel_transfer(cx)
@@ -787,7 +802,7 @@ impl Desktop {
                 }
                 s.form = Some(Form {
                     id: "about",
-                    title: "操作信息".into(),
+                    title: i18n::ui().operation_details.into(),
                     prompt: if let Some(repo) = s.repo.as_ref() {
                         format!(
                             "{}\n{}    {}",
@@ -865,7 +880,7 @@ impl Render for Desktop {
             .repo
             .as_ref()
             .map(|g| repo_title(g.path()))
-            .unwrap_or_else(|| "本地仓库".to_string());
+            .unwrap_or_else(|| i18n::ui().local_repositories.to_string());
         if self.last_title != active {
             w.set_window_title(&format!("{active} - GitFlux"));
             self.last_title = active;
@@ -903,7 +918,9 @@ impl Render for Desktop {
         self.probe_frame(w, cx);
         if (self.menu.is_some()
             || self.context.is_some()
-            || self.form.as_ref().is_some_and(|f| f.fields.is_empty()))
+            || self.form.as_ref().is_some_and(|f| {
+                f.fields.is_empty() && !matches!(f.action, Some(FormAction::Continue { .. }))
+            }))
             && !self.focus.is_focused(w)
         {
             self.focus.focus(w, cx);
@@ -1020,8 +1037,11 @@ mod tests {
             ("t", "工具"),
             ("h", "帮助"),
         ] {
-            assert_eq!(menu_key(key), Some(name));
-            assert_eq!(menu_key(&key.to_uppercase()), Some(name));
+            assert_eq!(menu_key(key).map(i18n::localize), Some(name));
+            assert_eq!(
+                menu_key(&key.to_uppercase()).map(i18n::localize),
+                Some(name)
+            );
         }
         assert_eq!(menu_key("enter"), None);
     }

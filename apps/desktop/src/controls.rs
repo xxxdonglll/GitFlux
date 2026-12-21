@@ -17,7 +17,10 @@ impl Desktop {
             .as_ref()
             .map(|g| g.path().to_path_buf())
             .unwrap_or_default();
-        let title = self.commands.get(id).map_or("GitFlux", |c| c.label);
+        let title = self
+            .commands
+            .get(id)
+            .map_or("GitFlux", |c| i18n::localize(c.label));
         let rev = self
             .timeline
             .selected()
@@ -41,20 +44,20 @@ impl Desktop {
             }
             "criteria" => {
                 let f = &self.nav.criteria;
-                prompt="按提交说明、作者、路径和本地提交日期共同筛选。条件可留空，日期格式为 YYYY-MM-DD。".into();
+                prompt = i18n::ui().filter_by_message_author_path_and_local.into();
                 fields = vec![
                     (
-                        "提交说明",
+                        i18n::ui().commit_message,
                         if self.scope == history::SearchScope::Message {
                             self.query.read(cx).value().to_string()
                         } else {
                             String::new()
                         },
                     ),
-                    ("作者或邮箱", f.author.clone()),
-                    ("仓库内的文件或目录", f.path.clone()),
-                    ("开始日期（含）", f.since.clone()),
-                    ("结束日期（含）", f.until.clone()),
+                    (i18n::ui().author_or_email, f.author.clone()),
+                    (i18n::ui().file_or_folder_in_repository, f.path.clone()),
+                    (i18n::ui().start_date_inclusive, f.since.clone()),
+                    (i18n::ui().end_date_inclusive, f.until.clone()),
                 ];
             }
             "jump" => {
@@ -72,9 +75,9 @@ impl Desktop {
             "copy-path" => {
                 if let Some(f) = &self.selected {
                     cx.write_to_clipboard(ClipboardItem::new_string(f.path.clone()));
-                    self.info("已复制文件路径")
+                    self.info(i18n::ui().file_path_copied)
                 } else {
-                    self.fail("请先选择文件")
+                    self.fail(i18n::ui().select_a_file_first)
                 }
                 return;
             }
@@ -82,18 +85,18 @@ impl Desktop {
                 if self.selected.is_some() {
                     self.show_blame(cx)
                 } else {
-                    self.fail("请先选择已提交的文件")
+                    self.fail(i18n::ui().select_a_committed_file)
                 }
                 return;
             }
             "discard" => {
                 if self.page == Page::Files && self.browser.pending {
-                    self.info("正在整理文件，请稍后再试");
+                    self.info(i18n::ui().preparing_files_try_again_shortly);
                     return;
                 }
                 if self.page != Page::Files {
                     self.trigger("commit", w, cx);
-                    self.info("请检查未暂存文件的差异，再点击「丢弃」。");
+                    self.info(i18n::ui().review_diff_before_discard);
                     return;
                 }
                 if let Some(f) = self.selected.clone()
@@ -101,7 +104,7 @@ impl Desktop {
                 {
                     self.discard(f, self.raw.clone(), None)
                 } else {
-                    self.fail("请先在文件状态中选择未暂存的文本修改。")
+                    self.fail(i18n::ui().select_an_unstaged_text_change_in_file)
                 }
                 return;
             }
@@ -116,10 +119,13 @@ impl Desktop {
             }
             "create" | "clone" => {
                 if id == "clone" {
-                    fields.push(("远端 URL 或本地仓库路径", String::new()))
+                    fields.push((
+                        i18n::ui().remote_url_or_local_repository_path,
+                        String::new(),
+                    ))
                 }
-                fields.push(("目标完整路径（新目录或空目录）", String::new()));
-                prompt = "仅操作你信任的仓库。请选择空目录或填写完整路径。HTTPS 登录使用系统 Git 凭据服务，SSH 使用本机密钥。请勿在地址中输入密码或令牌。".into();
+                fields.push((i18n::ui().full_path_to_a_new_or_empty, String::new()));
+                prompt = i18n::ui().clone_trust_notice.into();
             }
             "explorer" => {
                 if let Err(e) = native::reveal(&path) {
@@ -139,13 +145,13 @@ impl Desktop {
                 if let Some(file) = self.selected.clone() {
                     self.request_external(id, file, cx);
                 } else {
-                    self.fail("请先选择文件")
+                    self.fail(i18n::ui().select_a_file_first)
                 }
                 return;
             }
             "about" => {
-                prompt = format!(
-                    "GitFlux  {}   ·   Rust / GPUI\nGit 桌面客户端\n\nGit 路径   {}",
+                prompt = i18n::fmt!(
+                    gitflux_rust_gpui_git_desktop_client,
                     env!("CARGO_PKG_VERSION"),
                     self.prefs.git.display()
                 )
@@ -162,7 +168,7 @@ impl Desktop {
                 // Clear the previous error before retrying. Any failed read can
                 // then report its own error without a later success hiding it.
                 if self.error && self.repo.is_some() {
-                    self.info("就绪");
+                    self.info(i18n::ui().ready);
                 }
                 self.refresh(true, cx);
                 return;
@@ -195,10 +201,10 @@ impl Desktop {
             "copy" => {
                 if let Some(entry) = &self.stash {
                     cx.write_to_clipboard(ClipboardItem::new_string(entry.oid.clone()));
-                    self.info("已复制贮藏编号");
+                    self.info(i18n::ui().stash_id_copied);
                 } else if !rev.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(rev));
-                    self.info("已复制提交编号")
+                    self.info(i18n::ui().commit_id_copied)
                 }
                 return;
             }
@@ -212,19 +218,19 @@ impl Desktop {
             }
             "tag" | "branch" | "switch" | "merge" | "rebase" | "deletebranch" => {
                 prompt = match id {
-                    "tag" => "为当前提交 HEAD 创建轻量标签。",
-                    "branch" => "从当前提交 HEAD 创建并切换到新分支。",
-                    "switch" => "切换至指定本地分支，保留兼容的工作区改动。",
-                    "merge" => "将指定分支合并到当前分支。",
-                    "deletebranch" => "只删除已合并的本地分支。",
-                    _ => "输入目标分支，下一步预览提交并确认变基。",
+                    "tag" => i18n::ui().create_a_lightweight_tag_at_head,
+                    "branch" => i18n::ui().new_branch_hint,
+                    "switch" => i18n::ui().switch_to_a_local_branch_and_keep,
+                    "merge" => i18n::ui().merge_branch_hint,
+                    "deletebranch" => i18n::ui().delete_only_a_merged_local_branch,
+                    _ => i18n::ui().rebase_target_hint,
                 }
                 .into();
                 fields.push((
                     if id == "tag" {
-                        "标签名称"
+                        i18n::ui().tag_name
                     } else {
-                        "分支名称"
+                        i18n::ui().branch_name
                     },
                     if matches!(id, "tag" | "branch") {
                         String::new()
@@ -234,28 +240,28 @@ impl Desktop {
                 ));
             }
             "stash" => {
-                prompt = "保存本地改动及未跟踪文件，并清理工作区。".into();
-                fields.push(("贮藏说明（可选）", String::new()))
+                prompt = i18n::ui().stash_scope_hint.into();
+                fields.push((i18n::ui().stash_message_optional, String::new()))
             }
             "applystash" => {
                 if self.refs.stashes.is_empty() {
-                    self.fail("没有可应用的贮藏");
+                    self.fail(i18n::ui().no_stash_to_apply);
                     return;
                 }
                 self.confirm_stash(self.refs.stashes[0].clone(), "apply");
                 return;
             }
             "remote" => {
-                fields.push(("远端名称", "origin".into()));
-                fields.push(("仓库 URL", String::new()));
-                prompt = "添加远程仓库。请勿将凭据写入地址。".into()
+                fields.push((i18n::ui().remote_name, "origin".into()));
+                fields.push((i18n::ui().repository_url, String::new()));
+                prompt = i18n::ui().add_remote_hint.into()
             }
             "pick" | "revert" => {
                 if rev.is_empty() || !matches!(self.page, Page::History | Page::Search) {
-                    self.fail("请先在历史记录中选择提交");
+                    self.fail(i18n::ui().select_a_commit_in_history_first);
                     return;
                 }
-                prompt = format!("确认对当前分支执行「{title}」？\n{rev}");
+                prompt = i18n::fmt!(run_on_the_current_branch, title, rev);
                 action = Some(if id == "pick" {
                     Op::CherryPick(rev)
                 } else {
@@ -264,30 +270,47 @@ impl Desktop {
             }
             "continue" | "abort" | "skip" => {
                 let Some(op) = self.status.operation.clone() else {
-                    self.fail("当前没有需要处理的操作");
+                    self.fail(i18n::ui().no_operation_in_progress);
                     return;
                 };
                 let name = refs::operation_name(&op);
                 match id {
                     "skip" if op == "merge" => {
-                        self.fail("合并不能跳过");
+                        self.fail(i18n::ui().cannot_skip_a_merge);
                         return;
                     }
                     "skip" => {
-                        prompt =
-                            format!("跳过本次{name}的当前提交？当前步骤的冲突解决进度将丢失。");
+                        prompt = i18n::fmt!(skip_commit_warning, name);
                         action = Some(Op::Skip(op));
                     }
                     "continue" if self.status.conflicts > 0 => {
-                        self.fail("请先解决所有冲突");
+                        self.fail(i18n::ui().resolve_all_conflicts_first);
                         return;
                     }
                     "continue" => {
-                        prompt = format!("使用当前暂存区继续{name}？");
+                        if let Some(message) = self.ai.pending.clone() {
+                            let editor = new_draft(w, cx);
+                            editor.update(cx, |d, c| d.set_value(message.text().to_owned(), w, c));
+                            editor.read(cx).focus_handle(cx).focus(w, cx);
+                            self.keys_state.confirm = false;
+                            self.form = Some(Form {
+                                id: "review-resolution",
+                                title: i18n::fmt!(continue_title, name),
+                                prompt: i18n::ui().review_message_hint.into(),
+                                fields: vec![],
+                                action: Some(FormAction::Continue {
+                                    expected: self.status.clone(),
+                                    message,
+                                    editor,
+                                }),
+                            });
+                            return;
+                        }
+                        prompt = i18n::fmt!(continue_with_the_current_index, name);
                         action = Some(Op::Continue(op));
                     }
                     _ => {
-                        prompt = format!("中止{name}并撤回当前冲突解决进度？");
+                        prompt = i18n::fmt!(abort_operation_warning, name);
                         action = Some(Op::Abort(op));
                     }
                 }
@@ -314,40 +337,40 @@ impl Desktop {
                 return;
             }
             "pull" | "push-lease" => {
-                self.fail("请先设置上游分支并获取远端");
+                self.fail(i18n::ui().set_an_upstream_and_fetch_first);
                 return;
             }
             "fetch" | "fetch-tags" | "remote-edit" | "remote-remove" | "push-tag" | "push" => {
                 if self.refs.remote_names.is_empty() {
-                    self.fail("请先添加远端");
+                    self.fail(i18n::ui().add_a_remote_first);
                     return;
                 }
                 let name = remotes::preferred(&self.refs.remote_names, &self.status.upstream);
-                fields.push(("远端名称", name));
+                fields.push((i18n::ui().remote_name, name));
                 prompt = match id {
                     "push" => {
                         if !self.refs.branch_info.contains_key(&self.status.branch) {
-                            self.fail("请先检出已提交的本地分支");
+                            self.fail(i18n::ui().check_out_a_local_branch_with_commits);
                             return;
                         }
-                        fields.push(("目标分支", self.status.branch.clone()));
-                        "首次推送并建立上游跟踪。请选择远端和目标分支。"
+                        fields.push((i18n::ui().target_branch, self.status.branch.clone()));
+                        i18n::ui().push_for_the_first_time_and_set
                     }
                     "push-tag" => {
                         let tag = self
                             .branch_filter
                             .strip_prefix("refs/tags/")
                             .unwrap_or_default();
-                        fields.push(("本地标签名", tag.to_owned()));
-                        "请选择远端并输入要推送的本地标签。"
+                        fields.push((i18n::ui().local_tag, tag.to_owned()));
+                        i18n::ui().choose_a_remote_and_enter_a_local
                     }
                     "remote-edit" => {
-                        fields.push(("新的仓库 URL 或本地路径", String::new()));
-                        "请指定远端和新地址。确认时将显示原地址。请勿输入密码或令牌。"
+                        fields.push((i18n::ui().new_repository_url_or_local_path, String::new()));
+                        i18n::ui().enter_the_remote_and_new_url_review
                     }
-                    "remote-remove" => "请选择要移除的远端。下一步核对地址及影响范围。",
-                    "fetch-tags" => "获取选定远端的分支与全部标签。",
-                    _ => "仅获取选定远端的分支。需要标签时请使用「获取分支与标签」。",
+                    "remote-remove" => i18n::ui().remove_remote_hint,
+                    "fetch-tags" => i18n::ui().fetch_tags_hint,
+                    _ => i18n::ui().fetch_only_branches_to_include_tags_choose,
                 }
                 .into();
             }
@@ -368,7 +391,7 @@ impl Desktop {
             first.update(cx, |s, c| s.focus(w, c))
         }
         self.form = Some(Form {
-            id,
+            id: if id == "about" { "about-gitflux" } else { id },
             title: title.into(),
             prompt,
             fields: inputs,
@@ -382,9 +405,9 @@ impl Desktop {
             multiple: false,
             prompt: Some(
                 if input.is_some() {
-                    "选择目录"
+                    i18n::ui().choose_folder
                 } else {
-                    "打开可信的 Git 仓库"
+                    i18n::ui().open_trusted_git_repository
                 }
                 .into(),
             ),
@@ -461,7 +484,7 @@ impl Desktop {
                     || (matches!(f.id, "push" | "remote-edit" | "push-tag") && second.is_empty())
                 {
                     self.form = Some(Form {
-                        prompt: "请填写远端名称及必要的目标信息。".into(),
+                        prompt: i18n::ui().missing_remote_options.into(),
                         ..f
                     });
                     return;
@@ -516,7 +539,7 @@ impl Desktop {
                 let rule = git_model::IgnoreRule::Pattern(v);
                 if let Err(err) = rule.line(path) {
                     self.form = Some(Form {
-                        prompt: format!("{err}\n当前文件 {path}"),
+                        prompt: i18n::fmt!(current_file, err, path),
                         ..f
                     });
                 } else {
@@ -527,7 +550,7 @@ impl Desktop {
         }
         if f.id == "name" {
             if v.is_empty() {
-                self.fail("请输入名称");
+                self.fail(i18n::ui().enter_a_name);
                 return;
             }
             let Some(FormAction::Git(action)) = f.action else {
@@ -546,6 +569,29 @@ impl Desktop {
             self.run(op, cx);
             return;
         }
+        if let Some(FormAction::Continue {
+            expected,
+            message,
+            editor,
+        }) = &f.action
+        {
+            let text = editor.read(cx).value().to_string();
+            if text.trim().is_empty() || editor.read(cx).is_composing() {
+                self.form = Some(Form {
+                    prompt: i18n::ui().finish_this_commit_message_first.into(),
+                    ..f
+                });
+                return;
+            }
+            if let Some(op) = &expected.operation {
+                self.run_with_message(
+                    Op::Continue(op.clone()),
+                    Some((expected.clone(), message.clone(), text)),
+                    cx,
+                );
+            }
+            return;
+        }
         if let Some(FormAction::Worktree(plan)) = f.action {
             return self.execute_worktree(plan, cx);
         }
@@ -556,8 +602,8 @@ impl Desktop {
             self.run(op, cx);
             return;
         }
-        if v.is_empty() && !matches!(f.id, "about" | "stash") {
-            self.fail("输入不能为空");
+        if v.is_empty() && !matches!(f.id, "about" | "about-gitflux" | "stash") {
+            self.fail(i18n::ui().enter_a_value);
             return;
         }
         let act = match f.id {
@@ -635,13 +681,16 @@ impl Desktop {
                         form.prompt.clone()
                     }),
             );
+        if let Some(FormAction::Continue { editor, .. }) = &form.action {
+            body = body.child(Textarea::new(editor).h(px(150.)));
+        }
         body = self.remote_options(body, cx);
         for (i, f) in form.fields.iter().enumerate() {
             let mut line = row().gap(px(7.)).child(flex().child(Input::new(f)));
             if matches!(form.id, "clone" | "create") && i + 1 == form.fields.len() {
                 let field = f.clone();
                 line =
-                    line.child(button("dir", "浏览…", false).on_click(
+                    line.child(button("dir", i18n::ui().browse, false).on_click(
                         cx.listener(move |s, _, w, cx| s.pick(Some(field.clone()), w, cx)),
                     ))
             }
@@ -651,9 +700,12 @@ impl Desktop {
             .flex_shrink_0()
             .gap(px(8.))
             .justify_end()
-            .when(form.id != "about", |r| {
+            .when(form.id == "about-gitflux", |r| {
+                r.child(Self::github_button(cx))
+            })
+            .when(!matches!(form.id, "about" | "about-gitflux"), |r| {
                 r.child(
-                    button("cancel", "取消", false)
+                    button("cancel", i18n::ui().cancel, false)
                         .when(
                             form.id == "sync-diverged" && self.keys_state.integration == Some(2),
                             |b| b.border_2().border_color(rgb(palette().text)),
@@ -669,7 +721,7 @@ impl Desktop {
             })
             .when(form.id == "sync-diverged", |r| {
                 r.child(
-                    button("merge-upstream", "合并", false)
+                    button("merge-upstream", i18n::ui().merge, false)
                         .when(self.keys_state.integration == Some(0), |b| {
                             b.border_2().border_color(rgb(palette().text))
                         })
@@ -678,7 +730,7 @@ impl Desktop {
                         ),
                 )
                 .child(
-                    button("rebase-upstream", "预览变基…", false)
+                    button("rebase-upstream", i18n::ui().preview_rebase, false)
                         .when(self.keys_state.integration == Some(1), |b| {
                             b.border_2().border_color(rgb(palette().text))
                         })
@@ -688,29 +740,32 @@ impl Desktop {
             .when(form.id != "sync-diverged", |r| {
                 let label = match form.id {
                     "confirm" => match &form.action {
-                        Some(FormAction::Git(Op::Undo(_))) => "确认撤销",
+                        Some(FormAction::Git(Op::Undo(_))) => i18n::ui().confirm_undo,
                         Some(FormAction::Worktree(plan)) => match plan.action() {
-                            git_model::WorktreeAction::DeleteUntracked => "确认删除",
-                            git_model::WorktreeAction::Discard => "确认丢弃",
+                            git_model::WorktreeAction::DeleteUntracked => {
+                                i18n::ui().confirm_deletion
+                            }
+                            git_model::WorktreeAction::Discard => i18n::ui().confirm_discard,
                         },
-                        _ => "确定",
+                        _ => i18n::ui().ok,
                     },
-                    "workflow" => "确认更新",
-                    "ai-candidate" => "使用这份说明",
-                    "pull-keep" => "保留为贮藏",
-                    "external" => "启动工具",
-                    "repo-user" => "保存到仓库",
-                    "global-user" => "保存到全局",
-                    "sync-verify" => "核实远端",
-                    "pull-rebase" => "备份并变基",
+                    "review-resolution" => i18n::ui().confirm_and_continue,
+                    "workflow" => i18n::ui().confirm_update,
+                    "ai-candidate" => i18n::ui().use_message,
+                    "pull-keep" => i18n::ui().keep_stash_confirm,
+                    "external" => i18n::ui().launch_tool,
+                    "repo-user" => i18n::ui().save_to_repository,
+                    "global-user" => i18n::ui().save_globally,
+                    "sync-verify" => i18n::ui().verify_remote,
+                    "pull-rebase" => i18n::ui().back_up_and_rebase,
                     "sync-confirm" => self
                         .sync
                         .plan
                         .as_ref()
-                        .map_or("确认", |p| remotes::action_name(p.op())),
+                        .map_or(i18n::ui().confirm, |p| remotes::action_name(p.op())),
                     "ignore-pattern" | "rebase" | "push" | "fetch" | "fetch-tags"
-                    | "remote-edit" | "remote-remove" | "push-tag" => "下一步",
-                    _ => "确定",
+                    | "remote-edit" | "remote-remove" | "push-tag" => i18n::ui().next,
+                    _ => i18n::ui().ok,
                 };
                 r.child(
                     button("accept", label, true)
@@ -773,8 +828,12 @@ impl Desktop {
             _ => true,
         }
     }
+    // Index writes keep their execution lock, but do not dim unrelated controls.
+    pub(super) fn global_busy(&self) -> bool {
+        self.busy && !self.updating_index
+    }
     pub fn command_enabled(&self, id: &str) -> bool {
-        !self.busy
+        !self.global_busy()
             && self.action_available(id)
             && (self.repo.is_some() || !self.commands.get(id).is_some_and(|c| c.needs_repo))
     }
@@ -823,9 +882,9 @@ impl Desktop {
             {
                 self.cancel_history();
                 self.nav.paused = true;
-                self.info("历史读取已取消，可按 F5 重试");
+                self.info(i18n::ui().history_loading_canceled_press_f5_to_retry);
             }
-            self.cancel_theme_preview(cx);
+            self.cancel_settings_preview(w, cx);
             self.context = None;
             self.organizer = None;
             self.form = None;

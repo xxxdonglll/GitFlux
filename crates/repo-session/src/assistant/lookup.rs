@@ -1,4 +1,4 @@
-//! Lazily expose only ordinary tracked files matching the index of this pull round.
+//! Lazily expose only ordinary tracked files matching the index of this conflict round.
 use super::*;
 use ai::{Edit, Query, Related};
 use std::collections::BTreeMap;
@@ -114,10 +114,15 @@ impl<'a> Library<'a> {
         let meta = path.symlink_metadata()?;
         let size = meta.len() as usize;
         ensure!(
-            meta.is_file() && size <= 2 * 1024 * 1024 && self.bytes + size <= 12 * 1024 * 1024,
-            "文件过大"
+            meta.is_file()
+                && size <= super::limits::LOOKUP_FILE_BYTES
+                && self.bytes + size <= super::limits::LOOKUP_TOTAL_BYTES,
+            i18n::ui().file_too_large
         );
-        let oid = self.paths.get(name).context(CHANGED)?;
+        let oid = self
+            .paths
+            .get(name)
+            .context(i18n::ui().ai_snapshot_changed)?;
         let index = String::from_utf8(self.repo.git.query(
             &["cat-file", "blob", oid],
             self.c,
@@ -130,11 +135,13 @@ impl<'a> Library<'a> {
                 && !ai::sensitive(&raw)
                 && !normalized.contains('\r')
                 && !normalized.starts_with("version https://git-lfs."),
-            "文件不可用"
+            i18n::ui().file_unavailable
         );
         let id = self.round.inputs.len() + 1 + self.cache.len();
         self.bytes += raw.len();
-        let editable = code(name) && !meta.permissions().readonly();
+        let editable = code(name)
+            && !meta.permissions().readonly()
+            && !self.round.status.staged.iter().any(|s| s.path == name);
         self.cache.insert(
             id,
             Document {
@@ -153,7 +160,10 @@ impl<'a> Library<'a> {
         query: Option<&str>,
         limit: usize,
     ) -> Result<Related> {
-        let doc = self.cache.get(&id).context("关联文件编号无效")?;
+        let doc = self
+            .cache
+            .get(&id)
+            .context(i18n::ui().invalid_related_file_id)?;
         let text = &doc.normalized;
         let at = if start > 0 {
             start - 1
@@ -171,14 +181,17 @@ impl<'a> Library<'a> {
         } else {
             text.match_indices('\n')
                 .nth(at - 1)
-                .context("读取范围无效")?
+                .context(i18n::ui().invalid_read_range)?
                 .0
                 + 1
         };
         let s = &text[offset..];
         let mut end = s.floor_char_boundary(s.len().min(limit));
         if end < s.len() {
-            end = s[..end].rfind('\n').context("关联文件单行过长")? + 1;
+            end = s[..end]
+                .rfind('\n')
+                .context(i18n::ui().line_too_long_in_related_file)?
+                + 1;
         }
         Ok(Related {
             file: id,
@@ -190,17 +203,16 @@ impl<'a> Library<'a> {
         })
     }
     pub fn query(&mut self, q: &Query) -> Result<Vec<Related>> {
+        self.round.check_operation(self.repo)?;
         ensure!(
-            !self.c.cancelled()
-                && self.repo.tracked()? == self.round.status
-                && self.repo.pull_state()? == self.round.state,
-            "{CHANGED}"
+            !self.c.cancelled() && self.repo.tracked()? == self.round.status,
+            i18n::ui().ai_snapshot_changed
         );
         if let Some(id) = q.read {
             return Ok(vec![self.excerpt(id, q.start, None, 8192)?]);
         }
         self.catalog()?;
-        let key = q.search.as_deref().context("请输入检索内容")?;
+        let key = q.search.as_deref().context(i18n::ui().enter_search_text)?;
         let hits = self.repo.git.query(
             &[
                 "grep",
@@ -234,7 +246,7 @@ impl<'a> Library<'a> {
             .collect::<Vec<_>>();
         let mut out = Vec::new();
         for name in names {
-            ensure!(!self.c.cancelled(), "已停止检索");
+            ensure!(!self.c.cancelled(), i18n::ui().search_stopped);
             if let Ok(id) = self.load(&name)
                 && let Ok(doc) = self.excerpt(id, 0, Some(key), 2304)
             {
@@ -250,26 +262,25 @@ impl<'a> Library<'a> {
         for doc in self.cache.values().filter(|d| !skip.contains(&d.name)) {
             ensure!(
                 fs::read(safe_path(self.repo.path(), &doc.name)?)? == doc.raw.as_bytes(),
-                "{CHANGED}"
+                i18n::ui().ai_snapshot_changed
             );
         }
         Ok(())
     }
     pub fn repairs(&self, edits: &[Edit]) -> Result<Vec<WriteFile>> {
         let mut changes: BTreeMap<usize, Vec<(usize, usize, &str)>> = BTreeMap::new();
-        ensure!(edits.len() <= 48, "额外修改范围过大");
+        ensure!(edits.len() <= 48, i18n::ui().extra_edits_too_extensive);
         for e in edits {
             let doc = self
                 .cache
                 .get(&e.file)
                 .filter(|d| d.editable)
-                .context(CHANGED)?;
+                .context(i18n::ui().ai_snapshot_changed)?;
             let text = &doc.normalized;
-            let pos = text.find(&e.old).context(CHANGED)?;
+            let pos = text.find(&e.old).context(i18n::ui().ai_snapshot_changed)?;
             ensure!(
                 text.rfind(&e.old) == Some(pos),
-                "{} 中关联修改位置不唯一",
-                doc.name
+                i18n::fmt!(ambiguous_edit_location_in, doc.name)
             );
             let item = (pos, pos + e.old.len(), e.new.as_str());
             let list = changes.entry(e.file).or_default();
@@ -284,7 +295,7 @@ impl<'a> Library<'a> {
             spans.sort_unstable();
             let mut end = next.len();
             for (a, b, new) in spans.into_iter().rev() {
-                ensure!(b <= end, "{} 中多个关联修改重叠", doc.name);
+                ensure!(b <= end, i18n::fmt!(overlapping_edits_in, doc.name));
                 next.replace_range(a..b, new);
                 end = a;
             }
@@ -292,7 +303,7 @@ impl<'a> Library<'a> {
             if doc.raw.contains("\r\n") {
                 ensure!(
                     doc.normalized.replace('\n', "\r\n") == doc.raw,
-                    "关联文件混合换行符，保留冲突"
+                    i18n::ui().mixed_line_endings
                 );
                 next = next.replace('\n', "\r\n");
             }
@@ -301,6 +312,16 @@ impl<'a> Library<'a> {
                 old: doc.raw.clone(),
                 new: next,
                 conflict: false,
+                explanation: format!(
+                    "{} {}",
+                    i18n::output_language().catalog().ai_output_related,
+                    edits
+                        .iter()
+                        .filter(|e| e.file == id)
+                        .map(|e| e.symbol.as_str())
+                        .collect::<Vec<_>>()
+                        .join(i18n::output_language().catalog().ai_output_list)
+                ),
             })
         }
         Ok(writes)

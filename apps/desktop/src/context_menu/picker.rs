@@ -22,7 +22,7 @@ impl Choice {
         match self {
             Self::Repository(path) => s.open(path, None, cx),
             Self::Branch(name) if s.refs.branches.contains(&name) => s.run(Op::Switch(name), cx),
-            Self::Branch(_) => s.fail("本地分支列表已变化，请重新选择"),
+            Self::Branch(_) => s.fail(i18n::ui().local_branches_changed_select_again),
         }
     }
 }
@@ -66,8 +66,8 @@ impl Desktop {
             .when(self.context.is_none() && self.menu.is_none(), |r| {
                 r.tooltip(move |w, cx| {
                     let hint = match kind {
-                        PickerKind::Repositories => "切换仓库，右键管理仓库",
-                        PickerKind::LocalBranches => "切换本地分支",
+                        PickerKind::Repositories => i18n::ui().repository_picker_hint,
+                        PickerKind::LocalBranches => i18n::ui().switch_local_branch,
                     };
                     component::tooltip::Tooltip::new(hint).build(w, cx)
                 })
@@ -145,8 +145,8 @@ impl Picker {
         if self.items.is_empty() {
             return menu.child(row().h(height).px(px(9.)).text_color(rgb(p.muted)).child(
                 match self.kind {
-                    PickerKind::Repositories => "暂无已打开的仓库",
-                    PickerKind::LocalBranches => "暂无本地分支",
+                    PickerKind::Repositories => i18n::ui().no_open_repositories,
+                    PickerKind::LocalBranches => i18n::ui().no_local_branches,
                 },
             ));
         }

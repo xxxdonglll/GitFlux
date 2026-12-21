@@ -13,6 +13,7 @@ use std::{
     thread,
 };
 mod config;
+mod limits;
 pub use config::{Identity, Scope};
 mod ignore;
 mod launch;
@@ -70,14 +71,14 @@ fn safe_error(bytes: &[u8]) -> String {
         .iter()
         .any(|k| lower.contains(k))
     {
-        return "Git 操作失败，请检查远端地址、权限和凭据。".into();
+        return i18n::ui().git_operation_error.into();
     }
     s.trim().chars().take(1600).collect()
 }
 pub fn validate_ref(s: &str) -> Result<()> {
     ensure!(
         !s.trim().is_empty() && !s.starts_with('-') && !s.contains(['\r', '\n', '\0']),
-        "请输入有效的分支、标签或提交 ID"
+        i18n::ui().enter_a_valid_branch_tag_or_commit
     );
     Ok(())
 }
@@ -89,18 +90,18 @@ pub fn validate_url(url: &str) -> Result<()> {
             && !url.contains("::")
             && !url.contains(['?', '#'])
             && !url.chars().any(char::is_control),
-        "无效或不受支持的远端地址"
+        i18n::ui().invalid_or_unsupported_remote_url
     );
     if let Some((scheme, rest)) = url.split_once("://") {
         ensure!(
             matches!(scheme, "https" | "http" | "ssh" | "git" | "file"),
-            "不支持此协议"
+            i18n::ui().unsupported_protocol
         );
         let authority = rest.split('/').next().unwrap_or_default();
         if scheme != "file" {
             ensure!(
                 !authority.is_empty() && !authority.contains([' ', '\\']),
-                "请输入有效的主机地址"
+                i18n::ui().enter_a_valid_host
             );
         }
         if let Some((user, host)) = authority.rsplit_once('@') {
@@ -109,7 +110,7 @@ pub fn validate_url(url: &str) -> Result<()> {
                     && !user.is_empty()
                     && !host.is_empty()
                     && !user.contains([':', '@', '%']),
-                "请通过系统凭据管理器登录，地址中不能含密码或令牌"
+                i18n::ui().remote_credentials_warning
             );
         }
     }
@@ -149,7 +150,7 @@ impl Git {
         &self.common_dir
     }
     pub fn open(dir: &Path, exe: &Path) -> Result<Self> {
-        ensure!(dir.is_dir(), "请选择已有的本地仓库目录");
+        ensure!(dir.is_dir(), i18n::ui().choose_an_existing_local_repository);
         let mut g = Self::new(dir, exe);
         let paths = g.text(&[
             "rev-parse",
@@ -159,15 +160,19 @@ impl Git {
             "--git-common-dir",
         ])?;
         let mut lines = paths.lines();
-        g.config.path = PathBuf::from(lines.next().context("找不到工作区")?);
-        g.git_dir = PathBuf::from(lines.next().context("找不到 Git 目录")?);
-        g.common_dir = PathBuf::from(lines.next().context("找不到共享 Git 目录")?);
+        g.config.path = PathBuf::from(lines.next().context(i18n::ui().working_tree_not_found)?);
+        g.git_dir = PathBuf::from(lines.next().context(i18n::ui().git_directory_not_found)?);
+        g.common_dir = PathBuf::from(
+            lines
+                .next()
+                .context(i18n::ui().shared_git_directory_not_found)?,
+        );
         ensure!(
             lines.next().is_none()
                 && g.config.path.is_absolute()
                 && g.git_dir.is_absolute()
                 && g.common_dir.is_absolute(),
-            "无法解析 Git 目录"
+            i18n::ui().cannot_resolve_git_directory
         );
         Ok(g)
     }
@@ -182,20 +187,20 @@ impl Git {
     ) -> Result<Self> {
         ensure!(
             !dir.exists() || (dir.is_dir() && dir.read_dir()?.next().is_none()),
-            "目标目录必须为空"
+            i18n::ui().destination_must_be_empty
         );
         let parent = dir
             .parent()
             .filter(|d| d.is_dir())
-            .context("请先选择存在的上级目录")?;
-        let target = dir.to_str().context("无效的目标路径")?;
+            .context(i18n::ui().select_an_existing_parent_folder)?;
+        let target = dir.to_str().context(i18n::ui().invalid_destination)?;
         let git = Self::new(parent, exe);
         if let Some(url) = remote {
             validate_url(url)?;
             git.transmit(
                 &["clone", "--progress", "--", url, target],
                 transfer,
-                "克隆仓库",
+                i18n::ui().clone_repository,
             )?;
         } else {
             git.write(&["init", "-b", "main", "--", target], None)?;
@@ -295,11 +300,11 @@ impl Git {
         Ok(String::from_utf8(self.query(
             args,
             &Cancel::default(),
-            8 * 1024 * 1024,
+            limits::COMMAND_OUTPUT,
         )?)?)
     }
     fn write(&self, args: &[&str], data: Option<&[u8]>) -> Result<String> {
-        let out = self.run(args, data, None, 8 * 1024 * 1024)?;
+        let out = self.run(args, data, None, limits::COMMAND_OUTPUT)?;
         Ok(safe_error(&out))
     }
     fn run(
@@ -319,7 +324,10 @@ impl Git {
         cap: usize,
         env: &[(&str, &str)],
     ) -> Result<Vec<u8>> {
-        ensure!(!cancel.is_some_and(Cancel::cancelled), "读取已取消");
+        ensure!(
+            !cancel.is_some_and(Cancel::cancelled),
+            i18n::ui().read_canceled
+        );
         let mut command = self.command(cancel.is_some(), args[0]);
         command.envs(env.iter().copied());
         // Restrict literal matching to commands receiving our pathspecs. A blanket
@@ -360,7 +368,7 @@ impl Git {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = launch::spawn(&mut command, "无法运行 Git，请检查 Git 路径与仓库目录")?;
+        let mut child = launch::spawn(&mut command, i18n::ui().git_launch_error)?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let read = thread::spawn(move || read_capped(stdout, cap));
@@ -378,7 +386,7 @@ impl Git {
                 if token.cancelled() {
                     let _ = child.kill();
                     let _ = child.wait();
-                    bail!("读取已取消")
+                    bail!(i18n::ui().read_canceled)
                 }
                 wait_for_read(&child)?;
             }
@@ -387,27 +395,24 @@ impl Git {
         };
         let out = read
             .join()
-            .map_err(|_| anyhow::anyhow!("读取 Git 输出失败"))??;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_git_output))??;
         let diag = err
             .join()
-            .map_err(|_| anyhow::anyhow!("读取 Git 错误失败"))??;
-        ensure!(
-            out.len() <= cap,
-            "结果过大，已停止加载。请使用更小的范围或外部工具查看"
-        );
+            .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_git_errors))??;
+        ensure!(out.len() <= cap, i18n::ui().result_too_large);
         let conflict = (args.contains(&"--no-index") || matches!(args[0], "merge-tree" | "grep"))
             && status.code() == Some(1);
         if !status.success() && !conflict {
             let msg = safe_error(if diag.is_empty() { &out } else { &diag });
-            bail!(
-                "git {} 失败 · {}",
+            bail!(i18n::fmt!(
+                git_failed,
                 args[0],
                 if msg.is_empty() {
                     status.to_string()
                 } else {
                     msg
                 }
-            );
+            ));
         }
         sent?;
         Ok(out)

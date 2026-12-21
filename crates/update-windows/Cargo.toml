@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+i18n.workspace = true
 platform.workspace = true
 update-core.workspace = true
 anyhow.workspace = true

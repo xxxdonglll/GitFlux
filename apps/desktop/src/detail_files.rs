@@ -11,7 +11,8 @@ pub(super) struct Files {
 }
 impl Files {
     pub fn new(w: &mut Window, cx: &mut Context<Desktop>) -> Self {
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("筛选文件或路径"));
+        let input =
+            cx.new(|cx| InputState::new(w, cx).placeholder(i18n::ui().filter_files_or_paths));
         cx.subscribe(&input, |s, t, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change)
                 && !t.read(cx).is_composing()
@@ -133,7 +134,7 @@ impl Desktop {
             )
             .child(
                 ellipsis(if n == total {
-                    format!("({n} 文件)")
+                    i18n::fmt!(files, n)
                 } else {
                     format!("({n}/{total})")
                 })

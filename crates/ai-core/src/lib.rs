@@ -1,4 +1,5 @@
 //! Only the adapter can request a credential. A model never receives Git handles.
+pub mod limits;
 use anyhow::{Result, ensure};
 use zeroize::Zeroizing;
 
@@ -8,7 +9,7 @@ impl Secret {
         let raw = Zeroizing::new(raw);
         ensure!(
             (8..=512).contains(&raw.len()) && raw.bytes().all(|c| c.is_ascii_graphic()),
-            "请输入有效的 API Key，不能包含空格或换行"
+            i18n::ui().enter_a_valid_api_key_without_whitespace
         );
         Ok(Self(raw))
     }
@@ -61,11 +62,11 @@ pub struct Access {
 impl Access {
     pub fn check_selection(&self, model: &str, effort: &str) -> Result<()> {
         let Some(info) = self.models.iter().find(|m| m.id == model) else {
-            anyhow::bail!("连接成功，但当前账号未列出所选模型 {model}");
+            anyhow::bail!(i18n::fmt!(model_not_listed, model));
         };
         ensure!(
             info.efforts.contains(&effort),
-            "所选模型不支持当前思考强度，请重新选择"
+            i18n::ui().incompatible_effort
         );
         Ok(())
     }
@@ -75,7 +76,7 @@ pub trait EntitlementProvider {
 }
 pub type Stop<'a> = dyn Fn() -> bool + Sync + 'a;
 pub fn check(stop: &Stop<'_>) -> Result<()> {
-    ensure!(!stop(), "AI 任务已停止");
+    ensure!(!stop(), i18n::ui().ai_task_stopped);
     Ok(())
 }
 pub struct Request<'a> {

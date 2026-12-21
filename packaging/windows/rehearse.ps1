@@ -63,7 +63,7 @@ try {
     $version=[regex]::Match($toml,'(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
     $prior='0.0.1'
     $toml=$toml.Replace('members = ["apps/*", "crates/*", "features/*", "tools/bench"]','members = ["apps/bootstrap", "crates/*"]').Replace('default-members = ["apps/desktop"]','default-members = ["apps/bootstrap"]')
-    foreach($dir in 'crates/update-core','crates/update-windows','crates/platform','crates/ai-core','apps/bootstrap','apps/desktop/assets'){
+    foreach($dir in 'crates/update-core','crates/update-windows','crates/platform','crates/ai-core','crates/i18n','apps/bootstrap','apps/desktop/assets'){
         $dst=Join-Path $test $dir
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)|Out-Null
         Copy-Item -Recurse -LiteralPath $dir -Destination $dst

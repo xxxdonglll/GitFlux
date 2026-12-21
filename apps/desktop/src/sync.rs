@@ -20,7 +20,7 @@ impl Desktop {
     }
     pub(super) fn track_transfer(&mut self, t: Transfer, cx: &mut Context<Self>) -> Transfer {
         self.busy = true;
-        self.info("正在准备传输…");
+        self.info(i18n::ui().preparing_transfer);
         self.sync.task = Some(t.clone());
         self.sync.progress = t.progress();
         self.sync.serial += 1;
@@ -68,7 +68,7 @@ impl Desktop {
             return;
         }
         self.busy = true;
-        self.info("正在核对实际远端和引用…");
+        self.info(i18n::ui().checking_remote_and_refs);
         worker(
             cx,
             move || repo.sync_plan(op),
@@ -81,37 +81,35 @@ impl Desktop {
                         return;
                     }
                 };
-                let mut prompt = format!(
-                    "远端  {}\n地址  {}\n\n{}",
+                let mut prompt = i18n::fmt!(
+                    remote_url,
                     plan.remote(),
                     plan.endpoint(),
                     remotes::describe(plan.op())
                 );
                 if !plan.source().is_empty() {
-                    prompt.push_str(&format!(
-                        "\n本地对象  {}\n目标引用  {}",
+                    prompt.push_str(&i18n::fmt!(
+                        local_object_target_ref,
                         plan.source(),
                         plan.target()
                     ));
                 }
                 if matches!(plan.op(), Request::Pull { .. }) {
-                    prompt.push_str(
-                        "\n\n有已跟踪的本地改动时会自动贮藏，整合后恢复。未跟踪文件保留原位。",
-                    );
+                    prompt.push_str(i18n::ui().autostash_hint);
                 }
                 if let Some(oid) = plan.expected() {
-                    prompt.push_str(&format!("\n预期远端  {oid}"))
+                    prompt.push_str(&i18n::fmt!(expected_remote, oid))
                 }
                 s.form = Some(Form {
                     id: "sync-confirm",
-                    title: format!("确认{}", remotes::action_name(plan.op())),
+                    title: i18n::fmt!(confirm_action, remotes::action_name(plan.op())),
                     prompt,
                     fields: vec![],
                     action: None,
                 });
                 s.sync.plan = Some(plan);
                 timings::mark("sync_confirmation_ready");
-                s.info("请核对远端地址和操作范围");
+                s.info(i18n::ui().review_remote_url_and_operation_scope);
                 cx.notify()
             },
         )
@@ -144,9 +142,11 @@ impl Desktop {
                         s.keys_state.integration = None;
                         s.form = Some(Form {
                             id: "sync-diverged",
-                            title: "本地与上游已分叉".into(),
-                            prompt: format!(
-                                "{} · {}\n本地  {}（独有 {ahead} 条）\n上游  {}（独有 {behind} 条）\n\n合并会保留双方提交并创建合并提交。选择「预览变基…」检查将重放的提交和恢复方式。取消将保留已获取的远端引用和当前本地分支。",
+                            title: i18n::ui().branches_have_diverged.into(),
+                            prompt: i18n::fmt!(
+                                divergence_prompt,
+                                ahead,
+                                behind,
                                 p.remote(),
                                 p.target(),
                                 p.source(),
@@ -155,18 +155,16 @@ impl Desktop {
                             action: None,
                             fields: vec![],
                         });
-                        s.info("已获取上游提交，请选择整合方式");
+                        s.info(i18n::ui().upstream_fetched_choose_how_to_integrate);
                         timings::mark("pull_diverged");
                         s.sync.divergence = Some(d);
                     }
                     Err(e) if push => {
-                        let msg = format!(
-                            "{e:#}\n请先核实远端引用，再决定是否需要推送。核实只读取目标，不会重试写入。"
-                        );
+                        let msg = i18n::fmt!(verify_push_hint, e);
                         s.fail(&msg);
                         s.form = Some(Form {
                             id: "sync-verify",
-                            title: "推送未确认".into(),
+                            title: i18n::ui().push_unconfirmed.into(),
                             prompt: msg,
                             action: None,
                             fields: vec![],
@@ -210,7 +208,7 @@ impl Desktop {
                 };
                 s.form = Some(Form {
                     id: "about",
-                    title: "远端核实结果".into(),
+                    title: i18n::ui().remote_verification.into(),
                     prompt: message,
                     action: None,
                     fields: vec![],
@@ -233,7 +231,7 @@ impl Desktop {
         self.form = None;
         self.focus.focus(w, cx);
         self.busy = true;
-        self.info("正在读取本地独有提交…");
+        self.info(i18n::ui().reading_local_only_commits);
         let generation = self.epoch.repo;
         worker(
             cx,
@@ -246,23 +244,25 @@ impl Desktop {
                 match result {
                     Ok(d) => {
                         let Some(plan) = d.preview() else {
-                            return s.fail("未生成变基预览，请重新拉取");
+                            return s.fail(i18n::ui().rebase_preview_unavailable_pull_again);
                         };
                         let (ahead, behind) = d.counts();
-                        let prompt = format!(
-                            "本地独有 {ahead} 条，上游独有 {behind} 条。\n{}",
+                        let prompt = i18n::fmt!(
+                            local_only_upstream_only,
+                            ahead,
+                            behind,
                             history_edit::rebase_prompt(plan)
                         );
                         s.sync.divergence = Some(d);
                         s.keys_state.confirm = false;
                         s.form = Some(Form {
                             id: "pull-rebase",
-                            title: "确认拉取并变基".into(),
+                            title: i18n::ui().confirm_pull_with_rebase.into(),
                             prompt,
                             fields: vec![],
                             action: None,
                         });
-                        s.info("请核对提交范围与恢复方式");
+                        s.info(i18n::ui().review_commit_range_and_recovery_options);
                         timings::mark("pull_rebase_preview");
                     }
                     Err(e) => s.fail(format!("{e:#}")),
@@ -287,7 +287,7 @@ impl Desktop {
         self.form = None;
         self.focus.focus(w, cx);
         self.busy = true;
-        self.info("正在整合上游提交…");
+        self.info(i18n::ui().integrating_upstream);
         worker(
             cx,
             move || repo.integrate(&d, mode),

@@ -1,4 +1,5 @@
 pub mod credentials;
+pub mod limits;
 mod preferences;
 pub mod subscription;
 use anyhow::{Context, Result, ensure};
@@ -14,6 +15,8 @@ use std::{
 #[serde(default)]
 pub struct Preferences {
     pub theme: ThemePreference,
+    pub language: i18n::Language,
+    pub ai_language: i18n::Language,
     pub ai: AiPreferences,
     pub display: Display,
     pub projects: std::collections::BTreeMap<PathBuf, Project>,
@@ -27,10 +30,30 @@ pub struct Preferences {
     pub last: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiService {
+    DeepSeek,
+    ChatGpt,
+}
+
+impl AiService {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DeepSeek => "DeepSeek",
+            Self::ChatGpt => "ChatGPT",
+        }
+    }
+}
+
 /// Provider IDs only. Missing fields follow the adapter's defaults on upgrade.
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_service: Option<AiService>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict_service: Option<AiService>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chatgpt: Option<ChatPreferences>,
     // Keep the original DeepSeek keys intact for upgrades.
@@ -66,9 +89,9 @@ fn ai_settings_are_global_and_legacy_files_keep_their_preferences() {
             .unwrap();
     assert_eq!(prefs.ai, AiPreferences::default());
     prefs.ai = AiPreferences {
-        chatgpt: None,
         model: Some("deepseek-v4-pro".into()),
         reasoning_effort: Some("max".into()),
+        ..Default::default()
     };
     let json = serde_json::to_value(&prefs).unwrap();
     assert_eq!(
@@ -99,9 +122,13 @@ fn switching_providers_and_accounts_preserves_independent_model_choices() {
             },
         );
     }
+    ai.description_service = Some(AiService::DeepSeek);
+    ai.conflict_service = Some(AiService::ChatGpt);
     let mut restored: AiPreferences =
         serde_json::from_slice(&serde_json::to_vec(&ai).unwrap()).unwrap();
     let selected = restored.subscription().unwrap();
+    assert_eq!(restored.description_service, Some(AiService::DeepSeek));
+    assert_eq!(restored.conflict_service, Some(AiService::ChatGpt));
     assert_eq!(selected.choices[&selected.account].effort, "medium");
     assert_eq!(selected.choices["one"].model, "first");
     restored.chatgpt.as_mut().unwrap().active = false;
@@ -161,6 +188,18 @@ pub fn bundled_git() -> Option<PathBuf> {
     let p = exe.parent()?.join("git/cmd/git.exe");
     p.is_file().then_some(p)
 }
+fn settings_write_error(error: std::io::Error) -> anyhow::Error {
+    let text = i18n::ui();
+    let reason = match error.kind() {
+        std::io::ErrorKind::PermissionDenied => text.settings_access_denied,
+        _ => text.settings_write_failed,
+    };
+    match error.raw_os_error() {
+        Some(code) => anyhow::anyhow!(i18n::fmt!(settings_os_error, reason, code)),
+        None => anyhow::Error::from(error).context(reason),
+    }
+}
+
 impl Preferences {
     pub fn load() -> Self {
         let mut conf: Self = data_file()
@@ -181,12 +220,16 @@ impl Preferences {
         conf
     }
     pub fn save(&self) -> Result<()> {
-        let p = data_file().context("无法定位本地配置目录")?;
-        fs::create_dir_all(p.parent().unwrap())?;
+        let p = data_file().context(i18n::ui().cannot_locate_local_settings_folder)?;
+        fs::create_dir_all(p.parent().unwrap()).map_err(settings_write_error)?;
         let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(tmp, p)?;
-        Ok(())
+        let data = serde_json::to_vec_pretty(self)?;
+        fs::write(&tmp, data).map_err(settings_write_error)?;
+        fs::rename(&tmp, p)
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&tmp);
+            })
+            .map_err(settings_write_error)
     }
     pub fn remember(&mut self, path: &Path) {
         if !self.tabs.iter().any(|p| p == path) {
@@ -194,7 +237,7 @@ impl Preferences {
         }
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_owned());
-        self.recent.truncate(30);
+        self.recent.truncate(limits::RECENT_REPOSITORIES);
         self.last = Some(path.to_owned());
     }
     pub fn toggle_bookmark(&mut self, path: &Path) -> bool {
@@ -217,6 +260,25 @@ impl Preferences {
     }
 }
 
+#[test]
+fn upgrades_preserve_repository_settings_with_missing_or_unknown_languages() {
+    let legacy: Preferences = serde_json::from_str(r#"{"tabs":["repo"],"theme":"dark"}"#).unwrap();
+    assert_eq!(legacy.language, i18n::Language::Chinese);
+    assert_eq!(legacy.ai_language, i18n::Language::Chinese);
+    let next: Preferences =
+        serde_json::from_str(r#"{"tabs":["repo"],"language":"unknown","ai_language":"en"}"#)
+            .unwrap();
+    assert_eq!(next.tabs, legacy.tabs);
+    assert_eq!(next.language, i18n::Language::Chinese);
+    assert_eq!(next.ai_language, i18n::Language::English);
+    let saved = serde_json::to_string(&next).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Preferences>(&saved)
+            .unwrap()
+            .ai_language,
+        next.ai_language
+    );
+}
 #[test]
 fn migrate_sessions_and_keep_bookmarks_separate() {
     let mut prefs: Preferences =
@@ -243,11 +305,13 @@ fn migrate_sessions_and_keep_bookmarks_separate() {
     assert_eq!(prefs.recent, [b, c, a]);
 }
 pub fn terminal(path: &Path) -> Result<()> {
-    ensure!(path.is_dir(), "目录不存在");
+    ensure!(path.is_dir(), i18n::ui().directory_missing);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let dir = PathBuf::from(std::env::var_os("SystemRoot").context("找不到 Windows 系统目录")?);
+        let dir = PathBuf::from(
+            std::env::var_os("SystemRoot").context(i18n::ui().windows_system_folder_missing)?,
+        );
         Command::new(dir.join("System32/cmd.exe"))
             .arg("/D")
             .creation_flags(0x10)
@@ -261,9 +325,13 @@ pub fn terminal(path: &Path) -> Result<()> {
     Ok(())
 }
 pub fn reveal(path: &Path) -> Result<()> {
+    // Git reports paths with forward slashes. Explorer expects native separators.
     #[cfg(windows)]
-    let exe = PathBuf::from(std::env::var_os("SystemRoot").context("找不到系统目录")?)
-        .join("explorer.exe");
+    let path = std::path::absolute(path)?;
+    #[cfg(windows)]
+    let exe =
+        PathBuf::from(std::env::var_os("SystemRoot").context(i18n::ui().system_folder_missing)?)
+            .join("explorer.exe");
     #[cfg(target_os = "macos")]
     let exe = "open";
     #[cfg(all(not(windows), not(target_os = "macos")))]
@@ -279,8 +347,10 @@ pub fn edit_file(root: &Path, relative: &str) -> Result<()> {
         exe
     } else {
         #[cfg(windows)]
-        let exe = PathBuf::from(std::env::var_os("SystemRoot").context("找不到 Windows 系统目录")?)
-            .join("System32/notepad.exe");
+        let exe = PathBuf::from(
+            std::env::var_os("SystemRoot").context(i18n::ui().windows_system_folder_missing)?,
+        )
+        .join("System32/notepad.exe");
         #[cfg(target_os = "macos")]
         let exe = PathBuf::from("open");
         #[cfg(not(any(target_os = "macos", windows)))]
@@ -290,6 +360,6 @@ pub fn edit_file(root: &Path, relative: &str) -> Result<()> {
     Command::new(editor)
         .arg(path)
         .spawn()
-        .context("无法打开外部编辑器")?;
+        .context(i18n::ui().cannot_open_external_editor)?;
     Ok(())
 }

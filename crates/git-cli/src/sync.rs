@@ -74,7 +74,7 @@ impl Git {
         validate_ref(name)?;
         ensure!(
             self.text(&["remote"])?.lines().any(|r| r == name),
-            "请选择已配置的远端名称"
+            i18n::ui().choose_a_configured_remote
         );
         let result = if push {
             self.text(&["remote", "get-url", "--push", "--all", name])?
@@ -82,11 +82,8 @@ impl Git {
             self.text(&["remote", "get-url", "--all", name])?
         };
         let mut lines = result.lines();
-        let url = lines.next().context("请先设置远端地址")?;
-        ensure!(
-            lines.next().is_none(),
-            "该远端配置了多个地址，请先在 Git 中明确唯一目标"
-        );
+        let url = lines.next().context(i18n::ui().set_remote_url_first)?;
+        ensure!(lines.next().is_none(), i18n::ui().multiple_remote_urls);
         validate_url(url)?;
         Ok(url.into())
     }
@@ -95,7 +92,7 @@ impl Git {
         let oid = s.trim_end();
         ensure!(
             matches!(oid.len(), 40 | 64) && oid.bytes().all(|x| x.is_ascii_hexdigit()),
-            "无效的引用"
+            i18n::ui().invalid_ref
         );
         Ok(oid.into())
     }
@@ -104,10 +101,10 @@ impl Git {
         let field = |key: &str| -> Result<String> {
             let out = self
                 .text(&["config", "--get-all", &format!("branch.{branch}.{key}")])
-                .context("当前分支没有可用上游")?;
+                .context(i18n::ui().no_available_upstream)?;
             ensure!(
                 out.lines().count() == 1,
-                "当前分支跟踪多个目标，请在 Git 中确认"
+                i18n::ui().multiple_tracking_targets
             );
             Ok(out.trim_end().into())
         };
@@ -115,10 +112,10 @@ impl Git {
         let target = field("merge")?;
         let name = target
             .strip_prefix("refs/heads/")
-            .context("上游不是远端分支")?;
+            .context(i18n::ui().upstream_is_not_a_remote_branch)?;
         ensure!(
             format!("{remote}/{name}") == upstream && remote != "." && name != "HEAD",
-            "跟踪目标已变化，请刷新并确认远端分支"
+            i18n::ui().tracking_ref_changed
         );
         self.text(&["check-ref-format", &target])?;
         Ok((remote, target))
@@ -147,11 +144,11 @@ impl Git {
                         self.text(&["rev-parse", "--symbolic-full-name", "@{upstream}"])?;
                     ensure!(
                         tracked.trim_end() == reference,
-                        "上游引用映射不明确，请先核对跟踪关系"
+                        i18n::ui().ambiguous_upstream
                     );
                     expected = Some(
                         self.sync_oid(&reference)
-                            .context("请先获取目标分支，再确认受保护推送")?,
+                            .context(i18n::ui().fetch_before_lease)?,
                     );
                 }
                 remote
@@ -172,7 +169,9 @@ impl Git {
                 validate_ref(tag)?;
                 target = format!("refs/tags/{tag}");
                 self.text(&["check-ref-format", &target])?;
-                source = self.sync_oid(&target).context("本地标签不存在")?;
+                source = self
+                    .sync_oid(&target)
+                    .context(i18n::ui().local_tag_missing)?;
                 remote.clone()
             }
         };
@@ -186,18 +185,18 @@ impl Git {
                 "--get",
                 &format!("remote.{remote}.mirror"),
             ])?;
-            ensure!(mirror.trim() == "false", "不支持镜像远端，请改用普通远端");
+            ensure!(mirror.trim() == "false", i18n::ui().unsupported_mirror);
         }
         if matches!(op, SetUrl { .. }) || expected.is_some() {
             ensure!(
                 self.remote_address(&remote, !push)? == url,
-                "获取和推送地址不同，请先在 Git 中核实两个端点"
+                i18n::ui().fetch_and_push_urls_differ_verify_both
             );
             if matches!(op, SetUrl { .. }) {
                 ensure!(
                     self.text(&["config", "--get-all", &format!("remote.{remote}.pushurl")])
                         .is_err(),
-                    "远端设置了独立推送地址，请在 Git 中一起调整"
+                    i18n::ui().separate_push_url
                 );
             }
         }
@@ -213,7 +212,7 @@ impl Git {
     fn verify_sync(&self, p: &SyncPlan) -> Result<()> {
         ensure!(
             &self.sync_plan(p.op.clone())? == p,
-            "远端地址、上游或提交已变化，操作未执行。请刷新并重新确认"
+            i18n::ui().sync_target_changed
         );
         Ok(())
     }
@@ -227,7 +226,7 @@ impl Git {
         defer_fast_forward: bool,
     ) -> Result<SyncOutcome> {
         use SyncRequest::*;
-        t.begin("核对远端和本地分支")?;
+        t.begin(i18n::ui().checking_local_and_remote_branches)?;
         self.verify_sync(p)?;
         let name = p.remote();
         let message = match &p.op {
@@ -250,22 +249,27 @@ impl Git {
                         &mapping,
                     ],
                     t,
-                    "获取远端引用",
+                    i18n::ui().fetching_remote_refs,
                 )?;
-                format!(
-                    "已获取 {name} 的{}",
-                    if *tags { "分支和标签" } else { "分支" }
+                i18n::fmt!(
+                    fetched_from,
+                    name,
+                    if *tags {
+                        i18n::ui().branches_and_tags
+                    } else {
+                        i18n::ui().branch
+                    }
                 )
             }
             SetUrl { url, .. } => {
                 t.integrating()?;
                 self.write(&["remote", "set-url", name, url], None)?;
-                format!("已更新 {name} 地址")
+                i18n::fmt!(updated_url_for, name)
             }
             Remove { .. } => {
                 t.integrating()?;
                 self.write(&["remote", "remove", name], None)?;
-                format!("已移除本地远端配置 {name}")
+                i18n::fmt!(removed_remote_configuration_for, name)
             }
             Pull { upstream, .. } => {
                 let tracking = format!("refs/remotes/{upstream}");
@@ -284,7 +288,7 @@ impl Git {
                         &mapping,
                     ],
                     t,
-                    "获取上游分支",
+                    i18n::ui().fetching_upstream,
                 )?;
                 self.verify_sync(p)?;
                 let fetched = self.sync_oid(&tracking)?;
@@ -295,12 +299,17 @@ impl Git {
                     &format!("{}...{fetched}", p.source),
                 ])?;
                 let mut n = counts.split_whitespace().map(str::parse::<usize>);
-                let ahead = n.next().context("无法判断本地分支")??;
-                let behind = n.next().context("无法判断远端分支")??;
+                let ahead = n
+                    .next()
+                    .context(i18n::ui().cannot_determine_local_branch)??;
+                let behind = n
+                    .next()
+                    .context(i18n::ui().cannot_determine_remote_branch)??;
                 t.integrating()?;
                 if behind == 0 {
-                    return Ok(SyncOutcome::Complete(format!(
-                        "无需拉取，本地领先 {ahead} 个提交"
+                    return Ok(SyncOutcome::Complete(i18n::fmt!(
+                        local_branch_ahead_by_no_pull_needed,
+                        ahead
                     )));
                 }
                 if ahead > 0 || defer_fast_forward {
@@ -324,7 +333,7 @@ impl Git {
                     ],
                     None,
                 )?;
-                format!("已从 {upstream} 快进 {behind} 个提交")
+                i18n::fmt!(fast_forwarded_commits_from, upstream, behind)
             }
             Push { .. } | Publish { .. } | PushTag { .. } => {
                 let mut args = vec![
@@ -346,21 +355,21 @@ impl Git {
                 };
                 let spec = format!("{source}:{}", p.target);
                 args.extend(["--", name, &spec]);
-                self.transmit(&args, t, "推送对象")?;
-                format!("已推送至 {name} · {}", p.target)
+                self.transmit(&args, t, i18n::ui().pushing_objects)?;
+                i18n::fmt!(pushed_to, name, p.target)
             }
         };
         Ok(SyncOutcome::Complete(message))
     }
     pub fn verify_divergence(&self, d: &Divergence) -> Result<(String, String)> {
         let SyncRequest::Pull { branch, upstream } = &d.plan.op else {
-            bail!("缺少拉取预览")
+            bail!(i18n::ui().pull_preview_missing)
         };
         self.verify_sync(&d.plan)?;
         let target = format!("refs/remotes/{upstream}");
         ensure!(
             self.sync_oid(&target)? == d.fetched,
-            "上游已再次变化，请重新拉取"
+            i18n::ui().upstream_changed_again_pull_again
         );
         Ok((branch.clone(), target))
     }
@@ -370,7 +379,7 @@ impl Git {
         let plan = self.plan_rebase(branch, d.plan.source.clone(), &target, c)?;
         ensure!(
             plan.target_tip == d.fetched,
-            "上游在预览时已变化，请重新拉取"
+            i18n::ui().upstream_changed_during_preview_pull_again
         );
         d.preview = Some(Box::new(plan));
         Ok(d)
@@ -392,22 +401,27 @@ impl Git {
                 None,
             )?,
             Integration::Rebase => {
-                let plan = d.preview().context("请先预览拉取变基范围")?;
+                let plan = d
+                    .preview()
+                    .context(i18n::ui().preview_pull_rebase_range_first)?;
                 return self.rebase_checked(plan, Some(&tracking));
             }
         };
-        Ok("已整合上游提交".into())
+        Ok(i18n::ui().upstream_integrated.into())
     }
     pub fn verify_push(&self, p: &SyncPlan, t: &Transfer) -> Result<String> {
-        ensure!(p.is_push(), "仅可核实已确认的推送");
+        ensure!(
+            p.is_push(),
+            i18n::ui().only_confirmed_pushes_can_be_verified
+        );
         ensure!(
             self.remote_address(&p.remote, true)? == p.url,
-            "推送地址已变化，请先核对原目标"
+            i18n::ui().push_endpoint_changed
         );
         let result = self.transmit(
             &["ls-remote", "--refs", "--", &p.url, &p.target],
             t,
-            "核实远端提交",
+            i18n::ui().verifying_remote_commit,
         )?;
         let output = std::str::from_utf8(&result)?;
         let found = output
@@ -416,18 +430,13 @@ impl Git {
             .find(|(_, r)| *r == p.target)
             .map(|(id, _)| id);
         match found {
-            Some(id) if id == p.source => {
-                Ok(format!("已核实，远端 {} 指向预期提交 {id}", p.target))
-            }
+            Some(id) if id == p.source => Ok(i18n::fmt!(verified_remote_at, id, p.target)),
             Some(id)
                 if matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()) =>
             {
-                bail!(
-                    "远端当前为 {id}，与预期 {} 不同。请获取并核对历史，未重新推送",
-                    p.source
-                )
+                bail!(i18n::fmt!(remote_oid_mismatch, id, p.source))
             }
-            _ => bail!("未发现目标引用，请检查权限和远端历史，未重新推送"),
+            _ => bail!(i18n::ui().missing_remote_ref),
         }
     }
 }

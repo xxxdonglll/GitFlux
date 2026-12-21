@@ -32,12 +32,18 @@ impl WorktreePlan {
 fn fingerprint(root: &Path, file: &Change, opened: SystemTime) -> Result<Option<digest::Digest>> {
     let path = safe_path(root, &file.path)?;
     if file.code == 'D' {
-        ensure!(!path.try_exists()?, "文件已重新出现，请刷新后重试");
+        ensure!(
+            !path.try_exists()?,
+            i18n::ui().file_reappeared_refresh_and_retry
+        );
         return Ok(None);
     }
     let meta = path.symlink_metadata()?;
-    ensure!(meta.is_file(), "只支持普通文件");
-    ensure!(meta.modified()? <= opened, "文件已变化，请刷新后重试");
+    ensure!(meta.is_file(), i18n::ui().regular_files_only);
+    ensure!(
+        meta.modified()? <= opened,
+        i18n::ui().file_changed_refresh_and_retry
+    );
     let mut input = fs::File::open(path)?;
     let mut hash = digest::Context::new(&digest::SHA256);
     let mut buffer = [0; 64 * 1024];
@@ -67,7 +73,7 @@ impl Repository {
         expected: Arc<Status>,
         opened: SystemTime,
     ) -> Result<WorktreePlan> {
-        ensure!(!files.is_empty(), "没有符合条件的文件");
+        ensure!(!files.is_empty(), i18n::ui().no_eligible_work_files);
         let mut remaining: HashSet<_> = expected
             .unstaged
             .iter()
@@ -78,8 +84,7 @@ impl Repository {
         for file in &files {
             ensure!(
                 action.accepts(file) && remaining.remove(&(file.path.as_str(), file.code)),
-                "无效的文件操作目标 {}",
-                file.path
+                i18n::fmt!(invalid_file_target, file.path)
             );
             contents
                 .push(fingerprint(self.path(), file, opened).with_context(|| file.path.clone())?);
@@ -97,8 +102,11 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
-        ensure!(self.path() == plan.root, "仓库已切换，请重新选择");
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
+        ensure!(
+            self.path() == plan.root,
+            i18n::ui().repository_switched_select_again
+        );
         // Hash before re-reading Git so that staging a large file during
         // verification cannot turn a delete into removal of a tracked path.
         for (file, expected) in plan.files.iter().zip(&plan.contents) {
@@ -107,8 +115,7 @@ impl Repository {
             ensure!(
                 actual.as_ref().map(|hash| hash.as_ref())
                     == expected.as_ref().map(|hash| hash.as_ref()),
-                "{} 内容已变化，请刷新后重试",
-                file.path
+                i18n::fmt!(changed_refresh_and_retry, file.path)
             );
         }
         // Re-read Git directly, including ignore rules for untracked files.
@@ -121,7 +128,7 @@ impl Repository {
             old.head == current.head
                 && old.branch == current.branch
                 && old.operation == current.operation,
-            "仓库状态已变化，请刷新后重试"
+            i18n::ui().repository_changed_refresh_and_retry
         );
         let changes: HashMap<_, _> = current.unstaged.iter().map(|f| (&f.path, f)).collect();
         let before = indexed(old);
@@ -130,15 +137,14 @@ impl Repository {
             ensure!(
                 changes.get(&file.path) == Some(&file)
                     && before.get(file.path.as_str()) == after.get(file.path.as_str()),
-                "{} 的 Git 状态已变化，请刷新后重试",
-                file.path
+                i18n::fmt!(file_status_changed, file.path)
             );
         }
         let result = match plan.action {
             WorktreeAction::Discard => self
                 .git
                 .restore_worktree(&plan.files)
-                .map(|_| format!("已丢弃 {} 个文件的未暂存改动", plan.files.len())),
+                .map(|_| i18n::fmt!(discarded_unstaged_changes_in_files, plan.files.len())),
             WorktreeAction::DeleteUntracked => self.delete_untracked(&plan.files),
         };
         self.clear_previews();
@@ -148,13 +154,8 @@ impl Repository {
     fn delete_untracked(&self, files: &[Change]) -> Result<String> {
         for (done, file) in files.iter().enumerate() {
             let path = safe_path(self.path(), &file.path).with_context(|| file.path.clone())?;
-            fs::remove_file(path).with_context(|| {
-                format!(
-                    "已删除 {done} 个文件，删除 {} 失败，后续文件未处理",
-                    file.path
-                )
-            })?;
+            fs::remove_file(path).with_context(|| i18n::fmt!(partial_deletion, done, file.path))?;
         }
-        Ok(format!("已删除 {} 个未跟踪文件", files.len()))
+        Ok(i18n::fmt!(deleted_untracked_files, files.len()))
     }
 }

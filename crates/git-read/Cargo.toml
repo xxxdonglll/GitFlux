@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+i18n.workspace = true
 git-cli.workspace = true
 git-model.workspace = true
 anyhow.workspace = true

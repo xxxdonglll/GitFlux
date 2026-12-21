@@ -84,7 +84,8 @@ impl Desktop {
             state.is_composing() && state.focus_handle(cx).is_focused(w)
         };
         if let Some(form) = &self.form
-            && form.fields.iter().any(active)
+            && (form.fields.iter().any(active)
+                || matches!(&form.action, Some(FormAction::Continue {editor, ..}) if editor.read(cx).is_composing()))
         {
             return true;
         }
@@ -134,13 +135,16 @@ impl Desktop {
         if self.context.is_some() || self.menu.is_some() || self.organizer.is_some() {
             return false;
         }
+        if self.language_picker_key(k, w, cx) {
+            return false;
+        }
         if let Some(handled) = self.ai_picker_keys(k, w, cx) {
             return handled;
         }
         if let Some(form) = &self.form {
             if key == "escape" {
                 self.stop_key_test();
-                self.cancel_theme_preview(cx);
+                self.cancel_settings_preview(w, cx);
                 self.cancel_sync_dialog();
                 self.form = None;
                 self.active_panel = None;
@@ -148,6 +152,22 @@ impl Desktop {
                 self.focus.focus(w, cx);
                 cx.notify();
                 return true;
+            }
+            if let Some(FormAction::Continue { editor, .. }) = &form.action {
+                let focus = editor.read(cx).focus_handle(cx);
+                if key == "enter" && focus.is_focused(w) {
+                    return false;
+                }
+                if key == "tab" && !m.control {
+                    self.keys_state.confirm = focus.is_focused(w);
+                    if self.keys_state.confirm {
+                        self.focus.focus(w, cx);
+                    } else {
+                        focus.focus(w, cx);
+                    }
+                    cx.notify();
+                    return true;
+                }
             }
             if form.id == "sync-diverged" && !m.control {
                 if key == "tab" {
@@ -190,6 +210,9 @@ impl Desktop {
                 return true;
             }
             if key == "tab" && !m.control {
+                if form.id == "settings" && self.focus_language(m.shift, w, cx) {
+                    return true;
+                }
                 let order = if form.id == "settings" {
                     self.options.focus_order(self.repo.is_some())
                 } else {
@@ -214,7 +237,7 @@ impl Desktop {
                 let allowed = if form.id == "settings" {
                     m.control
                 } else if form.fields.is_empty() {
-                    self.keys_state.confirm || form.id == "about"
+                    self.keys_state.confirm || matches!(form.id, "about" | "about-gitflux")
                 } else {
                     edit
                 };

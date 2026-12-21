@@ -10,7 +10,7 @@ pub fn hunk_patch(source: &str, indices: &[usize]) -> Result<String> {
         .collect::<Vec<_>>();
     ensure!(
         !indices.is_empty() && indices.iter().all(|i| *i < hunks.len()),
-        "请选择有效的改动区块"
+        i18n::ui().select_a_valid_hunk
     );
     let header = &source[..hunks[0]];
     ensure!(
@@ -23,7 +23,7 @@ pub fn hunk_patch(source: &str, indices: &[usize]) -> Result<String> {
         ]
         .iter()
         .any(|p| l.starts_with(p))),
-        "文件模式变化或重命名请按文件操作"
+        i18n::ui().stage_whole_file
     );
     let mut out = header.to_owned();
     hunks.push(source.len());
@@ -52,16 +52,13 @@ impl Git {
             && file.code != 'D'
             && let Ok(meta) = self.dir().join(&file.path).symlink_metadata()
             && meta.is_file()
-            && meta.len() > 2 * 1024 * 1024
+            && meta.len() > crate::limits::TEXT_PREVIEW as u64
         {
             let ext = std::path::Path::new(&file.path)
                 .extension()
                 .and_then(|e| e.to_str())
-                .unwrap_or("无扩展名");
-            return Ok(format!(
-                "大文件 · {ext} · {} 字节\n已跳过内容读取和文本差异，请按整个文件操作。",
-                meta.len()
-            ));
+                .unwrap_or(i18n::ui().no_extension);
+            return Ok(i18n::fmt!(large_file_summary, ext, meta.len()));
         }
         let mut args = vec![
             "diff",
@@ -83,13 +80,13 @@ impl Git {
             Side::Commit => {
                 ensure!(
                     revision.len() >= 7 && revision.bytes().all(|c| c.is_ascii_hexdigit()),
-                    "无效提交"
+                    i18n::ui().invalid_commit
                 );
                 if let Some(before) = base {
                     ensure!(
                         matches!(before.len(), 40 | 64)
                             && before.bytes().all(|b| b.is_ascii_hexdigit()),
-                        "无效的对比提交"
+                        i18n::ui().invalid_comparison_commit
                     );
                     args.extend([before, revision]);
                 } else {
@@ -106,8 +103,8 @@ impl Git {
             Side::Worktree if file.code == '?' => {
                 let path = self.dir().join(&file.path);
                 let meta = path.symlink_metadata()?;
-                if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
-                    return Ok(format!("无法预览此文件（{} 字节）", meta.len()));
+                if !meta.is_file() || meta.len() > crate::limits::TEXT_PREVIEW as u64 {
+                    return Ok(i18n::fmt!(cannot_preview_file_bytes, meta.len()));
                 }
                 args.extend(["--no-index", "--", "/dev/null", &file.path]);
             }
@@ -122,11 +119,9 @@ impl Git {
                 args.push(old);
             }
         }
-        let data = self.query(&args, token, 2 * 1024 * 1024)?;
-        Ok(
-            String::from_utf8(data)
-                .unwrap_or_else(|_| "非 UTF-8 文件，请使用外部工具查看。".into()),
-        )
+        let data = self.query(&args, token, crate::limits::TEXT_PREVIEW)?;
+        Ok(String::from_utf8(data)
+            .unwrap_or_else(|_| i18n::ui().non_utf_8_file_use_an_external.into()))
     }
     /// Restore just the named paths from the index. As for staging, run() sets
     /// GIT_LITERAL_PATHSPECS and the NUL-separated input bypasses argv limits.
@@ -138,7 +133,7 @@ impl Git {
                     .all(|f| git_model::WorktreeAction::Discard.accepts(f)
                         && !f.path.is_empty()
                         && !f.path.contains('\0')),
-            "请选择已跟踪文件的未暂存改动"
+            i18n::ui().select_unstaged_changes_in_a_tracked_file
         );
         let paths: Vec<_> = files
             .iter()
@@ -155,11 +150,14 @@ impl Git {
         )
     }
     fn paths(&self, files: &[Change], stage: bool) -> Result<String> {
-        ensure!(!files.is_empty(), "未选择文件");
+        ensure!(!files.is_empty(), i18n::ui().no_file_selected);
         let mut input = Vec::new();
         for f in files {
             for path in std::iter::once(&f.path).chain(f.old_path.iter()) {
-                ensure!(!path.is_empty() && !path.contains('\0'), "文件名无效");
+                ensure!(
+                    !path.is_empty() && !path.contains('\0'),
+                    i18n::ui().invalid_filename
+                );
                 input.extend_from_slice(path.as_bytes());
                 input.push(0);
             }
@@ -200,7 +198,7 @@ impl Git {
                 ensure!(
                     matches!(revision.len(), 40 | 64)
                         && revision.bytes().all(|c| c.is_ascii_hexdigit()),
-                    "无效提交"
+                    i18n::ui().invalid_commit
                 );
                 self.write(
                     &[
@@ -223,12 +221,12 @@ impl Git {
             } => {
                 ensure!(
                     file.side == Side::Worktree && file.old_path.is_none() && file.code == 'M',
-                    "只能丢弃已跟踪文件的未暂存文本修改"
+                    i18n::ui().invalid_discard_target
                 );
                 ensure!(
                     !original.is_empty()
                         && self.file_diff(file, "", &Cancel::default())? == **original,
-                    "差异已经变化，请刷新后重新选择"
+                    i18n::ui().diff_changed_refresh_and_select_again
                 );
                 let selection = if let Some(i) = hunk {
                     vec![*i]
@@ -249,9 +247,15 @@ impl Git {
             StageAll => self.write(&["add", "-A", "--", "."], None),
             UnstageAll => self.write(&["reset", "-q", "--", "."], None),
             Patch { file, original, .. } | Lines { file, original, .. } => {
-                ensure!(file.supports_content(), "只支持普通文本修改");
+                ensure!(
+                    file.supports_content(),
+                    i18n::ui().regular_text_changes_only
+                );
                 let actual = self.file_diff(file, "", &Cancel::default())?;
-                ensure!(actual == **original, "差异已经变化，请刷新后重新选择");
+                ensure!(
+                    actual == **original,
+                    i18n::ui().diff_changed_refresh_and_select_again
+                );
                 let content = super::selection::content_patch(&actual, file)?;
                 let patch = match action {
                     Patch { hunks, .. } => hunk_patch(&content, hunks)?,
@@ -271,7 +275,10 @@ impl Git {
                 self.write(&args, Some(patch.as_bytes()))
             }
             Commit { message, amend, .. } => {
-                ensure!(!message.trim().is_empty(), "请输入提交说明");
+                ensure!(
+                    !message.trim().is_empty(),
+                    i18n::ui().enter_a_commit_message
+                );
                 let mut args = vec!["commit", "-F", "-"];
                 if *amend {
                     args.push("--amend")
@@ -292,7 +299,7 @@ impl Git {
                     &format!("refs/heads/{b}"),
                     "HEAD",
                 ])
-                .context("无法确认该分支已合并到当前分支，已停止删除")?;
+                .context(i18n::ui().unmerged_branch)?;
                 self.write(&["branch", "-d", "--", b], None)
             }
             Merge(b) => {
@@ -322,7 +329,7 @@ impl Git {
                 let actual = self.text(&["for-each-ref", "--format=%(upstream:short)", &source])?;
                 ensure!(
                     !expected.is_empty() && actual.trim_end() == expected,
-                    "跟踪目标已改变"
+                    i18n::ui().tracking_target_changed
                 );
                 self.write(&["branch", "--unset-upstream", "--", branch], None)
             }
@@ -333,7 +340,7 @@ impl Git {
                 ensure!(
                     matches!(expected.len(), 40 | 64)
                         && expected.bytes().all(|b| b.is_ascii_hexdigit()),
-                    "标签目标无效"
+                    i18n::ui().invalid_tag_target
                 );
                 self.write(&["update-ref", "--no-deref", "-d", &r, expected], None)
             }
@@ -343,10 +350,13 @@ impl Git {
                 conflict, choice, ..
             } => self.resolve(conflict, *choice),
             Continue(op) | Abort(op) | Skip(op) => {
-                ensure!(!matches!(action, Skip(_)) || op != "merge", "合并不能跳过");
+                ensure!(
+                    !matches!(action, Skip(_)) || op != "merge",
+                    i18n::ui().cannot_skip_a_merge
+                );
                 ensure!(
                     matches!(op.as_str(), "merge" | "rebase" | "cherry-pick" | "revert"),
-                    "没有可以恢复的操作"
+                    i18n::ui().no_operation_to_resume
                 );
                 self.write(
                     &[
@@ -372,7 +382,7 @@ impl Git {
             ApplyStash(entry) | PopStash(entry) | DropStash(entry) => {
                 let selector = entry.selector();
                 let check = || -> Result<()> {
-                    let stale = "贮藏列表已变化，请刷新并重新选择";
+                    let stale = i18n::ui().stash_changed;
                     let oid = self
                         .text(&["rev-parse", "--verify", &selector])
                         .context(stale)?;
@@ -384,17 +394,17 @@ impl Git {
                     // Apply by immutable object ID. Never drop on conflicts or other failures.
                     let out = self
                         .write(&["stash", "apply", &entry.oid], None)
-                        .context("应用未完成，原贮藏已保留。请先检查工作区及冲突文件")?;
+                        .context(i18n::ui().apply_stash_incomplete)?;
                     if matches!(action, ApplyStash(_)) {
                         return Ok(out);
                     }
-                    check().context("已应用，贮藏列表已变化，已停止删除。请勿重复应用")?;
+                    check().context(i18n::ui().stash_changed_after_apply)?;
                 }
                 self.write(&["stash", "drop", &selector], None).context(
                     if matches!(action, PopStash(_)) {
-                        "已应用，但删除失败。请勿重复应用"
+                        i18n::ui().applied_but_removal_failed_do_not_reapply
                     } else {
-                        "删除贮藏失败"
+                        i18n::ui().could_not_drop_stash
                     },
                 )
             }
@@ -431,7 +441,9 @@ impl Git {
                 for request in requests {
                     match self.synchronize(&self.sync_plan(request)?, &task)? {
                         super::SyncOutcome::Complete(message) => results.push(message),
-                        super::SyncOutcome::Diverged(_) => bail!("分支已分叉，请选择合并或变基"),
+                        super::SyncOutcome::Diverged(_) => {
+                            bail!(i18n::ui().branches_diverged_choose_merge_or_rebase)
+                        }
                     }
                 }
                 Ok(results.join("\n"))
@@ -460,7 +472,7 @@ impl Git {
         validate_ref(expected)?;
         ensure!(
             self.text(&["symbolic-ref", "HEAD"])?.trim_end() == format!("refs/heads/{expected}"),
-            "当前分支已变化，请刷新后重新操作"
+            i18n::ui().branch_changed_refresh_and_retry
         );
         Ok(())
     }

@@ -15,10 +15,7 @@ impl Repository {
             remote: remote.into(),
             tags: false,
         })?;
-        ensure!(
-            plan.endpoint() == endpoint,
-            "远端地址已变化。请先停用自动获取，核对地址后再启用"
-        );
+        ensure!(plan.endpoint() == endpoint, i18n::ui().fetch_url_changed);
         self.synchronize(&plan, task)?;
         Ok(())
     }
@@ -26,16 +23,19 @@ impl Repository {
         let s = git_read::tracked_status(&self.git, &Cancel::default())?;
         ensure!(
             s.operation.is_none() && s.conflicts == 0,
-            "请先处理冲突或完成当前操作"
+            i18n::ui().pending_conflict_or_operation
         );
-        ensure!(!self.pull_pending(), "请先完成上一次拉取的恢复");
+        ensure!(
+            !self.pull_pending(),
+            i18n::ui().finish_previous_pull_recovery
+        );
         Ok(())
     }
     pub fn synchronize(&self, plan: &SyncPlan, task: &Transfer) -> Result<SyncOutcome> {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         if matches!(plan.op(), SyncRequest::Pull { .. }) {
             self.can_integrate()?
         }
@@ -56,7 +56,7 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         self.can_integrate()?;
         let result = self.integrate_guarded(d, mode);
         self.clear_previews();

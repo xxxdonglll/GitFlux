@@ -35,14 +35,14 @@ impl Updater {
     }
     fn status(&self) -> String {
         match &self.state {
-            Phase::Idle => "启动后自动检查稳定版，也可在此手动检查。".into(),
-            Phase::Checking => "正在检查 GitHub Releases…".into(),
-            Phase::Current => "已是最新稳定版".into(),
-            Phase::Found(r) => format!("有新版本  v{}", r.version),
-            Phase::Downloading(p) if p.cancelled() => "正在取消下载…".into(),
-            Phase::Downloading(p) if p.percent() == 100 => "正在验证更新包…".into(),
-            Phase::Downloading(p) => format!("正在下载更新  {}%", p.percent()),
-            Phase::Waiting(_) => "下载完成。等待其他实例退出、任务结束或未保存的编辑完成…".into(),
+            Phase::Idle => i18n::ui().update_check_hint.into(),
+            Phase::Checking => i18n::ui().checking_github_releases.into(),
+            Phase::Current => i18n::ui().up_to_date.into(),
+            Phase::Found(r) => i18n::fmt!(update_available_v, r.version),
+            Phase::Downloading(p) if p.cancelled() => i18n::ui().canceling_download.into(),
+            Phase::Downloading(p) if p.percent() == 100 => i18n::ui().verifying_update.into(),
+            Phase::Downloading(p) => i18n::fmt!(downloading_update, p.percent()),
+            Phase::Waiting(_) => i18n::ui().update_waiting.into(),
             Phase::Error(e) => e.clone(),
         }
     }
@@ -59,10 +59,10 @@ impl Desktop {
             }
         };
         let Ok(drafts) = instance.install.load_drafts() else {
-            self.fail("恢复更新草稿失败，已保留原文件");
+            self.fail(i18n::ui().draft_restore_failed);
             self.updater.instance = Some(instance);
             self.updater.state =
-                Phase::Error("无法读取更新草稿，请检查个人配置目录并重新启动。".into());
+                Phase::Error(i18n::ui().cannot_read_saved_drafts_check_the_profile.into());
             return;
         };
         for (path, text) in drafts {
@@ -87,7 +87,7 @@ impl Desktop {
                             move || update_windows::setup::ensure_cleanup_entry(&layout),
                             |s, result, _| {
                                 if let Err(e) = result {
-                                    s.fail(format!("更新卸载入口失败，请使用新版安装程序修复。{e}"))
+                                    s.fail(i18n::fmt!(uninstall_entry_failed, e))
                                 }
                             },
                         );
@@ -137,8 +137,7 @@ impl Desktop {
             }
             Phase::Found(r) => {
                 let Some(i) = self.updater.instance.as_ref() else {
-                    self.updater.state =
-                        Phase::Error("请先从 GitHub Releases 安装正式版或完整解压便携包。".into());
+                    self.updater.state = Phase::Error(i18n::ui().install_release_hint.into());
                     cx.notify();
                     return;
                 };
@@ -235,11 +234,15 @@ impl Desktop {
                     (!text.is_empty()).then(|| (p.clone(), text))
                 })
                 .collect();
-            self.prefs.save().context("设置保存失败，已取消安装")?;
+            self.prefs
+                .save()
+                .context(i18n::ui().update_settings_failed)?;
             i.install
                 .save_drafts(&drafts)
-                .context("草稿保存失败，已取消安装")?;
-            i.install.handoff(release).context("无法启动更新器")?;
+                .context(i18n::ui().update_draft_failed)?;
+            i.install
+                .handoff(release)
+                .context(i18n::ui().cannot_launch_updater)?;
             Ok(())
         };
         if let Err(e) = save() {
@@ -251,6 +254,11 @@ impl Desktop {
         self.schedule = None;
         cx.quit();
     }
+    pub(super) fn github_button(cx: &mut Context<Self>) -> impl IntoElement {
+        button("github-repository", "GitHub", false)
+            .on_click(cx.listener(|_, _, _, cx| cx.open_url(update_core::REPO)))
+    }
+
     pub(super) fn updates_panel(&self, cx: &mut Context<Self>) -> Div {
         let mut panel = col()
             .gap(px(12.))
@@ -267,8 +275,10 @@ impl Desktop {
                     .child(
                         div()
                             .text_color(rgb(palette().muted))
-                            .child("Windows x64  ·  稳定版"),
-                    ),
+                            .child(i18n::ui().windows_x64_stable),
+                    )
+                    .child(flex())
+                    .child(Self::github_button(cx)),
             )
             .child(divider())
             .child(
@@ -284,30 +294,34 @@ impl Desktop {
         if let Phase::Found(r) = &self.updater.state {
             panel = panel.child(r.notes.clone());
             actions = actions.child(
-                button("install", "立即更新", true)
+                button("install", i18n::ui().update_now, true)
                     .on_click(cx.listener(|s, _, _, cx| s.update_action(cx))),
             );
         }
         match &self.updater.state {
             Phase::Downloading(_) | Phase::Waiting(_) => {
                 actions = actions.child(
-                    button("stop-update", "取消更新", false)
+                    button("stop-update", i18n::ui().cancel_update, false)
                         .on_click(cx.listener(|s, _, _, cx| s.update_action(cx))),
                 );
             }
             Phase::Checking => {}
             _ => {
                 actions = actions.child(
-                    button("check-update", "检查更新", !self.updater.available())
-                        .on_click(cx.listener(|s, _, _, cx| s.check_updates(false, cx))),
+                    button(
+                        "check-update",
+                        i18n::ui().check_for_updates,
+                        !self.updater.available(),
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| s.check_updates(false, cx))),
                 )
             }
         }
-        panel
-            .child(actions)
-            .child(div().text_color(rgb(palette().muted)).child(
-                "启动后检查一次。点击「立即更新」后下载，校验通过且 Git 任务结束后自动安装并重启。",
-            ))
+        panel.child(actions).child(
+            div()
+                .text_color(rgb(palette().muted))
+                .child(i18n::ui().update_install_hint),
+        )
     }
     pub(super) fn update_notice(&self, cx: &mut Context<Self>) -> Div {
         row()
@@ -325,17 +339,21 @@ impl Desktop {
             .child(icon("download", 16., palette().link))
             .child(ellipsis(self.updater.status()).max_w(px(320.)))
             .child(
-                button("view-update", "查看", true).on_click(cx.listener(|s, _, w, cx| {
-                    s.open_options(w, cx);
-                    s.options.tab = ::settings::Page::Updates;
-                    cx.notify()
-                })),
+                button("view-update", i18n::ui().view, true).on_click(cx.listener(
+                    |s, _, w, cx| {
+                        s.open_options(w, cx);
+                        s.options.tab = ::settings::Page::Updates;
+                        cx.notify()
+                    },
+                )),
             )
             .child(
-                button("dismiss-update", "关闭", false).on_click(cx.listener(|s, _, _, cx| {
-                    s.updater.dismissed = true;
-                    cx.notify()
-                })),
+                button("dismiss-update", i18n::ui().close, false).on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.updater.dismissed = true;
+                        cx.notify()
+                    },
+                )),
             )
     }
 }

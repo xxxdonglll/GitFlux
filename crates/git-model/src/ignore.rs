@@ -27,14 +27,14 @@ impl IgnoreRule {
                 .split('/')
                 .any(|p| matches!(p, "" | "." | "..") || p.eq_ignore_ascii_case(".git"))
         {
-            return Err("请选择仓库中的普通未跟踪文件");
+            return Err(i18n::ui().ignore_requires_untracked);
         }
         let name = path.rsplit('/').next().unwrap_or_default();
         match self {
             Self::Exact => Ok(format!("/{}", escape(path))),
             Self::Directory(dir) => {
                 if !path.strip_prefix(dir).is_some_and(|p| p.starts_with('/')) {
-                    return Err("请选择文件所在的目录");
+                    return Err(i18n::ui().choose_the_containing_directory);
                 }
                 Ok(format!("/{}/", escape(dir)))
             }
@@ -43,7 +43,7 @@ impl IgnoreRule {
                     .extension()
                     .and_then(|v| v.to_str())
                     .filter(|e| !e.is_empty())
-                    .ok_or("文件没有扩展名")?;
+                    .ok_or(i18n::ui().no_file_extension)?;
                 Ok(format!("*.{}", escape(ext)))
             }
             Self::Pattern(p) => {
@@ -55,12 +55,10 @@ impl IgnoreRule {
                     || !p.contains(['*', '?'])
                     || !p.chars().any(|c| !matches!(c, '*' | '?'))
                 {
-                    return Err(
-                        "请输入包含固定文字与 * 或 ? 的文件名规则，例如 debug-*.log。不能包含路径或否定规则",
-                    );
+                    return Err(i18n::ui().invalid_ignore_pattern);
                 }
                 if !matches_name(p.as_bytes(), name.as_bytes()) {
-                    return Err("规则未匹配所选文件，请检查大小写与通配符");
+                    return Err(i18n::ui().pattern_mismatch);
                 }
                 Ok(p.clone())
             }

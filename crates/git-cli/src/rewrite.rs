@@ -6,7 +6,7 @@ use git_model::{HistoryEdit, LocalCommit, LocalHistory};
 fn oid(s: &str) -> Result<&str> {
     ensure!(
         matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()),
-        "无效的 Git 对象编号"
+        i18n::ui().invalid_git_object_id
     );
     Ok(s)
 }
@@ -21,7 +21,7 @@ impl Git {
         let current = read(&["symbolic-ref", "HEAD"])?;
         ensure!(
             current == format!("refs/heads/{branch}"),
-            "当前分支已经改变"
+            i18n::ui().current_branch_changed
         );
         let upstream = read(&[
             "rev-parse",
@@ -29,10 +29,10 @@ impl Git {
             "--verify",
             "@{upstream}",
         ])
-        .context("无法核对未推送范围，请先设置并抓取上游分支")?;
+        .context(i18n::ui().cannot_verify_unpushed_range_set_and_fetch)?;
         ensure!(
             upstream.starts_with("refs/remotes/"),
-            "请选择有远端跟踪分支的本地分支"
+            i18n::ui().choose_a_branch_with_a_remote_tracking
         );
         let upstream_tip = read(&["rev-parse", "--verify", &upstream])?;
         oid(&upstream_tip)?;
@@ -51,16 +51,16 @@ impl Git {
                 "--",
             ],
             c,
-            8 * 1024 * 1024,
+            crate::limits::COMMIT_BODY,
         )?;
         let mut fields = std::str::from_utf8(&bytes)?.split_terminator('\0');
         let mut commits = Vec::new();
         while let Some(id) = fields.next() {
-            let parents = fields.next().context("缺失父节点")?;
+            let parents = fields.next().context(i18n::ui().missing_parent)?;
             if parents.split_ascii_whitespace().count() != 1 {
                 break;
             }
-            let mut next = || fields.next().context("本地历史记录不完整");
+            let mut next = || fields.next().context(i18n::ui().incomplete_local_history);
             let tree = next()?;
             commits.push(LocalCommit {
                 id: oid(id)?.into(),
@@ -72,13 +72,10 @@ impl Git {
                 message: next()?.into(),
             });
         }
-        ensure!(
-            !commits.is_empty(),
-            "没有可整理的未推送提交。合并节点、根提交和远端已有的提交不能改写"
-        );
+        ensure!(!commits.is_empty(), i18n::ui().no_rewritable_commits);
         ensure!(
             commits[0].id == head && commits.windows(2).all(|w| w[0].parent == w[1].id),
-            "无法确认线性历史"
+            i18n::ui().cannot_verify_linear_history
         );
         commits.reverse();
         Ok(LocalHistory {
@@ -95,11 +92,11 @@ impl Git {
         indices.sort_unstable();
         ensure!(
             groups.iter().all(|g| !g.is_empty()) && indices.into_iter().eq(0..input.len()),
-            "每个提交必须且只能出现一次"
+            i18n::ui().each_commit_must_appear_exactly_once
         );
         ensure!(
             !groups.iter().enumerate().all(|(i, g)| g.as_slice() == [i]),
-            "提交顺序未改变"
+            i18n::ui().commit_order_unchanged
         );
         let sign = self.text(&[
             "config",
@@ -143,11 +140,7 @@ impl Git {
                             None,
                         )
                         .with_context(|| {
-                            format!(
-                                "无法重放 {}「{}」。可能存在内容冲突，分支与工作区未改变",
-                                &commit.id[..8],
-                                commit.subject()
-                            )
+                            i18n::fmt!(replay_conflict, &commit.id[..8], commit.subject())
                         })?;
                     oid(result.trim())?.to_owned()
                 };
@@ -182,20 +175,25 @@ impl Git {
             }
         }
         ensure!(
-            final_tree == input.last().context("缺少提交")?.tree,
-            "重排会改变最终文件内容，已停止。请调整顺序"
+            final_tree == input.last().context(i18n::ui().missing_commit)?.tree,
+            i18n::ui().reorder_changes_tree
         );
         Ok(onto)
     }
 
     pub(super) fn rewrite(&self, plan: &LocalHistory, edit: &HistoryEdit) -> Result<String> {
-        let old = oid(plan.tip().context("没有可操作的提交")?)?;
+        let old = oid(plan.tip().context(i18n::ui().no_eligible_commits)?)?;
         let new = match edit {
-            HistoryEdit::Undo => plan.commits.last().context("找不到父提交")?.parent.clone(),
+            HistoryEdit::Undo => plan
+                .commits
+                .last()
+                .context(i18n::ui().parent_commit_not_found)?
+                .parent
+                .clone(),
             HistoryEdit::Arrange(groups) => self.arrange(plan, groups)?,
         };
         oid(&new)?;
-        ensure!(old != new, "未产生新的提交历史");
+        ensure!(old != new, i18n::ui().no_new_history_created);
         // Replaying many commits can take long enough for an external fetch.
         // Test the oldest affected commit. Its linear descendants cannot be on a
         // remote-tracking ref if the ancestor is absent.
@@ -220,7 +218,7 @@ impl Git {
             ])?
             .trim()
             .is_empty(),
-            "所选提交已出现在远端跟踪分支中，请重新抓取并预览"
+            i18n::ui().commit_appears_on_a_tracking_branch_fetch
         );
         let target = format!("refs/heads/{}", plan.branch);
         let backup = plan.backup();
@@ -228,7 +226,7 @@ impl Git {
         // Verifying HEAD again in the same transaction would be a duplicate update.
         ensure!(
             self.text(&["symbolic-ref", "HEAD"])?.trim_end() == target,
-            "当前分支已改变，已停止"
+            i18n::ui().current_branch_changed_stopped
         );
         let txn = format!(
             "start\nverify {} {}\nupdate {backup} {old}\nupdate {target} {new} {old}\nprepare\ncommit\n",
@@ -244,9 +242,10 @@ impl Git {
             ],
             Some(txn.as_bytes()),
         )
-        .context("未能更新分支，请检查 Git 版本及分支是否发生变化")?;
-        Ok(format!(
-            "{} 已更新至 {}。原提交 {}\n可在侧栏「历史备份」中恢复为新分支。备份 {backup}",
+        .context(i18n::ui().update_branch_failed)?;
+        Ok(i18n::fmt!(
+            rewrite_summary,
+            backup,
             plan.branch,
             &new[..8],
             old

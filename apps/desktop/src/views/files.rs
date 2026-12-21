@@ -1,5 +1,6 @@
 use super::*;
 mod pending;
+use gpui_kit::component::RopeExt;
 use gpui_kit::component::diff::{DiffAnnotation, DiffHunkSeparator, DiffLinePosition, DiffSide};
 
 fn badge(code: char) -> Div {
@@ -56,11 +57,11 @@ impl Desktop {
         };
         if n == 0 {
             return flex().child(empty(if self.detail_files.pending && !stash {
-                "正在整理文件…"
+                i18n::ui().preparing_files
             } else if self.details.files.is_empty() {
-                "没有文件"
+                i18n::ui().no_files
             } else {
-                "没有匹配的文件"
+                i18n::ui().no_matching_files
             }));
         }
         let scroll = &self.file_scroll[Side::Commit as usize];
@@ -137,10 +138,12 @@ impl Desktop {
     }
     pub(super) fn diff_panel(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         if self.page == Page::Files && self.browser.pending {
-            return flex().h_full().child(empty("正在整理文件…"));
+            return flex().h_full().child(empty(i18n::ui().preparing_files));
         }
         let Some(f) = &self.selected else {
-            return flex().h_full().child(empty("选择一个文件查看差异"));
+            return flex()
+                .h_full()
+                .child(empty(i18n::ui().select_a_file_to_view_changes));
         };
         let sides = self.conflict_preview.as_ref().filter(|_| f.code == 'U');
         let paired = sides.filter(|v| v.visible);
@@ -188,7 +191,7 @@ impl Desktop {
         if let Some(lines) = &self.blame {
             let file = f.clone();
             top = top.child(
-                button("back-diff", "返回差异", false)
+                button("back-diff", i18n::ui().back_to_diff, false)
                     .on_click(cx.listener(move |s, _, _, cx| s.preview(Some(file.clone()), cx))),
             );
             let mut view = col().flex_1().h_full().overflow_hidden().child(top);
@@ -254,7 +257,7 @@ impl Desktop {
                     .px(px(10.))
                     .h(px(28.))
                     .bg(rgb(palette().panel))
-                    .child("行号 ← 原行号 · 单击定位原提交及文件"),
+                    .child(i18n::ui().blame_line_hint),
             );
             return view.child(
                 flex()
@@ -275,9 +278,9 @@ impl Desktop {
                 button(
                     "conflict-view",
                     if preview.visible {
-                        "查看工作区"
+                        i18n::ui().working_tree
                     } else {
-                        "对照双方"
+                        i18n::ui().compare_sides
                     },
                     false,
                 )
@@ -292,27 +295,35 @@ impl Desktop {
         }
         if paired.is_none() {
             controls = controls.child(
-                button("diff-mode", if split { "统一" } else { "并排" }, false)
-                    .px(pad)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.diff.update(cx, |d, cx| {
-                            d.set_selected_lines(None, cx);
-                            d.set_mode(
-                                if split {
-                                    DiffMode::Unified
-                                } else {
-                                    DiffMode::Split
-                                },
-                                cx,
-                            )
-                        });
-                        cx.notify()
-                    })),
+                button(
+                    "diff-mode",
+                    if split {
+                        i18n::ui().unified
+                    } else {
+                        i18n::ui().split
+                    },
+                    false,
+                )
+                .px(pad)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.diff.update(cx, |d, cx| {
+                        d.set_selected_lines(None, cx);
+                        d.set_mode(
+                            if split {
+                                DiffMode::Unified
+                            } else {
+                                DiffMode::Split
+                            },
+                            cx,
+                        )
+                    });
+                    cx.notify()
+                })),
             );
         }
         if f.side == Side::Commit && !matches!(f.code, 'D' | '?') {
             controls = controls.child(
-                button("blame", "按行审阅", false)
+                button("blame", i18n::ui().blame, false)
                     .px(pad)
                     .on_click(cx.listener(|s, _, _, cx| s.show_blame(cx))),
             );
@@ -320,7 +331,7 @@ impl Desktop {
         if f.code != '?' {
             let path = f.path.clone();
             controls = controls.child(
-                button("file-history", "文件历史", false)
+                button("file-history", i18n::ui().file_history, false)
                     .px(pad)
                     .on_click(cx.listener(move |s, _, w, cx| s.file_history(&path, w, cx))),
             );
@@ -334,18 +345,16 @@ impl Desktop {
                     button(
                         "stage-lines",
                         if index {
-                            "取消暂存行"
+                            i18n::ui().unstage_lines
                         } else {
-                            "暂存行"
+                            i18n::ui().stage_lines
                         },
                         false,
                     )
                     .px(pad)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         let Some(lines) = s.diff.read(cx).selected_lines() else {
-                            s.fail(
-                                "请在差异左侧单击或拖选行号。替换内容需同时选中删除行和新增行。",
-                            );
+                            s.fail(i18n::ui().select_lines_hint);
                             cx.notify();
                             return;
                         };
@@ -433,9 +442,9 @@ impl Desktop {
                         .text_color(rgb(palette().muted))
                         .text_size(px(12.))
                         .child(if index {
-                            "取消暂存区块"
+                            i18n::ui().unstage_hunk
                         } else {
-                            "暂存区块"
+                            i18n::ui().stage_hunk
                         }),
                 );
             const PAGE_SIZE: usize = 6;
@@ -475,7 +484,7 @@ impl Desktop {
                 .skip(self.hunk_page * PAGE_SIZE)
                 .take(PAGE_SIZE)
             {
-                let label = format!("第 {start} 行");
+                let label = i18n::fmt!(line, start);
                 let file = f.clone();
                 let original = self.raw.clone();
                 let context_file = file.clone();
@@ -516,7 +525,7 @@ impl Desktop {
                         .flex_shrink_0()
                         .text_size(px(12.))
                         .text_color(rgb(palette().muted))
-                        .child("按行或区块仅处理内容，保留文件名和权限"),
+                        .child(i18n::ui().line_and_hunk_actions_keep_file_names),
                 );
             }
             if self.patch_info.missing_newline {
@@ -525,7 +534,7 @@ impl Desktop {
                         .flex_shrink_0()
                         .text_size(px(12.))
                         .text_color(rgb(palette().muted))
-                        .child("末行无换行符，替换时请同时选中两侧"),
+                        .child(i18n::ui().final_line_hint),
                 );
             }
             view = view.child(actions)
@@ -565,9 +574,9 @@ impl Desktop {
                 let patch = original.clone();
                 let view = weak.clone();
                 let label = if start > 0 && end >= start {
-                    format!("块 {} · 第 {start}–{end} 行", i + 1)
+                    i18n::fmt!(hunk_lines, start, end, i + 1)
                 } else {
-                    format!("块 {}", i + 1)
+                    i18n::fmt!(hunk, i + 1)
                 };
                 let strip = row()
                     .w_full()
@@ -585,9 +594,9 @@ impl Desktop {
                         button(
                             ("stage-block", i),
                             if index {
-                                "取消暂存区块"
+                                i18n::ui().unstage_hunk
                             } else {
-                                "暂存区块"
+                                i18n::ui().stage_hunk
                             },
                             false,
                         )
@@ -616,7 +625,7 @@ impl Desktop {
                 let patch = original.clone();
                 let view = weak.clone();
                 strip.child(
-                    button(("discard-block", i), "丢弃区块", false)
+                    button(("discard-block", i), i18n::ui().discard_hunk_title, false)
                         .px(px(5.))
                         .h(px(22.))
                         .text_size(px(12.))
@@ -653,8 +662,8 @@ impl Desktop {
                     })),
             );
         for (id, label, layout) in [
-            ("file-list", "列表", FileLayout::List),
-            ("file-tree", "文件树", FileLayout::Tree),
+            ("file-list", i18n::ui().list, FileLayout::List),
+            ("file-tree", i18n::ui().tree, FileLayout::Tree),
         ] {
             bar = bar.child(
                 choice(id, label, view.layout == layout)
@@ -679,6 +688,11 @@ impl Desktop {
     }
     pub(super) fn files_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let files = self.pending_files(cx);
+        let height = f32::from(w.viewport_size().height);
+        let lines = self.draft.read(cx).text().lines_len().min(6) as f32;
+        let minimum = if height < 720. { 43. } else { 64. };
+        // Leave room for the file list and diff on short windows.
+        let draft_height = (lines * 20. + 20.).clamp(minimum, (height - 455.).max(minimum));
         let mut view = col().flex_1().h_full().child(self.file_filters(cx));
         if self.status.operation.is_some() || self.status.conflicts > 0 || self.ai.pull.is_some() {
             view = view.child(self.operation_banner(cx));
@@ -689,22 +703,19 @@ impl Desktop {
         let partial = self.browser.list.total.partial;
         let alert = self.status.conflicts > 0 || hidden > 0;
         let scope = if self.status.conflicts > 0 {
-            format!("{} 个冲突待解决", self.status.conflicts)
+            i18n::fmt!(unresolved_conflicts, self.status.conflicts)
         } else if self.status.operation.is_some() {
-            format!("已暂存 {total} 个文件，请使用顶部「继续」完成当前操作")
+            i18n::fmt!(staged_use_continue_above_to_finish, total)
         } else if self.browser.pending {
-            "正在整理文件…".into()
+            i18n::ui().preparing_files.into()
         } else {
             let mut result = if partial > 0 {
-                format!(
-                    "已完整暂存 {} 个，部分暂存 {partial} 个",
-                    total.saturating_sub(partial)
-                )
+                i18n::fmt!(fully_staged_partial, partial, total.saturating_sub(partial))
             } else {
-                format!("已暂存 {total} 个文件")
+                i18n::fmt!(staged, total)
             };
             if hidden > 0 {
-                result.push_str(&format!("（含 {hidden} 个隐藏项）"));
+                result.push_str(&i18n::fmt!(hidden, hidden));
             }
             result
         };
@@ -743,9 +754,9 @@ impl Desktop {
                         palette().link,
                     ))
                     .child(if expanded {
-                        "收起提交区"
+                        i18n::ui().collapse_commit_panel
                     } else {
-                        "展开提交区"
+                        i18n::ui().expand_commit_panel
                     })
                     .child(ellipsis(scope.clone()).text_color(rgb(palette().muted)))
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -777,7 +788,7 @@ impl Desktop {
                         )
                         .child(self.ai_draft_buttons(cx))
                         .child(
-                            button("author-edit", "提交身份…", false)
+                            button("author-edit", i18n::ui().identity, false)
                                 .h(px(23.))
                                 .px(px(7.))
                                 .on_click(cx.listener(|s, _, w, cx| s.trigger("repo-user", w, cx))),
@@ -786,12 +797,8 @@ impl Desktop {
                 .child(
                     div().child(
                         Textarea::new(&self.draft)
-                            .h(px(if f32::from(w.viewport_size().height) < 720. {
-                                43.
-                            } else {
-                                64.
-                            }))
-                            .disabled(self.busy),
+                            .h(px(draft_height))
+                            .disabled(self.global_busy()),
                     ),
                 )
                 .child(
@@ -811,12 +818,14 @@ impl Desktop {
                                     15.,
                                     palette().link,
                                 ))
-                                .child("修改最后一次提交")
-                                .when(self.status.head.is_none() || self.busy, |r| r.opacity(0.5))
+                                .child(i18n::ui().amend_last_commit)
+                                .when(self.status.head.is_none() || self.global_busy(), |r| {
+                                    r.opacity(0.5)
+                                })
                                 .on_click(cx.listener(|s, _, w, cx| s.toggle_amend(w, cx))),
                         )
                         .child(
-                            ellipsis(format!("{scope} · 提交至 {}", self.status.branch))
+                            ellipsis(i18n::fmt!(commit_to, scope, self.status.branch))
                                 .flex_1()
                                 .text_color(rgb(if alert {
                                     palette().warning
@@ -825,7 +834,7 @@ impl Desktop {
                                 })),
                         )
                         .child(
-                            button("undo-local", "撤销上次提交", false)
+                            button("undo-local", i18n::ui().undo_last_commit, false)
                                 .child(icon("undo-2", 14., palette().muted))
                                 .h(px(31.))
                                 .when(!self.command_enabled("undo-local"), |d| d.opacity(0.5))
@@ -834,7 +843,7 @@ impl Desktop {
                                 ),
                         )
                         .child(
-                            button("commit-button", "提交", true)
+                            button("commit-button", i18n::ui().commit, true)
                                 .child(icon("check", 15., palette().on_fill))
                                 .w(px(80.))
                                 .h(px(31.))

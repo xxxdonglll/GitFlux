@@ -10,6 +10,7 @@ pub enum Target {
     Repository(PathBuf),
     Picker(Picker),
     Filter,
+    Ai(assistant::Purpose),
     Commit(String),
     Stash(git_model::StashEntry),
     Branch(String),
@@ -77,7 +78,7 @@ impl Desktop {
     ) {
         let input = cx.new(|cx| {
             InputState::new(w, cx)
-                .placeholder("请输入名称")
+                .placeholder(i18n::ui().enter_a_name)
                 .default_value(value.to_owned())
         });
         input.update(cx, |s, c| s.focus(w, c));
@@ -91,8 +92,8 @@ impl Desktop {
     }
     pub fn recover_branch(&mut self, target: &str, w: &mut Window, cx: &mut Context<Self>) {
         self.name_form(
-            "从备份新建分支",
-            format!("保留当前分支和工作区，在 {target} 创建恢复分支。"),
+            i18n::ui().new_branch_from_backup,
+            i18n::fmt!(create_a_recovery_branch_at_and_keep, target),
             &format!("recovered-{}", &target[..8]),
             Op::BranchAt {
                 name: String::new(),
@@ -104,8 +105,8 @@ impl Desktop {
     }
     pub fn rename(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
         self.name_form(
-            "重命名分支",
-            format!("将 {name} 重命名为"),
+            i18n::ui().rename_branch,
+            i18n::fmt!(rename_to, name),
             name,
             Op::RenameBranch {
                 from: name.into(),
@@ -117,110 +118,119 @@ impl Desktop {
     }
     pub fn discard(&mut self, file: Change, original: Arc<str>, hunk: Option<usize>) {
         if file.side != Side::Worktree || file.code != 'M' || !original.contains("\n@@ ") {
-            self.fail("请在未暂存文件中选择有文本修改的已跟踪文件。");
+            self.fail(i18n::ui().select_an_unstaged_tracked_file_with_text);
             return;
         }
         let part = hunk
-            .map(|i| format!("第 {} 个未暂存区块", i + 1))
-            .unwrap_or_else(|| "全部未暂存修改".to_owned());
-        self.ask("丢弃更改",format!("确认丢弃 {} 的{part}？\n保留已暂存内容。此操作会改写工作区文件，无法通过 GitFlux 撤销。",file.path),Op::Discard{file,original,hunk});
+            .map(|i| i18n::fmt!(unstaged_hunk, i + 1))
+            .unwrap_or_else(|| i18n::ui().all_unstaged_changes.to_owned());
+        self.ask(
+            i18n::ui().discard_changes,
+            i18n::fmt!(discard_warning, part, file.path),
+            Op::Discard {
+                file,
+                original,
+                hunk,
+            },
+        );
     }
     pub(super) fn context_entries(&self, p: &Popup) -> Vec<(&'static str, SharedString)> {
         let actions: &[(&'static str, &'static str)] = match &p.target {
             Target::Picker(_) => &[],
+            Target::Ai(_) => return self.ai_choices(),
             Target::Repository(path) => &[
-                ("home", "本地仓库与书签"),
-                ("open", "添加仓库…"),
+                ("home", i18n::ui().local_repositories_and_bookmarks),
+                ("open", i18n::ui().add_repository),
                 (
                     "bookmark",
                     if self.prefs.bookmarks.contains(path) {
-                        "删除书签"
+                        i18n::ui().remove_bookmark
                     } else {
-                        "将此仓库存入书签"
+                        i18n::ui().bookmark_repository
                     },
                 ),
-                ("copy-dir", "复制仓库路径"),
-                ("close", "关闭仓库"),
-                ("only", "关闭其他仓库"),
-                ("close-all", "关闭所有仓库"),
+                ("copy-dir", i18n::ui().copy_repository_path),
+                ("close", i18n::ui().close_repository),
+                ("only", i18n::ui().close_other_repositories),
+                ("close-all", i18n::ui().close_all_repositories),
             ],
             Target::Filter => &workspace::Filter::ALL.map(|v| ("filter", v.label())),
             Target::Stash(_) => &[
-                ("view", "查看贮藏"),
-                ("apply", "应用贮藏…"),
-                ("pop", "弹出贮藏…"),
-                ("drop", "删除贮藏…"),
+                ("view", i18n::ui().view_stash),
+                ("apply", i18n::ui().apply_stash),
+                ("pop", i18n::ui().pop_stash),
+                ("drop", i18n::ui().drop_stash),
             ],
             Target::Commit(_) => &[
-                ("sha", "复制 SHA 到剪贴板"),
-                ("subject", "复制提交说明"),
-                ("pin", "设为比较基准"),
-                ("compare-pin", "与基准提交比较"),
-                ("at", "新的分支…"),
-                ("tag", "标签…"),
-                ("pick", "遴选"),
-                ("revert", "回滚提交…"),
+                ("sha", i18n::ui().copy_sha),
+                ("subject", i18n::ui().copy_commit_message),
+                ("pin", i18n::ui().set_comparison_base),
+                ("compare-pin", i18n::ui().compare_with_base),
+                ("at", i18n::ui().new_branch),
+                ("tag", i18n::ui().tag),
+                ("pick", i18n::ui().cherry_pick),
+                ("revert", i18n::ui().revert_commit),
             ],
             Target::Branch(branch) if branch == &self.status.branch => &[
-                ("about-branch", "查看分支信息"),
-                ("name", "复制分支名称"),
-                ("rename", "重命名…"),
-                ("undo-local", "撤销最后一次未推送提交…"),
-                ("organize", "整理本地提交…"),
-                ("untrack", "取消跟踪上游…"),
+                ("about-branch", i18n::ui().branch_details),
+                ("name", i18n::ui().copy_branch_name),
+                ("rename", i18n::ui().rename),
+                ("undo-local", i18n::ui().undo_last_unpushed_commit),
+                ("organize", i18n::ui().organize_local_commits),
+                ("untrack", i18n::ui().unset_upstream),
             ],
             Target::Branch(_) => &[
-                ("about-branch", "查看分支信息"),
-                ("checkout", "检出…"),
-                ("merge", "合并至当前分支…"),
-                ("rebase", "将当前分支变基到此处…"),
-                ("rename", "重命名…"),
-                ("name", "复制分支名称"),
-                ("delete", "删除已合并分支…"),
+                ("about-branch", i18n::ui().branch_details),
+                ("checkout", i18n::ui().check_out),
+                ("merge", i18n::ui().merge_into_current_branch),
+                ("rebase", i18n::ui().rebase_current_branch_here),
+                ("rename", i18n::ui().rename),
+                ("name", i18n::ui().copy_branch_name),
+                ("delete", i18n::ui().delete_merged_branch),
             ],
             Target::Tag(_) => &[
-                ("name", "复制标签名称"),
-                ("branch-tag", "从标签创建分支…"),
-                ("delete-tag", "删除本地标签…"),
+                ("name", i18n::ui().copy_tag_name),
+                ("branch-tag", i18n::ui().create_branch_from_tag),
+                ("delete-tag", i18n::ui().delete_local_tag),
             ],
             Target::Remote(_) => &[
-                ("track", "检出并跟踪远程分支…"),
-                ("upstream", "设为当前分支的上游…"),
-                ("name", "复制分支名称"),
+                ("track", i18n::ui().check_out_and_track_remote_branch),
+                ("upstream", i18n::ui().set_as_upstream),
+                ("name", i18n::ui().copy_branch_name),
             ],
             Target::File(f) if f.code == 'U' => &[
-                ("ours", "采用阶段 2…"),
-                ("theirs", "采用阶段 3…"),
-                ("edit", "在外部编辑器打开"),
-                ("mark", "标记为已解决…"),
+                ("ours", i18n::ui().use_stage_2),
+                ("theirs", i18n::ui().use_stage_3),
+                ("edit", i18n::ui().open_in_external_editor),
+                ("mark", i18n::ui().mark_as_resolved),
             ],
             Target::Folder(_) => &[
-                ("batch", "暂存目录内匹配文件"),
-                ("unbatch", "取消目录内匹配文件的暂存"),
-                ("ignore-tree", "忽略此目录…"),
-                ("path", "复制目录路径"),
+                ("batch", i18n::ui().stage_matching_files_in_folder),
+                ("unbatch", i18n::ui().unstage_matching_files_in_folder),
+                ("ignore-tree", i18n::ui().ignore_folder),
+                ("path", i18n::ui().copy_folder_path),
             ],
             Target::File(f) if f.side == Side::Index => &[
-                ("unstage", "取消暂存文件"),
-                ("history", "选定项目的变更历史…"),
+                ("unstage", i18n::ui().unstage_file),
+                ("history", i18n::ui().show_history_for_selection),
             ],
             Target::File(f) if f.side == Side::Commit => &[
-                ("history", "选定项目的变更历史…"),
-                ("blame", "按行审阅选定项目…"),
+                ("history", i18n::ui().show_history_for_selection),
+                ("blame", i18n::ui().blame_selected_file),
             ],
             Target::File(f) if f.code == '?' => &[
-                ("stage", "暂存文件"),
-                ("ignore", "忽略此文件…"),
-                ("ignore-dir", "忽略所在目录…"),
-                ("ignore-ext", "忽略相同扩展名…"),
-                ("ignore-glob", "按文件名通配符忽略…"),
+                ("stage", i18n::ui().stage_file),
+                ("ignore", i18n::ui().ignore_file),
+                ("ignore-dir", i18n::ui().ignore_containing_folder),
+                ("ignore-ext", i18n::ui().ignore_extension),
+                ("ignore-glob", i18n::ui().ignore_filename_pattern),
             ],
             Target::File(_) => &[
-                ("stage", "暂存文件"),
-                ("history", "选定项目的变更历史…"),
-                ("blame", "按行审阅选定项目…"),
+                ("stage", i18n::ui().stage_file),
+                ("history", i18n::ui().show_history_for_selection),
+                ("blame", i18n::ui().blame_selected_file),
             ],
-            Target::Hunk(..) => &[("discard", "丢弃区块…")],
+            Target::Hunk(..) => &[("discard", i18n::ui().discard_hunk)],
         };
         let mut actions = actions
             .iter()
@@ -254,19 +264,25 @@ impl Desktop {
             return picker.menu(p.pos, w, cx);
         }
         let actions = self.context_entries(p);
+        let ai_menu = matches!(p.target, Target::Ai(_));
+        let width = px(if ai_menu {
+            136.
+        } else {
+            i18n::ui().context_width
+        });
         let size = w.viewport_size();
         let mut menu = col()
             .id("context-menu")
             .absolute()
             .occlude()
-            .left(p.pos.x.min(size.width - px(228.)).max(px(0.)))
+            .left(p.pos.x.min(size.width - width - px(2.)).max(px(0.)))
             .top(
                 p.pos
                     .y
                     .min(size.height - px(actions.len() as f32 * 30. + 14.))
                     .max(px(0.)),
             )
-            .w(px(226.))
+            .w(width)
             .p(px(4.))
             .rounded(px(9.))
             .bg(rgb(palette().panel))
@@ -278,8 +294,13 @@ impl Desktop {
                 cx.notify()
             }));
         for (i, (cmd, label)) in actions.into_iter().enumerate() {
-            let checked = matches!(p.target, Target::Filter)
-                && self.browser.view.filter.label() == label.as_ref();
+            let checked = match p.target {
+                Target::Filter => self.browser.view.filter.label() == label.as_ref(),
+                Target::Ai(purpose) => self
+                    .ai_service(purpose)
+                    .is_some_and(|s| s.label() == label.as_ref()),
+                _ => false,
+            };
             if !self.context_available(&p.target, cmd) {
                 menu = menu.child(
                     row()
@@ -308,6 +329,9 @@ impl Desktop {
                     .cursor_pointer()
                     .hover(|r| r.bg(rgb(palette().tint)))
                     .child(label)
+                    .when(ai_menu && checked, |r| {
+                        r.child(flex()).child(icon("check", 14., palette().link))
+                    })
                     .on_click(cx.listener(move |s, _, w, cx| s.activate_context(i, w, cx))),
             )
         }
@@ -352,7 +376,7 @@ impl Desktop {
                 || s.browser.pending
                 || s.browser.generation != files.generation
             {
-                s.fail("文件列表已变化，请重新选择");
+                s.fail(i18n::ui().file_list_changed_select_again);
                 return;
             }
             if files.activate(cmd, s, cx) {
@@ -372,6 +396,7 @@ impl Desktop {
                 s.prefs.tabs.clear();
                 s.home(cx);
             }
+            (Target::Ai(purpose), _) => s.select_ai(*purpose, i),
             (Target::Filter, _) => {
                 s.browser.view.filter = workspace::Filter::ALL[i];
                 s.change_view(cx);
@@ -383,10 +408,7 @@ impl Desktop {
             }
             (Target::Commit(oid), "pin") => {
                 s.nav.pinned = Some(oid.clone());
-                s.info(format!(
-                    "已固定 {}，选择另一条提交后点击「与基准比较」",
-                    &oid[..8]
-                ));
+                s.info(i18n::fmt!(compare_base_selected, &oid[..8]));
             }
             (Target::Commit(oid), "compare-pin") => {
                 if let Some(i) = s.timeline.rows.iter().position(|(c, _)| c.id == *oid) {
@@ -399,8 +421,8 @@ impl Desktop {
                 }
             }
             (Target::Commit(oid), "at") => s.name_form(
-                "新的分支",
-                format!("在 {} 创建分支，保留当前检出。", &oid[..8]),
+                i18n::ui().branch_dialog,
+                i18n::fmt!(create_a_branch_at_without_switching, &oid[..8]),
                 "",
                 Op::BranchAt {
                     name: String::new(),
@@ -410,8 +432,8 @@ impl Desktop {
                 cx,
             ),
             (Target::Commit(oid), "tag") => s.name_form(
-                "标签",
-                format!("在 {} 创建轻量标签。", &oid[..8]),
+                i18n::ui().tag_dialog,
+                i18n::fmt!(create_a_lightweight_tag_at, &oid[..8]),
                 "",
                 Op::TagAt {
                     name: String::new(),
@@ -421,13 +443,13 @@ impl Desktop {
                 cx,
             ),
             (Target::Commit(oid), "pick") => s.ask(
-                "遴选",
-                format!("将提交 {oid} 应用到当前分支？"),
+                i18n::ui().cherry_pick,
+                i18n::fmt!(apply_commit_to_this_branch, oid),
                 Op::CherryPick(oid.clone()),
             ),
             (Target::Commit(oid), "revert") => s.ask(
-                "回滚提交",
-                format!("创建一个新提交来撤销 {oid}？"),
+                i18n::ui().revert_title,
+                i18n::fmt!(create_a_commit_to_revert, oid),
                 Op::Revert(oid.clone()),
             ),
             (Target::File(f), key @ ("edit" | "mark" | "ours" | "theirs")) => {
@@ -436,8 +458,8 @@ impl Desktop {
             (Target::Tag(b), "branch-tag") => {
                 if let Some(id) = s.refs.tag_targets.get(b).cloned() {
                     s.name_form(
-                        "从标签创建分支",
-                        format!("从标签 {b} 创建分支"),
+                        i18n::ui().branch_from_tag_title,
+                        i18n::fmt!(create_a_branch_from_tag, b),
                         "",
                         Op::BranchAt {
                             name: String::new(),
@@ -451,8 +473,8 @@ impl Desktop {
             (Target::Tag(b), "delete-tag") => {
                 if let Some(expected) = s.refs.tag_targets.get(b).cloned() {
                     s.ask(
-                        "删除本地标签",
-                        format!("删除本地标签 {b}？远端标签保持不变。"),
+                        i18n::ui().delete_tag_title,
+                        i18n::fmt!(delete_local_tag_remote_tags_will_be, b),
                         Op::DeleteTag {
                             name: b.clone(),
                             expected,
@@ -464,7 +486,7 @@ impl Desktop {
                 if let Some(info) = s.refs.branch_info.get(b) {
                     let value = |v: &str| {
                         if v.is_empty() {
-                            "无".to_string()
+                            i18n::ui().none.to_string()
                         } else {
                             v.to_owned()
                         }
@@ -472,8 +494,8 @@ impl Desktop {
                     s.form = Some(Form {
                         id: "about",
                         title: b.clone(),
-                        prompt: format!(
-                            "提交  {}\n上游  {}\n工作树  {}",
+                        prompt: i18n::fmt!(
+                            commit_upstream_worktree,
                             info.tip,
                             value(&info.upstream),
                             value(&info.worktree)
@@ -488,11 +510,11 @@ impl Desktop {
             (Target::Branch(b), "untrack") => {
                 let expected = s.status.upstream.clone();
                 if b != &s.status.branch || expected.is_empty() {
-                    s.fail("当前分支没有上游或已切换")
+                    s.fail(i18n::ui().branch_changed_or_has_no_upstream)
                 } else {
                     s.ask(
-                        "取消跟踪",
-                        format!("解除 {b} 与 {expected} 的跟踪关系？保留两个分支。"),
+                        i18n::ui().unset_upstream_title,
+                        i18n::fmt!(stop_tracking_from_both_branches_will_be, b, expected),
                         Op::UnsetUpstream {
                             branch: b.clone(),
                             expected,
@@ -503,11 +525,11 @@ impl Desktop {
             (Target::Remote(remote), "upstream") => {
                 let branch = s.status.branch.clone();
                 if !s.refs.branch_info.contains_key(&branch) || remote.ends_with("/HEAD") {
-                    s.fail("请选择本地分支和具体的远端分支")
+                    s.fail(i18n::ui().choose_a_local_branch_and_a_remote)
                 } else {
                     s.ask(
-                        "设置上游",
-                        format!("将 {branch} 的上游设为 {remote}？后续拉取和推送目标会改变。"),
+                        i18n::ui().set_upstream,
+                        i18n::fmt!(set_as_upstream_for_this_changes_pull, branch, remote),
                         Op::SetUpstream {
                             branch,
                             remote_ref: remote.clone(),
@@ -518,24 +540,26 @@ impl Desktop {
             (Target::Tag(b) | Target::Branch(b) | Target::Remote(b), "name") => {
                 cx.write_to_clipboard(ClipboardItem::new_string(b.clone()))
             }
-            (Target::Branch(b), "checkout") => {
-                s.ask("检出", format!("切换到 {b}？"), Op::Switch(b.clone()))
-            }
+            (Target::Branch(b), "checkout") => s.ask(
+                i18n::ui().checkout_title,
+                i18n::fmt!(switch_to, b),
+                Op::Switch(b.clone()),
+            ),
             (Target::Branch(b), "merge") => s.ask(
-                "合并",
-                format!("将 {b} 合并到 {}？", s.status.branch),
+                i18n::ui().merge,
+                i18n::fmt!(merge_into, b, s.status.branch),
                 Op::Merge(b.clone()),
             ),
             (Target::Branch(b), "rebase") => s.preview_rebase(format!("refs/heads/{b}"), cx),
             (Target::Branch(b), "rename") => s.rename(b, w, cx),
             (Target::Branch(b), "delete") => s.ask(
-                "删除分支",
-                format!("删除已合并的本地分支 {b}？"),
+                i18n::ui().delete_branch,
+                i18n::fmt!(delete_merged_local_branch, b),
                 Op::DeleteBranch(b.clone()),
             ),
             (Target::Remote(b), "track") => s.name_form(
-                "检出远端分支",
-                format!("跟踪 {b}，输入新本地分支名称"),
+                i18n::ui().check_out_remote_branch,
+                i18n::fmt!(enter_a_local_branch_name_to_track, b),
                 b.split_once('/').map_or(b.as_str(), |(_, name)| name),
                 Op::Track {
                     remote_ref: b.clone(),
@@ -563,7 +587,7 @@ impl Desktop {
                         git_model::IgnoreRule::Directory(dir.clone()),
                     )
                 } else {
-                    s.fail("此目录没有未跟踪文件。忽略规则不影响已跟踪文件。");
+                    s.fail(i18n::ui().no_untracked_in_folder);
                 }
             }
             (Target::File(f), "ignore") => s.review_ignore(&f.path, git_model::IgnoreRule::Exact),
@@ -586,7 +610,7 @@ impl Desktop {
                 {
                     cx.reveal_path(path);
                 } else {
-                    s.fail("文件或选区已变化，请重新选择");
+                    s.fail(i18n::ui().file_or_selection_changed_select_again);
                 }
             }
             (Target::File(f), "history") => s.file_history(&f.path, w, cx),

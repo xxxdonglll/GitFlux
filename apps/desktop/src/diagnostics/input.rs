@@ -98,8 +98,8 @@ impl Desktop {
                     13 if s.context.is_some() => Some("down"),
                     14 if s.context.is_some() && s.keys_state.cursor.is_some() => Some("escape"),
                     15 if s.context.is_none() => Some("alt-f"),
-                    16 if s.menu == Some("文件") => Some("right"),
-                    17 if s.menu == Some("编辑") => Some("escape"),
+                    16 if s.menu == Some(i18n::id::FILE) => Some("right"),
+                    17 if s.menu == Some(i18n::id::EDIT) => Some("escape"),
                     18 if s.menu.is_none() && s.form.is_none() => {
                         s.trigger("remote", w, cx);
                         None

@@ -7,6 +7,7 @@ use std::{path::PathBuf, time::Duration};
 
 mod auth;
 mod browser;
+mod config;
 mod http;
 mod models;
 mod stream;
@@ -14,9 +15,7 @@ use http::{Http, run};
 
 pub use auth::{Account, accounts, login, logout};
 pub const DEFAULT: &str = "default";
-const INVALID: &str = "ChatGPT 响应无效或不完整，未应用结果";
-const LOGIN: &str = "请在设置 → AI 中重新登录 ChatGPT";
-const NO_PLAN: &str = "尚未授权使用 ChatGPT 套餐，请在设置中重新授权";
+
 const API: &str = "https://api.openai.com/v1";
 
 pub struct ChatGpt {
@@ -29,7 +28,7 @@ pub struct ChatGpt {
 
 impl ChatGpt {
     pub fn connect(account: &str, choice: platform::ModelChoice, stop: &Stop<'_>) -> Result<Self> {
-        let dir = platform::user_data_dir().context(LOGIN)?;
+        let dir = platform::user_data_dir().context(i18n::ui().sign_in_again_under_settings_ai)?;
         let session = auth::session(&dir, account, stop)?;
         Ok(Self {
             dir,
@@ -49,7 +48,7 @@ impl ChatGpt {
         check(stop)?;
         ensure!(
             auth::session(&self.dir, &self.account, stop)? == self.session,
-            "ChatGPT 登录已变更，已丢弃结果"
+            i18n::ui().chatgpt_sign_in_changed_result_discarded
         );
         Ok(())
     }
@@ -73,7 +72,7 @@ impl EntitlementProvider for ChatGpt {
 fn payload(choice: &platform::ModelChoice, req: Request<'_>) -> Result<Value> {
     ensure!(
         models::valid_id(&choice.model),
-        "请在设置 → AI 中选择 ChatGPT 模型"
+        i18n::ui().select_a_chatgpt_model_in_settings
     );
     let mut v = json!({
         "model":choice.model,
@@ -82,7 +81,8 @@ fn payload(choice: &platform::ModelChoice, req: Request<'_>) -> Result<Value> {
         "stream":true,"store":false
     });
     if choice.effort != DEFAULT {
-        let effort = models::effort(&choice.effort).context("请重新选择 ChatGPT 思考强度")?;
+        let effort =
+            models::effort(&choice.effort).context(i18n::ui().reselect_chatgpt_reasoning_effort)?;
         v["reasoning"] = json!({"effort":effort});
     }
     Ok(v)
@@ -99,7 +99,7 @@ impl ModelProvider for ChatGpt {
                     .http
                     .client
                     .post(self.http.endpoint(&format!("{API}/responses")))
-                    .timeout(Duration::from_secs(240))
+                    .timeout(config::GENERATION_TIMEOUT)
                     .bearer_auth(token)
                     .json(&data);
                 let mut res = http::send(builder).await?;
@@ -127,23 +127,25 @@ fn failure(status: u16, v: &Value) -> anyhow::Error {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let text = match code {
-        "subscription_sharing_usage_limit_exceeded" => "ChatGPT 额度不足",
+        "subscription_sharing_usage_limit_exceeded" => i18n::ui().chatgpt_quota_exhausted,
         "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
-            "暂时无法检查 ChatGPT 套餐，请稍后再试"
+            i18n::ui().cannot_check_chatgpt_plan_retry_later
         }
-        "subscription_sharing_user_not_eligible" => "当前账号或工作区暂不支持使用 ChatGPT 套餐",
-        "subscription_sharing_unsupported_capability" => {
-            "当前模型或思考强度不可用，请在 AI 设置中重新选择"
+        "subscription_sharing_user_not_eligible" => {
+            i18n::ui().chatgpt_plan_unavailable_for_this_account
         }
-        "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => NO_PLAN,
-        "subscription_sharing_invalid_user" => LOGIN,
+        "subscription_sharing_unsupported_capability" => i18n::ui().reselect_model_effort,
+        "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => {
+            i18n::ui().plan_access_missing
+        }
+        "subscription_sharing_invalid_user" => i18n::ui().sign_in_again_under_settings_ai,
         _ => match status {
-            401 => LOGIN,
-            403 => "ChatGPT 拒绝访问，请检查账号、工作区或地区限制",
-            429 => "ChatGPT 请求过于频繁，请稍后再试",
-            500..=599 => "ChatGPT 服务暂时不可用，请稍后再试",
-            400 => "ChatGPT 不支持此请求，请检查模型和思考强度",
-            _ => INVALID,
+            401 => i18n::ui().sign_in_again_under_settings_ai,
+            403 => i18n::ui().chatgpt_access_denied,
+            429 => i18n::ui().chatgpt_rate_limit_reached_retry_later,
+            500..=599 => i18n::ui().chatgpt_unavailable_retry_later,
+            400 => i18n::ui().unsupported_chatgpt_request,
+            _ => i18n::ui().invalid_chatgpt_response,
         },
     };
     anyhow::anyhow!(text)

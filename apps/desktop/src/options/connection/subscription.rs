@@ -32,9 +32,9 @@ fn load(
         }
         Action::Logout => {
             message = if ai_chatgpt::logout(&id, stop)? {
-                "已退出 GitFlux 中的 ChatGPT 账号。"
+                i18n::ui().signed_out_of_chatgpt_in_git
             } else {
-                "本机已退出，未确认远端撤销。可在 ChatGPT 设置中断开连接。"
+                i18n::ui().signout_local_only
             }
             .into();
         }
@@ -52,7 +52,7 @@ fn load(
             .map(|a| a.models)
     } else {
         if account.is_some_and(|a| a.signed_in) {
-            message = "已登录，尚未授权套餐用量。请重新授权。".into();
+            message = i18n::ui().plan_reauthorization_required.into();
         }
         Ok(Vec::new())
     };
@@ -191,9 +191,9 @@ impl Desktop {
         p.initialized = true;
         self.options.error.clear();
         self.options.feedback = match action {
-            Action::Login { .. } => "请在浏览器中完成 ChatGPT 登录授权…",
-            Action::Logout => "正在退出 ChatGPT…",
-            Action::Load => "正在读取 ChatGPT 账号和模型…",
+            Action::Login { .. } => i18n::ui().complete_browser_signin,
+            Action::Logout => i18n::ui().signing_out_of_chatgpt,
+            Action::Load => i18n::ui().loading_chatgpt_accounts_and_models,
         }
         .into();
         self.options.checking = true;
@@ -213,8 +213,10 @@ impl Desktop {
         cx.spawn_in(w, async move |this, cx| {
             let result = executor
                 .spawn(async move {
-                    let open =
-                        move |url| tx.send_blocking(url).map_err(|_| anyhow!("无法打开浏览器"));
+                    let open = move |url| {
+                        tx.send_blocking(url)
+                            .map_err(|_| anyhow!(i18n::ui().cannot_open_browser))
+                    };
                     load(action, id, open, &|| c.cancelled())
                 })
                 .await;
@@ -222,6 +224,7 @@ impl Desktop {
                 if token.cancelled() {
                     return;
                 }
+                s.refresh_bindings(cx);
                 s.options.checking = false;
                 match result {
                     Ok(view) => s.show_chat_result(view, w, cx),
@@ -254,12 +257,9 @@ impl Desktop {
                 if p.models.is_empty() {
                     view.message
                 } else if p.current.is_empty() || p.effort.read(cx).selected_value().is_none() {
-                    "已保存的模型或强度不可用，请重新选择。".into()
+                    i18n::ui().saved_model_unavailable.into()
                 } else {
-                    format!(
-                        "可用模型 {} 个。保存后用于提交说明和冲突解决。",
-                        p.models.len()
-                    )
+                    i18n::fmt!(available_models, p.models.len())
                 }
             }
             Err(e) => {
@@ -270,9 +270,10 @@ impl Desktop {
         if view.welcome {
             drop(w.prompt(
                 PromptLevel::Info,
-                "已启用 ChatGPT 套餐",
-                Some("使用 ChatGPT 生成提交说明和解决冲突将消耗套餐用量或点数。可在 ChatGPT 设置中管理用量。"),
-                &["知道了"], cx,
+                i18n::ui().chatgpt_plan_enabled,
+                Some(i18n::ui().chatgpt_usage_hint),
+                &[i18n::ui().got_it],
+                cx,
             ));
         }
     }
@@ -288,13 +289,13 @@ impl Desktop {
         let busy = self.options.checking;
         let mut actions = row().gap(px(7.));
         if busy {
-            actions = actions.child(button("chat-stop", "取消", false).on_click(cx.listener(
-                |s, _, _, cx| {
+            actions = actions.child(button("chat-stop", i18n::ui().cancel, false).on_click(
+                cx.listener(|s, _, _, cx| {
                     s.stop_key_test();
-                    s.options.feedback = "已停止等待。".into();
+                    s.options.feedback = i18n::ui().stopped_waiting.into();
                     cx.notify();
-                },
-            )));
+                }),
+            ));
         } else {
             if !connected || p.models.is_empty() {
                 let add = current.is_none();
@@ -302,9 +303,9 @@ impl Desktop {
                     button(
                         "chat-login",
                         if signed {
-                            "重新授权"
+                            i18n::ui().authorize_again
                         } else {
-                            "使用 ChatGPT 继续"
+                            i18n::ui().continue_with_chatgpt
                         },
                         true,
                     )
@@ -314,24 +315,27 @@ impl Desktop {
                 );
             }
             if connected {
-                actions = actions.child(button("chat-models", "刷新模型", false).on_click(
-                    cx.listener(|s, _, w, cx| {
-                        let draft = s.ai_selection(cx);
-                        if let Some(p) = s.options.selectors.as_mut() {
-                            p.draft = draft;
-                        }
-                        s.chat_task(Action::Load, w, cx)
-                    }),
-                ));
+                actions = actions.child(
+                    button("chat-models", i18n::ui().refresh_models, false).on_click(cx.listener(
+                        |s, _, w, cx| {
+                            let draft = s.ai_selection(cx);
+                            if let Some(p) = s.options.selectors.as_mut() {
+                                p.draft = draft;
+                            }
+                            s.chat_task(Action::Load, w, cx)
+                        },
+                    )),
+                );
             }
             if current.is_some() {
-                actions = actions.child(button("chat-add", "添加账号", false).on_click(
-                    cx.listener(|s, _, w, cx| s.chat_task(Action::Login { add: true }, w, cx)),
-                ));
+                actions =
+                    actions.child(button("chat-add", i18n::ui().add_account, false).on_click(
+                        cx.listener(|s, _, w, cx| s.chat_task(Action::Login { add: true }, w, cx)),
+                    ));
             }
             if signed {
                 actions = actions.child(
-                    button("chat-logout", "退出登录", false)
+                    button("chat-logout", i18n::ui().sign_out, false)
                         .on_click(cx.listener(|s, _, w, cx| s.chat_task(Action::Logout, w, cx))),
                 );
             }
@@ -339,7 +343,7 @@ impl Desktop {
         let hint = |text: &'static str| div().text_color(rgb(palette().muted)).child(text);
         let mut panel = col().gap(px(9.)).child(status);
         if !p.accounts.is_empty() {
-            panel = panel.child(selector("账号", "chat-account", &p.account));
+            panel = panel.child(selector(i18n::ui().account, "chat-account", &p.account));
         }
         if connected {
             panel = panel.child(
@@ -348,26 +352,27 @@ impl Desktop {
                     .child(
                         div()
                             .text_color(rgb(palette().link))
-                            .child("使用 ChatGPT 套餐"),
+                            .child(i18n::ui().use_chatgpt_plan),
                     )
                     .child(
-                        button("chat-usage", "管理用量", false).on_click(cx.listener(
+                        button("chat-usage", i18n::ui().manage_usage, false).on_click(cx.listener(
                             |_, _, _, cx| cx.open_url("https://chatgpt.com/settings/usage"),
                         )),
                     ),
             );
         } else {
-            panel = panel.child(hint(
-                "浏览器将打开 OpenAI 授权页。登录凭据由 Windows 加密保存并自动续期，可随时退出。",
-            ));
+            panel = panel.child(hint(i18n::ui().chatgpt_credentials_hint));
         }
         if !p.models.is_empty() {
             panel = panel
-                .child(selector("模型", "chat-model", &p.model))
-                .child(selector("思考强度", "chat-effort", &p.effort));
+                .child(selector(i18n::ui().model, "chat-model", &p.model))
+                .child(selector(i18n::ui().reasoning, "chat-effort", &p.effort));
         }
-        panel.child(actions)
-            .when(!self.options.feedback.is_empty(),|d|d.child(self.options.feedback.clone()))
-            .child(hint("生成说明发送拟提交差异。自动解决会向 OpenAI 发送冲突文件全文及按需检索的关联代码，可能含未提交修改。分段请求会增加套餐用量。"))
+        panel
+            .child(actions)
+            .when(!self.options.feedback.is_empty(), |d| {
+                d.child(self.options.feedback.clone())
+            })
+            .child(hint(i18n::ui().chatgpt_privacy))
     }
 }

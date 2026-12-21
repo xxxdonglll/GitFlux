@@ -14,14 +14,14 @@ impl Git {
                     .iter()
                     .all(|id| matches!(id.len(), 40 | 64)
                         && id.bytes().all(|b| b.is_ascii_hexdigit())),
-            "无效的对象列表"
+            i18n::ui().invalid_object_list
         );
         let input = format!("{}\n", ids.join("\n"));
         let data = self.run(
             &["cat-file", "--batch"],
             Some(input.as_bytes()),
             Some(c),
-            32 * 1024 * 1024,
+            crate::limits::PULL_PATHS,
         )?;
         let mut rest = &data[..];
         let mut out = Vec::new();
@@ -29,14 +29,17 @@ impl Git {
             let n = rest
                 .iter()
                 .position(|&b| b == b'\n')
-                .context("对象头缺失")?;
+                .context(i18n::ui().missing_object_header)?;
             let header = std::str::from_utf8(&rest[..n])?;
             let len = header
                 .strip_prefix(&format!("{id} blob "))
-                .context("对象不一致")?
+                .context(i18n::ui().object_mismatch)?
                 .parse::<usize>()?;
             rest = &rest[n + 1..];
-            ensure!(rest.get(len) == Some(&b'\n'), "对象长度异常");
+            ensure!(
+                rest.get(len) == Some(&b'\n'),
+                i18n::ui().invalid_object_size
+            );
             out.push(rest[..len].to_vec());
             rest = &rest[len + 1..];
         }
@@ -66,7 +69,7 @@ impl Git {
         ];
         let base;
         if amend {
-            let id = head.context("没有可修改的提交")?;
+            let id = head.context(i18n::ui().no_commit_to_amend)?;
             let parents = self.text(&["rev-list", "--parents", "-n", "1", id])?;
             base = match parents.split_whitespace().nth(1) {
                 Some(p) => p.to_string(),
@@ -84,7 +87,7 @@ impl Git {
             args.push(h)
         }
         args.push("--");
-        self.query(&args, c, 32 * 1024 * 1024)
+        self.query(&args, c, crate::limits::PULL_PATHS)
     }
     pub fn tracked_snapshot(&self) -> Result<Option<String>> {
         let id = self.text(&["stash", "create", "GitFlux pull"])?;
@@ -123,7 +126,10 @@ impl Git {
         Ok(())
     }
     pub fn protect_clean(&self, paths: &BTreeSet<String>) -> Result<()> {
-        ensure!(!paths.is_empty(), "未识别本地改动，取消拉取");
+        ensure!(
+            !paths.is_empty(),
+            i18n::ui().unrecognized_local_changes_pull_canceled
+        );
         let data = paths
             .iter()
             .flat_map(|s| s.bytes().chain([0]))
@@ -164,7 +170,13 @@ impl Git {
             .any(|s| s == id)
         {
             self.write(
-                &["stash", "store", "-m", "GitFlux 拉取前的本地修改", id],
+                &[
+                    "stash",
+                    "store",
+                    "-m",
+                    i18n::ui().gitflux_local_changes_before_pull,
+                    id,
+                ],
                 None,
             )?;
         }
@@ -172,7 +184,7 @@ impl Git {
             self.text(&["stash", "list", "--format=%H"])?
                 .lines()
                 .any(|s| s == id),
-            "无法确认贮藏，已保留恢复引用"
+            i18n::ui().cannot_verify_stash_recovery_ref_kept
         );
         Ok(())
     }
@@ -213,10 +225,10 @@ impl Git {
             layer,
         ])?;
         let mut parts = response.split_terminator('\0');
-        let tree = parts.next().context("无法还原暂存树")?;
+        let tree = parts.next().context(i18n::ui().cannot_restore_index_tree)?;
         ensure!(
             tree.len() == head.len() && tree.bytes().all(|b| b.is_ascii_hexdigit()),
-            "无效的暂存树"
+            i18n::ui().invalid_staged_tree
         );
         Ok((
             tree.into(),
@@ -287,10 +299,12 @@ impl Git {
             )?;
             let mut removals: BTreeSet<_> = chunk.iter().copied().collect();
             for line in std::str::from_utf8(&bytes)?.split_terminator('\0') {
-                let (entry, path) = line.split_once('\t').context("无法核对暂存路径")?;
+                let (entry, path) = line
+                    .split_once('\t')
+                    .context(i18n::ui().cannot_verify_staged_paths)?;
                 ensure!(
                     entry.contains(" blob ") && removals.remove(path),
-                    "路径类型已改变，保留恢复记录"
+                    i18n::ui().path_type_changed_recovery_record_kept
                 );
                 input.extend_from_slice(line.as_bytes());
                 input.push(0);

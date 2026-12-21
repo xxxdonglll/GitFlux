@@ -5,16 +5,16 @@ pub fn module() -> Module {
         commands: &[
             Command {
                 id: "modules",
-                label: "更新子模块",
-                menu: "工具",
+                label: i18n::id::UPDATE_SUBMODULES,
+                menu: i18n::id::TOOLS,
                 shortcut: "",
                 icon: "boxes",
                 needs_repo: true,
             },
             Command {
                 id: "lfs",
-                label: "拉取LFS对象",
-                menu: "工具",
+                label: i18n::id::PULL_LFS_OBJECTS,
+                menu: i18n::id::TOOLS,
                 shortcut: "",
                 icon: "hard-drive-download",
                 needs_repo: true,
@@ -32,20 +32,20 @@ pub fn describe(
 ) -> String {
     let what = match kind {
         git_model::Workflow::Lfs => {
-            format!("当前检出版本有 {count} 个 LFS 文件，{pending} 个需要下载或检出。")
+            i18n::fmt!(lfs_files_pending_download_or_checkout, count, pending)
         }
         git_model::Workflow::Submodules => {
-            format!("已发现 {count} 个子模块，{pending} 个尚未初始化或与父仓库目标不同。")
+            i18n::fmt!(submodule_counts, count, pending)
         }
     };
     let note = if dirty {
-        "检测到本地修改或冲突。请先保存子模块内的修改，并检查 .gitmodules。"
+        i18n::ui().dirty_submodule_warning
     } else if pending == 0 {
-        "当前无需更新。"
+        i18n::ui().no_update_needed
     } else if kind == git_model::Workflow::Submodules {
-        "将按父仓库索引递归检出目标提交，子模块可能转为分离 HEAD。仅对可信来源执行。"
+        i18n::ui().submodule_checkout_warning
     } else {
-        "使用已有 LFS 配置拉取对象，保留本地修改。"
+        i18n::ui().lfs_pull_hint
     };
     let mut out = format!("{what}\n{note}");
     if !examples.is_empty() {
@@ -53,7 +53,7 @@ pub fn describe(
         out.push_str(&examples.join("\n"))
     }
     if pending > examples.len() {
-        out.push_str(&format!("\n另有 {} 项", pending - examples.len()))
+        out.push_str(&i18n::fmt!(more, pending - examples.len()))
     }
     out
 }
@@ -80,9 +80,7 @@ pub fn lfs_pointer_summary(diff: &str) -> Option<String> {
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) || body.next().is_some() {
         return None;
     }
-    Some(format!(
-        "Git LFS 指针 · {size} 字节\nSHA-256  {id}\n请按整个文件操作。"
-    ))
+    Some(i18n::fmt!(git_lfs_pointer_bytes_sha_256_use, size, id))
 }
 #[test]
 fn added_and_changed_pointer_only() {

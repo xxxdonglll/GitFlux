@@ -6,25 +6,25 @@ use std::borrow::Cow;
 /// Use only the current index path for -R on renames. Git must not reverse the
 /// rename or chmod when undoing a subset of the text.
 pub(super) fn content_patch<'a>(source: &'a str, file: &Change) -> Result<Cow<'a, str>> {
-    let boundary = source.find("\n@@ ").context("缺少文本差异")? + 1;
+    let boundary = source.find("\n@@ ").context(i18n::ui().missing_text_diff)? + 1;
     let header = &source[..boundary];
     ensure!(
         file.supports_content()
             && git_model::regular_patch_header(header)
             && !source[boundary..].contains("\ndiff --git "),
-        "请选择单个普通文本文件"
+        i18n::ui().select_a_single_regular_text_file
     );
     let renamed = header.lines().any(|l| l.starts_with("rename to "));
     ensure!(
         renamed == file.old_path.is_some(),
-        "重命名信息已改变，请刷新"
+        i18n::ui().rename_changed_refresh
     );
     if !renamed && !header.lines().any(|l| l.starts_with("old mode ")) {
         return Ok(Cow::Borrowed(source));
     }
     ensure!(
         !file.path.chars().any(char::is_control) && !file.path.contains(['\\', '"']),
-        "特殊路径请按整个文件操作"
+        i18n::ui().whole_file_required
     );
     let name = &file.path;
     Ok(Cow::Owned(format!(
@@ -51,7 +51,7 @@ impl Row<'_> {
 fn first(text: &str) -> Result<usize> {
     Ok(text
         .get(1..)
-        .context("区块格式错误")?
+        .context(i18n::ui().invalid_hunk_format)?
         .split(',')
         .next()
         .unwrap_or("")
@@ -61,7 +61,7 @@ fn first(text: &str) -> Result<usize> {
 pub(super) fn line_patch(source: &str, start: Line, end: Line, reverse: bool) -> Result<String> {
     // Reuse whole-hunk checks, including unsupported file modes.
     super::hunk_patch(source, &[0])?;
-    let boundary = source.find("\n@@ ").context("缺少差异区块")? + 1;
+    let boundary = source.find("\n@@ ").context(i18n::ui().missing_diff_hunk)? + 1;
     let mut out = source[..boundary].to_owned();
     let mut rows: Vec<Row<'_>> = Vec::new();
     let mut hunks = Vec::new();
@@ -69,8 +69,12 @@ pub(super) fn line_patch(source: &str, start: Line, end: Line, reverse: bool) ->
     for text in source[boundary..].split_inclusive('\n') {
         if text.starts_with("@@ ") {
             let mut words = text.split_whitespace().skip(1);
-            old = first(words.next().context("缺少原始行号")?)?;
-            new = first(words.next().context("缺少新行号")?)?;
+            old = first(
+                words
+                    .next()
+                    .context(i18n::ui().missing_original_line_number)?,
+            )?;
+            new = first(words.next().context(i18n::ui().missing_new_line_number)?)?;
             hunks.push((rows.len(), old, new));
             continue;
         }
@@ -79,14 +83,19 @@ pub(super) fn line_patch(source: &str, start: Line, end: Line, reverse: bool) ->
             ensure!(
                 text.trim_end() == r"\ No newline at end of file"
                     && hunks.last().is_some_and(|(from, _, _)| *from < rows.len()),
-                "无法识别末行标记"
+                i18n::ui().unknown_final_line_marker
             );
-            let row = rows.last_mut().context("末行标记缺少对应行")?;
-            ensure!(!row.no_eol, "重复的末行标记");
+            let row = rows
+                .last_mut()
+                .context(i18n::ui().final_marker_lacks_a_line)?;
+            ensure!(!row.no_eol, i18n::ui().duplicate_final_line_marker);
             row.no_eol = true;
             continue;
         }
-        ensure!(matches!(sign, b' ' | b'-' | b'+'), "不支持该补丁格式");
+        ensure!(
+            matches!(sign, b' ' | b'-' | b'+'),
+            i18n::ui().unsupported_patch_format
+        );
         let row = Row {
             text,
             old: (sign != b'+').then_some(old),
@@ -100,7 +109,7 @@ pub(super) fn line_patch(source: &str, start: Line, end: Line, reverse: bool) ->
     let locate = |point| {
         rows.iter()
             .position(|row| row.matches(point))
-            .context("选中的行不在当前差异中")
+            .context(i18n::ui().selected_lines_outside_the_current_diff)
     };
     let (a, b) = (locate(start)?, locate(end)?);
     let span = a.min(b)..=a.max(b);
@@ -141,7 +150,7 @@ pub(super) fn line_patch(source: &str, start: Line, end: Line, reverse: bool) ->
             }
             ensure!(
                 !(old_end && left != previous.0 || new_end && right != previous.1),
-                "末行没有换行符，替换时请同时选择新增和删除两侧"
+                i18n::ui().missing_newline_selection
             );
             if row.no_eol {
                 body.push_str("\\ No newline at end of file\n");
@@ -158,7 +167,9 @@ pub(super) fn line_patch(source: &str, start: Line, end: Line, reverse: bool) ->
         } else {
             old_start.saturating_sub(usize::from(left > 0))
         };
-        let adjusted = base.checked_add_signed(delta).context("区块偏移错误")?;
+        let adjusted = base
+            .checked_add_signed(delta)
+            .context(i18n::ui().invalid_hunk_offset)?;
         let (l, r) = if reverse {
             (adjusted, base)
         } else {
@@ -174,6 +185,6 @@ pub(super) fn line_patch(source: &str, start: Line, end: Line, reverse: bool) ->
         let change = right as isize - left as isize;
         delta += if reverse { -change } else { change };
     }
-    ensure!(changed, "请选择包含新增或删除内容的行");
+    ensure!(changed, i18n::ui().select_lines_with_additions_or_deletions);
     Ok(out)
 }

@@ -98,9 +98,9 @@ impl Desktop {
                 .text_color(rgb(palette().link))
                 .cursor_pointer()
                 .child(if self.reading {
-                    "加载中…"
+                    i18n::ui().loading
                 } else {
-                    "加载更多提交"
+                    i18n::ui().load_more_commits
                 })
                 .on_click(cx.listener(|s, _, _, cx| s.load_history(true, cx)));
         }
@@ -275,7 +275,7 @@ impl Desktop {
                         .font_weight(FontWeight::SEMIBOLD)
                         .flex_shrink_0()
                         .mr(px(7.))
-                        .child("搜索"),
+                        .child(i18n::ui().search),
                 )
             })
             .border_b_1()
@@ -285,11 +285,11 @@ impl Desktop {
         if let Some(anchor) = &self.nav.anchor {
             filters = filters
                 .child(
-                    button("return-anchor", "返回原列表", false)
+                    button("return-anchor", i18n::ui().back_to_list, false)
                         .on_click(cx.listener(|s, _, _, cx| s.leave_jump(cx))),
                 )
                 .child(
-                    ellipsis(format!("从 {} 向前追溯", &anchor[..8]))
+                    ellipsis(i18n::fmt!(trace_back_from, &anchor[..8]))
                         .text_color(rgb(palette().link)),
                 );
         } else if self.page == Page::Search {
@@ -312,27 +312,42 @@ impl Desktop {
                         .child(Input::new(&self.query).small().cleanable(true)),
                 )
                 .child(
-                    choice("criteria", "组合筛选", self.nav.criteria.active())
-                        .px(px(7.))
-                        .on_click(cx.listener(|s, _, w, cx| s.trigger("criteria", w, cx))),
+                    choice(
+                        "criteria",
+                        i18n::ui().advanced_filters,
+                        self.nav.criteria.active(),
+                    )
+                    .px(px(7.))
+                    .on_click(cx.listener(|s, _, w, cx| s.trigger("criteria", w, cx))),
                 )
-                .child(button("find", "搜索", true).on_click(cx.listener(|s, _, _, cx| s.find(cx))))
-                .child(button("reset", "返回历史", false).on_click(
+                .child(
+                    button("find", i18n::ui().search, true)
+                        .on_click(cx.listener(|s, _, _, cx| s.find(cx))),
+                )
+                .child(button("reset", i18n::ui().back_to_history, false).on_click(
                     cx.listener(|s, _, _, cx| s.history_for(s.branch_filter.clone(), cx)),
                 ));
         } else {
             filters = filters
                 .child(
-                    choice("filter-all", "所有分支", self.branch_filter.is_empty())
-                        .h(px(28.))
-                        .px(px(6.))
-                        .on_click(cx.listener(|s, _, _, cx| s.history_for(String::new(), cx))),
+                    choice(
+                        "filter-all",
+                        i18n::ui().all_branches,
+                        self.branch_filter.is_empty(),
+                    )
+                    .h(px(28.))
+                    .px(px(6.))
+                    .on_click(cx.listener(|s, _, _, cx| s.history_for(String::new(), cx))),
                 )
                 .child(
-                    choice("filter-head", "当前分支", self.branch_filter == "HEAD")
-                        .h(px(28.))
-                        .px(px(6.))
-                        .on_click(cx.listener(|s, _, _, cx| s.history_for("HEAD".into(), cx))),
+                    choice(
+                        "filter-head",
+                        i18n::ui().current_branch,
+                        self.branch_filter == "HEAD",
+                    )
+                    .h(px(28.))
+                    .px(px(6.))
+                    .on_click(cx.listener(|s, _, _, cx| s.history_for("HEAD".into(), cx))),
                 );
             if !self.branch_filter.is_empty() && self.branch_filter != "HEAD" {
                 filters = filters
@@ -344,7 +359,7 @@ impl Desktop {
         }
         if space > 1130. {
             filters = filters.child(
-                ellipsis(format!("已加载 {} 条", self.timeline.rows.len()))
+                ellipsis(i18n::fmt!(loaded, self.timeline.rows.len()))
                     .text_color(rgb(palette().muted))
                     .text_size(px(12.)),
             );
@@ -358,7 +373,7 @@ impl Desktop {
                         .child(Input::new(&self.jump_input).small().cleanable(true)),
                 )
                 .child(
-                    button("jump", "跳转", false)
+                    button("jump", i18n::ui().go_to, false)
                         .h(px(28.))
                         .px(px(9.))
                         .on_click(cx.listener(|s, _, _, cx| s.jump_to_input(cx))),
@@ -372,12 +387,14 @@ impl Desktop {
             .text_color(rgb(palette().muted))
             .border_b_1()
             .border_color(rgb(palette().border))
-            .child(cell("图谱", width).pl(px(16.)))
-            .when(cols.refs > 0., |r| r.child(cell("分支 / 标签", cols.refs)))
-            .child(div().flex_1().pl(px(9.)).child("提交说明"))
-            .child(cell("作者", cols.author))
-            .child(cell("时间", cols.date))
-            .child(cell("提交 ID", 92.));
+            .child(cell(i18n::ui().graph, width).pl(px(16.)))
+            .when(cols.refs > 0., |r| {
+                r.child(cell(i18n::ui().branches_tags, cols.refs))
+            })
+            .child(div().flex_1().pl(px(9.)).child(i18n::ui().commit_message))
+            .child(cell(i18n::ui().author, cols.author))
+            .child(cell(i18n::ui().date, cols.date))
+            .child(cell(i18n::ui().commit_id, 92.));
         let mut upper = col().h(px(px_height)).flex_shrink_0().child(filters);
         if self.page == Page::Search
             && (self.nav.criteria.active()
@@ -386,8 +403,8 @@ impl Desktop {
         {
             let mut rules = vec![];
             if let Some(start) = &self.nav.follow_from {
-                rules.push(format!(
-                    "沿重命名追溯 · 起点 {}",
+                rules.push(i18n::fmt!(
+                    follow_renames_from,
                     start.get(..8).unwrap_or(start)
                 ));
             } else if !self.branch_filter.is_empty() {
@@ -395,10 +412,10 @@ impl Desktop {
             }
             let f = &self.nav.criteria;
             for (label, v) in [
-                ("作者", &f.author),
-                ("路径", &f.path),
-                ("从", &f.since),
-                ("到", &f.until),
+                (i18n::ui().author, &f.author),
+                (i18n::ui().path, &f.path),
+                (i18n::ui().from, &f.since),
+                (i18n::ui().to, &f.until),
             ] {
                 if !v.is_empty() {
                     rules.push(format!("{label} {v}"))
@@ -415,9 +432,9 @@ impl Desktop {
                         button(
                             "clear-filter",
                             if self.nav.follow_from.is_some() {
-                                "按当前路径搜索"
+                                i18n::ui().search_current_path
                             } else {
-                                "清除筛选"
+                                i18n::ui().clear_filters
                             },
                             false,
                         )
@@ -433,13 +450,13 @@ impl Desktop {
         upper = upper.child(headers);
         if self.timeline.rows.is_empty() {
             let tip = if self.nav.paused {
-                "查询已取消，按 F5 重试"
+                i18n::ui().search_canceled_press_f5_to_retry
             } else if self.reading {
-                "加载提交历史…"
+                i18n::ui().loading_commits
             } else if self.page == Page::Search {
-                "未找到匹配的提交"
+                i18n::ui().no_matching_commits
             } else {
-                "没有提交记录"
+                i18n::ui().no_commits
             };
             upper = upper.child(
                 col()
@@ -452,7 +469,7 @@ impl Desktop {
                     .child(tip)
                     .when(!self.reading && self.page != Page::Search, |d| {
                         d.child(
-                            button("first", "查看文件状态", false)
+                            button("first", i18n::ui().view_file_status, false)
                                 .on_click(cx.listener(|s, _, w, cx| s.trigger("commit", w, cx))),
                         )
                     }),
@@ -489,14 +506,14 @@ impl Desktop {
                                         div()
                                             .pl(px(9.))
                                             .text_color(rgb(palette().link))
-                                            .child("未提交的更改"),
+                                            .child(i18n::ui().uncommitted_changes),
                                     )
                                     .child(flex())
                                     .child(
                                         div()
                                             .pr(px(12.))
                                             .text_color(rgb(palette().muted))
-                                            .child("工作副本"),
+                                            .child(i18n::ui().working_copy),
                                     )
                                     .on_click(cx.listener(|s, _, w, cx| s.trigger("commit", w, cx)))
                             } else {
@@ -533,14 +550,14 @@ impl Desktop {
                         .bg(rgb(palette().tint))
                         .child(ellipsis(format!("{} → {}", &base[..8], &c.id[..8])).flex_1())
                         .child(
-                            button("swap", "反向", false)
+                            button("swap", i18n::ui().reverse, false)
                                 .px(px(6.))
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.navigate(&swap, Some(target.clone()), cx)
                                 })),
                         )
                         .child(
-                            button("end-compare", "退出比较", false)
+                            button("end-compare", i18n::ui().exit_comparison, false)
                                 .px(px(6.))
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     if let Some(i) = s.timeline.selected {
@@ -554,29 +571,30 @@ impl Desktop {
                 && let Some(base) = &self.nav.pinned
             {
                 let diff = *base != c.id;
-                meta =
-                    meta.child(
-                        row()
-                            .h(px(34.))
-                            .flex_shrink_0()
-                            .gap(px(5.))
-                            .px(px(6.))
-                            .bg(rgb(palette().tint))
-                            .child(ellipsis(format!("基准 {}", &base[..8])).flex_1())
-                            .when(diff, |b| {
-                                b.child(
-                                    button("vs-pin", "与基准比较", false).px(px(5.)).on_click(
-                                        cx.listener(|s, _, _, cx| s.compare_with_pin(cx)),
-                                    ),
-                                )
-                            })
-                            .child(button("unpin", "清除", false).px(px(5.)).on_click(
-                                cx.listener(|s, _, _, cx| {
+                meta = meta.child(
+                    row()
+                        .h(px(34.))
+                        .flex_shrink_0()
+                        .gap(px(5.))
+                        .px(px(6.))
+                        .bg(rgb(palette().tint))
+                        .child(ellipsis(i18n::fmt!(base, &base[..8])).flex_1())
+                        .when(diff, |b| {
+                            b.child(
+                                button("vs-pin", i18n::ui().compare_pinned, false)
+                                    .px(px(5.))
+                                    .on_click(cx.listener(|s, _, _, cx| s.compare_with_pin(cx))),
+                            )
+                        })
+                        .child(
+                            button("unpin", i18n::ui().clear_base, false)
+                                .px(px(5.))
+                                .on_click(cx.listener(|s, _, _, cx| {
                                     s.nav.pinned = None;
                                     cx.notify()
-                                }),
-                            )),
-                    );
+                                })),
+                        ),
+                );
             }
             let expanded = self.expanded_metadata;
             let oid = c.id.clone();
@@ -647,9 +665,9 @@ impl Desktop {
                                         ))
                                         .tooltip(move |w, cx| {
                                             component::tooltip::Tooltip::new(if expanded {
-                                                "收起提交详情"
+                                                i18n::ui().collapse_details
                                             } else {
-                                                "展开提交详情"
+                                                i18n::ui().expand_details
                                             })
                                             .build(w, cx)
                                         })
@@ -692,7 +710,7 @@ impl Desktop {
                                     .flex_shrink_0()
                                     .gap(px(5.))
                                     .overflow_x_scroll()
-                                    .child("父提交");
+                                    .child(i18n::ui().parents);
                                 for (n, id) in c.parents.iter().enumerate() {
                                     let parent = id.clone();
                                     links = links.child(
@@ -716,23 +734,23 @@ impl Desktop {
                                 }
                                 d.child(links)
                             })
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .child(format!("作者  {} <{}>", c.author, c.email)),
-                            )
+                            .child(div().flex_shrink_0().child(i18n::fmt!(
+                                author_identity,
+                                c.author,
+                                c.email
+                            )))
                             .when(!self.details.committer.is_empty(), |d| {
                                 d.child(
                                     div()
                                         .flex_shrink_0()
-                                        .child(format!("提交者  {}", self.details.committer)),
+                                        .child(i18n::fmt!(committer, self.details.committer)),
                                 )
                             })
                             .when(!c.refs.is_empty(), |d| {
                                 d.child(
                                     div()
                                         .flex_shrink_0()
-                                        .child(format!("引用  {}", c.refs))
+                                        .child(i18n::fmt!(refs, c.refs))
                                         .text_color(rgb(palette().link)),
                                 )
                             })
@@ -742,7 +760,7 @@ impl Desktop {
                 .child(self.detail_bar(cx))
                 .child(self.file_list(cx));
         } else {
-            meta = meta.child(empty("选择一条提交以查看详情"))
+            meta = meta.child(empty(i18n::ui().select_a_commit_to_view_details))
         }
         col()
             .flex_1()

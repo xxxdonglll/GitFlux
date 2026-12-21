@@ -25,7 +25,7 @@ pub(super) struct Selectors {
     model: Entity<Picker>,
     effort: Entity<Picker>,
     triggers: [FocusHandle; 3],
-    current: String,
+    pub(super) current: String,
     draft: native::AiPreferences,
     account: Entity<Picker>,
     accounts: Vec<ai_chatgpt::Account>,
@@ -41,14 +41,14 @@ fn effort_choices(model: &ModelInfo) -> Vec<Choice> {
         .iter()
         .map(|&id| {
             let title = match id {
-                "none" => "关闭",
-                "minimal" => "最低",
-                "low" => "低",
-                "medium" => "中",
-                "high" => "高",
-                "xhigh" => "超高",
-                "max" => "最高",
-                "default" => "模型默认",
+                "none" => i18n::ui().close,
+                "minimal" => i18n::ui().minimal,
+                "low" => i18n::ui().low,
+                "medium" => i18n::ui().medium,
+                "high" => i18n::ui().high,
+                "xhigh" => i18n::ui().extra_high,
+                "max" => i18n::ui().maximum,
+                "default" => i18n::ui().model_default,
                 other => other,
             };
             Choice(id.into(), title.into())
@@ -65,7 +65,7 @@ fn selector(label: &'static str, id: &'static str, picker: &Entity<Picker>) -> D
                 Select::new(picker)
                     .id(id)
                     .accessibility_label(label)
-                    .placeholder("请重新选择")
+                    .placeholder(i18n::ui().select_again)
                     .w_full(),
             ),
         )
@@ -155,7 +155,7 @@ impl Selectors {
         }
     }
 
-    fn refresh_efforts(&mut self, id: &str, w: &mut Window, cx: &mut Context<Desktop>) {
+    pub(super) fn refresh_efforts(&mut self, id: &str, w: &mut Window, cx: &mut Context<Desktop>) {
         let Some(info) = self
             .access
             .as_ref()
@@ -184,13 +184,13 @@ impl Selectors {
                 .models
                 .iter()
                 .find(|m| m.id == self.current)
-                .ok_or_else(|| anyhow!("请重新选择 ChatGPT 模型"))?;
+                .ok_or_else(|| anyhow!(i18n::ui().reselect_a_chatgpt_model))?;
             anyhow::ensure!(
                 self.effort
                     .read(cx)
                     .selected_value()
                     .is_some_and(|s| model.efforts.contains(&s.as_str())),
-                "请重新选择思考强度"
+                i18n::ui().reselect_reasoning_effort
             );
         }
         if self.chat() && self.models.is_empty() {
@@ -199,14 +199,14 @@ impl Selectors {
             {
                 return Ok(());
             }
-            return Err(anyhow!("请先登录 ChatGPT 并选择模型"));
+            return Err(anyhow!(i18n::ui().sign_in_to_chatgpt_and_choose));
         }
         if let Some(access) = &self.access {
             let effort = self
                 .effort
                 .read(cx)
                 .selected_value()
-                .ok_or_else(|| anyhow!("请在 AI 设置中重新选择思考强度"))?;
+                .ok_or_else(|| anyhow!(i18n::ui().reselect_reasoning_effort_in_ai_settings))?;
             access.check_selection(&self.current, effort)?;
         }
         Ok(())
@@ -278,6 +278,9 @@ impl Desktop {
                 handles.push(form.fields[ApiKey as usize].focus_handle(cx));
             }
             handles.extend(controls);
+            if let Some(p) = &self.options.languages {
+                handles.push(p.output.focus_handle(cx));
+            }
             let current = handles.iter().position(|h| h.is_focused(w));
             let i = match (current, key.modifiers.shift) {
                 (Some(i), true) => (i + handles.len() - 1) % handles.len(),
@@ -334,7 +337,7 @@ impl Desktop {
     fn test_connection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.options.checking {
             self.stop_key_test();
-            self.options.feedback = "已停止连接测试".into();
+            self.options.feedback = i18n::ui().connection_test_stopped.into();
             cx.notify();
             return;
         }
@@ -360,7 +363,7 @@ impl Desktop {
                 return;
             }
         };
-        self.options.feedback = "正在检查模型列表…".into();
+        self.options.feedback = i18n::ui().checking_models.into();
         self.options.checking = true;
         let token = engine::next(&mut self.options.key_test);
         let c = token.clone();
@@ -389,10 +392,7 @@ impl Desktop {
                     pickers.validate(cx)
                 });
                 s.options.feedback = match checked {
-                    Ok(()) => format!(
-                        "连接成功，已找到 {}。测试不检查余额，点击保存后生效。",
-                        profile.model()
-                    ),
+                    Ok(()) => i18n::fmt!(connection_test_result, profile.model()),
                     Err(e) => e.to_string(),
                 };
                 cx.notify();
@@ -407,13 +407,13 @@ impl Desktop {
         let chat = pickers.chat();
         let status = row()
             .gap(px(6.))
-            .child(div().w(px(89.)).child("服务商"))
+            .child(div().w(px(89.)).child(i18n::ui().provider))
             .child(
                 ui_kit::choice("provider-deepseek", "DeepSeek", !chat)
                     .on_click(cx.listener(|s, _, w, cx| s.set_subscription(false, w, cx))),
             )
             .child(
-                ui_kit::choice("provider-chatgpt", "ChatGPT 订阅", chat)
+                ui_kit::choice("provider-chatgpt", i18n::ui().chatgpt_subscription, chat)
                     .on_click(cx.listener(|s, _, w, cx| s.set_subscription(true, w, cx))),
             );
         if chat {
@@ -421,18 +421,18 @@ impl Desktop {
         }
         let input = form.fields[ApiKey as usize].clone();
         let state = if o.remove_key {
-            "保存后移除"
+            i18n::ui().remove_on_save
         } else if o.bound {
-            "已绑定"
+            i18n::ui().connected
         } else {
-            "未绑定"
+            i18n::ui().disconnected
         };
         let status = status
             .child(div().text_color(rgb(palette().link)).child(state))
             .child(
                 div()
                     .text_color(rgb(palette().muted))
-                    .child("两项 AI 功能共用"),
+                    .child(i18n::ui().choose_per_task),
             );
         let key = row()
             .gap(px(7.))
@@ -441,9 +441,9 @@ impl Desktop {
         let test = button(
             "test-deepseek",
             if o.checking {
-                "停止测试"
+                i18n::ui().stop_test
             } else {
-                "测试连接"
+                i18n::ui().test_connection
             },
             false,
         )
@@ -452,9 +452,9 @@ impl Desktop {
         let remove = button(
             "remove-deepseek",
             if o.remove_key {
-                "撤回移除"
+                i18n::ui().keep_key
             } else {
-                "移除密钥"
+                i18n::ui().remove_key
             },
             false,
         )
@@ -463,13 +463,25 @@ impl Desktop {
             s.forget_model_access(w, cx);
         }));
         let hint = |msg: &'static str| div().text_color(rgb(palette().muted)).child(msg);
-        col().gap(px(9.)).child(status).child(key)
-            .child(selector("模型", "deepseek-model", &pickers.model))
-            .child(selector("思考强度", "deepseek-effort", &pickers.effort))
-            .child(row().gap(px(8.)).child(test).when(o.bound,|line|line.child(remove)))
-            .when(!o.feedback.is_empty(),|d|d.child(o.feedback.clone()))
-            .child(hint("密钥保存在 Windows 凭据管理器中。测试只查询模型列表。提高思考强度可能增加耗时和费用。"))
-            .child(hint("生成说明发送拟提交差异。自动解决会向 DeepSeek 发送冲突文件全文及按需检索的关联代码，可能包含未提交修改。分段请求会增加用量。"))
+        col()
+            .gap(px(9.))
+            .child(status)
+            .child(key)
+            .child(selector(i18n::ui().model, "deepseek-model", &pickers.model))
+            .child(selector(
+                i18n::ui().reasoning,
+                "deepseek-effort",
+                &pickers.effort,
+            ))
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(test)
+                    .when(o.bound, |line| line.child(remove)),
+            )
+            .when(!o.feedback.is_empty(), |d| d.child(o.feedback.clone()))
+            .child(hint(i18n::ui().deepseek_credentials_hint))
+            .child(hint(i18n::ui().deepseek_privacy))
     }
 }
 

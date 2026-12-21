@@ -7,7 +7,7 @@ use windows::{
         System::Com::*,
         UI::Shell::*,
     },
-    core::{HSTRING, Interface, PWSTR, w},
+    core::{HSTRING, Interface, PWSTR},
 };
 
 struct Apartment;
@@ -42,7 +42,9 @@ pub(super) fn browse(parent: HWND, dir: &Path) -> Result<Option<PathBuf>> {
         dlg.SetOptions(
             dlg.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT,
         )?;
-        dlg.SetTitle(w!("选择 GitFlux 安装文件夹"))?;
+        dlg.SetTitle(&HSTRING::from(
+            i18n::ui().choose_gitflux_installation_folder,
+        ))?;
         if let Some(initial) = dir.ancestors().find(|d| d.is_dir())
             && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
                 &HSTRING::from(initial.as_os_str()),
@@ -77,7 +79,7 @@ fn desktop() -> Result<PathBuf> {
 
 fn menu() -> Result<PathBuf> {
     Ok(
-        PathBuf::from(env::var_os("APPDATA").context("无法定位开始菜单")?)
+        PathBuf::from(env::var_os("APPDATA").context(i18n::ui().cannot_locate_start_menu)?)
             .join(r"Microsoft\Windows\Start Menu\Programs\GitFlux.lnk"),
     )
 }
@@ -104,11 +106,7 @@ fn change_link(path: &Path, dir: &Path, enabled: bool, changes: &mut Changes) ->
                     &exe,
                 );
             if !ours {
-                ensure!(
-                    !enabled,
-                    "已有其他快捷方式 {}，请更名或取消勾选",
-                    path.display()
-                );
+                ensure!(!enabled, i18n::fmt!(shortcut_exists, path.display()));
                 return Ok(());
             }
             if enabled {
@@ -117,7 +115,10 @@ fn change_link(path: &Path, dir: &Path, enabled: bool, changes: &mut Changes) ->
             changes.links.push((path.to_owned(), Some(fs::read(path)?)));
             fs::remove_file(path)?;
         } else if enabled {
-            fs::create_dir_all(path.parent().context("快捷方式目录无效")?)?;
+            fs::create_dir_all(
+                path.parent()
+                    .context(i18n::ui().invalid_shortcut_directory)?,
+            )?;
             link.SetPath(&HSTRING::from(exe.as_os_str()))?;
             link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
             changes.links.push((path.to_owned(), None));
@@ -136,10 +137,12 @@ pub(super) fn shortcuts(
 ) -> Result<()> {
     let _com = Apartment::enter()?;
     if menu_on || previous.is_some_and(|i| i.menu) {
-        change_link(&menu()?, dir, menu_on, changes).context("无法更新开始菜单快捷方式")?;
+        change_link(&menu()?, dir, menu_on, changes)
+            .context(i18n::ui().cannot_update_start_menu_shortcut)?;
     }
     if desktop_on || previous.is_some_and(|i| i.desktop) {
-        change_link(&desktop()?, dir, desktop_on, changes).context("无法更新桌面快捷方式")?;
+        change_link(&desktop()?, dir, desktop_on, changes)
+            .context(i18n::ui().cannot_update_desktop_shortcut)?;
     }
     Ok(())
 }

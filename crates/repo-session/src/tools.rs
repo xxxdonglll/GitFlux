@@ -34,7 +34,7 @@ impl Repository {
     fn blob(&self, object: &str) -> Result<Vec<u8>> {
         self.git
             .query(&["cat-file", "blob", object], &Cancel::default(), LIMIT)
-            .context("无法读取外部工具输入。请核对版本和文件，单侧最多 32 MiB")
+            .context(i18n::ui().external_input_failed)
     }
     pub fn compare_inputs(
         &self,
@@ -45,17 +45,17 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         let is_oid =
             |v: &str| matches!(v.len(), 40 | 64) && v.bytes().all(|c| c.is_ascii_hexdigit());
         let path = &file.path;
         let old = file.old_path.as_deref().unwrap_or(path);
-        ensure!(file.code != 'U', "请使用外部合并工具处理冲突");
+        ensure!(file.code != 'U', i18n::ui().use_merge_tool);
         let (left, right) = match file.side {
             Side::Commit => {
                 ensure!(
                     is_oid(revision) && base.is_none_or(is_oid),
-                    "请选择明确的目标提交"
+                    i18n::ui().select_a_specific_commit
                 );
                 let previous = base
                     .map(String::from)
@@ -86,16 +86,19 @@ impl Repository {
                     && full
                         .canonicalize()?
                         .starts_with(self.path().canonicalize()?),
-                "请选择仓库内的普通文件"
+                i18n::ui().choose_a_regular_file_in_the_repository
             );
             let mut bytes = vec![];
             let file = std::fs::File::open(full)?;
             ensure!(
                 file.metadata()?.len() <= LIMIT as u64,
-                "工作文件大于 32 MiB，请直接使用编辑器"
+                i18n::ui().working_file_exceeds_32_mi_b_use
             );
             file.take((LIMIT + 1) as u64).read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= LIMIT, "工作文件超过 32 MiB");
+            ensure!(
+                bytes.len() <= LIMIT,
+                i18n::ui().working_file_exceeds_32_mi_b
+            );
             files.add("right", path, &bytes)?;
         }
         Ok(files)
@@ -104,13 +107,13 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         let status = git_read::tracked_status(&self.git, &Cancel::default())?;
-        ensure!(status.unmerged.contains(conflict), "冲突已变化，请刷新");
         ensure!(
-            conflict.mergeable(),
-            "删除、符号链接和子模块冲突无法使用外部合并工具"
+            status.unmerged.contains(conflict),
+            i18n::ui().conflict_changed_refresh
         );
+        ensure!(conflict.mergeable(), i18n::ui().external_merge_unsupported);
         let mut files = ToolInputs::new()?;
         for (n, label) in ["base", "local", "remote"].iter().enumerate() {
             match conflict.modes[n].as_str() {
@@ -118,7 +121,7 @@ impl Repository {
                 "100644" | "100755" => {
                     files.add(label, &conflict.path, &self.blob(&conflict.stages[n])?)?
                 }
-                _ => anyhow::bail!("删除、符号链接及子模块冲突请手动处理"),
+                _ => anyhow::bail!(i18n::ui().manual_conflict_required),
             }
         }
         Ok(files)

@@ -1,5 +1,14 @@
 # Windows 发布检查
 
+## 0.19.0 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.0/SHA256SUMS.txt) · [语言与配置验证](../architecture/configuration.md#验证)
+
+1. 运行工作区检查和界面验证。确认设置预览、取消、保存重启和 AI 输出语言均相互独立。检查大仓库内部分暂存的内容与刷新记录。
+2. 使用 `packaging/windows/rehearse.ps1 -Installed` 验证便携版与安装版升级、回滚及卸载隔离。演练需要复制完整的 `crates/i18n`，语言文件由构建脚本嵌入程序。
+3. 确认标签指向主分支的发布提交，下载五项附件并校验摘要。运行 `verify-release` 检查公开更新通道、两个发行包和同版本跳过逻辑。
+4. 核对中文与英文首页的互链、下载按钮和实机界面。确认更新页显示 0.19.0。
+
 ## 0.18.1 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/SHA256SUMS.txt) · [文件右键操作](../guide.md#右键处理未提交文件)

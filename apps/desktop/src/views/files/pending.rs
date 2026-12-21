@@ -13,7 +13,7 @@ impl Desktop {
         let generation = self.browser.generation;
         let p = palette();
         let filled = matches!(state, Check::All | Check::Mixed);
-        let blocked = state == Check::Blocked || self.busy || self.browser.pending;
+        let blocked = state == Check::Blocked || self.global_busy() || self.browser.pending;
         let mark = row()
             .size(px(15.))
             .justify_center()
@@ -102,8 +102,8 @@ impl Desktop {
                             .text_size(px(11.))
                             .text_color(rgb(palette().muted))
                             .child(if counts.partial > 0 {
-                                format!(
-                                    "部分暂存 {} · 全部暂存 {}/{}",
+                                i18n::fmt!(
+                                    partial_full,
                                     counts.partial,
                                     counts.staged - counts.partial,
                                     counts.files
@@ -165,7 +165,7 @@ impl Desktop {
                     .flex_shrink_0()
                     .text_size(px(11.))
                     .text_color(rgb(palette().link))
-                    .child("部分暂存"),
+                    .child(i18n::ui().partially_staged),
             );
         }
         let menu = self
@@ -206,11 +206,11 @@ impl Desktop {
         };
         let selected = self.files_selected.count();
         let label = if self.browser.pending {
-            "正在整理文件…".to_string()
+            i18n::ui().preparing_files.to_string()
         } else if selected > 1 {
-            format!("已选 {selected} / {n}")
+            i18n::fmt!(selected, selected, n)
         } else {
-            format!("未提交文件 ({count})")
+            i18n::fmt!(uncommitted, count)
         };
         let mut bar = row()
             .pl(px(6.))
@@ -223,13 +223,13 @@ impl Desktop {
             .border_color(rgb(palette().border))
             .child(self.check_box(None, list.matched.check(), cx))
             .child(ellipsis(label).flex_1().font_weight(FontWeight::SEMIBOLD));
-        let disabled = self.busy || self.browser.pending || list.matched.staged == 0;
+        let disabled = self.global_busy() || self.browser.pending || list.matched.staged == 0;
         let title = if selected > 1 {
-            "取消所选暂存"
+            i18n::ui().unstage_selected
         } else if self.browser.view.filtered() {
-            "取消匹配暂存"
+            i18n::ui().unstage_matches
         } else {
-            "取消全部暂存"
+            i18n::ui().unstage_all
         };
         bar = bar.child(
             button("tree-unstage", title, false)
@@ -248,7 +248,7 @@ impl Desktop {
                     }
                 })),
         );
-        let contents = self.pane_rows(Side::Worktree, "没有未提交的文件", cx);
+        let contents = self.pane_rows(Side::Worktree, i18n::ui().no_pending_changes, cx);
         col()
             .w(px(self.list_width))
             .bg(rgb(palette().panel))
@@ -275,7 +275,10 @@ impl Desktop {
             .border_b_1()
             .border_color(rgb(palette().border));
         let generation = self.browser.generation;
-        for (side, title) in [(Side::Worktree, "未暂存"), (Side::Index, "已暂存")] {
+        for (side, title) in [
+            (Side::Worktree, i18n::ui().unstaged),
+            (Side::Index, i18n::ui().staged),
+        ] {
             let file = entry.change(&self.status, side)?.clone();
             let active = f.side == side;
             tabs = tabs.child(
@@ -296,7 +299,7 @@ impl Desktop {
         }
         Some(
             tabs.child(
-                ellipsis("部分暂存")
+                ellipsis(i18n::ui().partially_staged)
                     .text_size(px(12.))
                     .text_color(rgb(palette().muted)),
             ),

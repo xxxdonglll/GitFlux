@@ -13,9 +13,9 @@ impl std::error::Error for MissingGit {}
 impl fmt::Display for MissingGit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         #[cfg(windows)]
-        let message = "未找到 Git。请安装 Git for Windows，或在「设置 → Git 与身份 → Git 程序」中指定 git.exe 后重试。";
+        let message = i18n::ui().git_missing_windows;
         #[cfg(not(windows))]
-        let message = "未找到 Git。请安装 Git 或在「设置 → Git 与身份」中指定 Git 程序后重试。";
+        let message = i18n::ui().git_missing;
         f.write_str(message)
     }
 }
@@ -28,8 +28,7 @@ pub(super) fn spawn(command: &mut Command, context: &'static str) -> anyhow::Res
             if let Some(dir) = command.get_current_dir()
                 && !dir.is_dir()
             {
-                return anyhow::Error::new(error)
-                    .context("无法访问 Git 工作目录，请检查路径与权限");
+                return anyhow::Error::new(error).context(i18n::ui().working_tree_access_error);
             }
             let exe = Path::new(command.get_program());
             if exe.components().count() == 1 || matches!(exe.try_exists(), Ok(false)) {

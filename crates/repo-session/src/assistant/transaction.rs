@@ -5,11 +5,12 @@ use ring::digest::{SHA256, digest};
 use std::path::Path;
 
 fn prepared(path: &Path, data: &str) -> Result<tempfile::NamedTempFile> {
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context(CHANGED)?)?;
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(path.parent().context(i18n::ui().ai_snapshot_changed)?)?;
     let meta = path.symlink_metadata()?;
     ensure!(
         meta.is_file() && !meta.permissions().readonly(),
-        "{CHANGED}"
+        i18n::ui().ai_snapshot_changed
     );
     tmp.as_file().set_permissions(meta.permissions())?;
     tmp.write_all(data.as_bytes())?;
@@ -23,12 +24,19 @@ fn restore(repo: &Repository, done: &[WriteFile]) -> Result<()> {
     for w in done.iter().rev() {
         let path = safe_path(repo.path(), &w.name)?;
         let tmp = prepared(&path, &w.old)?;
-        ensure!(matches(repo, w, &w.new)?, "文件已被其他程序改动");
+        ensure!(
+            matches(repo, w, &w.new)?,
+            i18n::ui().another_program_changed_the_file
+        );
         tmp.persist(path)?;
     }
     Ok(())
 }
-fn snapshot(repo: &Repository, writes: &[WriteFile], state: &Pull) -> Result<tempfile::TempDir> {
+fn snapshot(
+    repo: &Repository,
+    writes: &[WriteFile],
+    state: Option<&Pull>,
+) -> Result<tempfile::TempDir> {
     let dir = tempfile::Builder::new()
         .prefix("gitflux-ai-backup-")
         .tempdir_in(repo.git.git_dir())?;
@@ -41,7 +49,7 @@ fn snapshot(repo: &Repository, writes: &[WriteFile], state: &Pull) -> Result<tem
     }
     let mut file = fs::File::create_new(dir.path().join("files.json"))?;
     file.write_all(&serde_json::to_vec(
-        &serde_json::json!({"pull":state.id,"files":manifest}),
+        &serde_json::json!({"pull":state.map(|s| &s.id),"files":manifest}),
     )?)?;
     file.sync_all()?;
     Ok(dir)
@@ -54,13 +62,13 @@ pub(super) fn apply(
     library: &lookup::Library<'_>,
     c: &Cancel,
 ) -> Result<Status> {
-    ensure!(!writes.is_empty(), "没有可安全写入的结果");
+    ensure!(!writes.is_empty(), i18n::ui().no_safe_result_to_write);
     let staging = writes
         .iter()
-        .filter(|w| w.conflict || !round.state.restoring())
+        .filter(|w| w.conflict || !round.pull.as_ref().is_some_and(Pull::restoring))
         .map(|w| Change::from_path(w.name.clone(), 'M', Side::Worktree))
         .collect::<Vec<_>>();
-    ensure!(!staging.is_empty(), "未解决关联冲突");
+    ensure!(!staging.is_empty(), i18n::ui().related_conflict_unresolved);
     let names = staging
         .iter()
         .map(|f| f.path.as_str())
@@ -69,7 +77,7 @@ pub(super) fn apply(
         .iter()
         .map(|w| w.name.clone())
         .collect::<BTreeSet<_>>();
-    ensure!(all.len() == writes.len(), "重复的修改目标");
+    ensure!(all.len() == writes.len(), i18n::ui().duplicate_edit_target);
     let other_staged = |s: &Status| {
         s.staged
             .iter()
@@ -80,23 +88,30 @@ pub(super) fn apply(
     };
     let mut pending = vec![];
     for w in writes {
-        ensure!(!c.cancelled() && matches(repo, w, &w.old)?, "{CHANGED}");
+        ensure!(
+            !c.cancelled() && matches(repo, w, &w.old)?,
+            i18n::ui().ai_snapshot_changed
+        );
         let path = safe_path(repo.path(), &w.name)?;
         pending.push(prepared(&path, &w.new)?);
     }
-    let backup = snapshot(repo, writes, &round.state)?;
+    let backup = snapshot(repo, writes, round.pull.as_ref())?;
     let mut count = 0;
     let mut staged = false;
     let run = (|| -> Result<Status> {
+        round.check_operation(repo)?;
         ensure!(
-            repo.tracked()? == round.status && repo.pull_state()? == round.state,
-            "{CHANGED}"
+            repo.tracked()? == round.status,
+            i18n::ui().ai_snapshot_changed
         );
         library.check(&BTreeSet::new())?;
         for (w, tmp) in writes.iter().zip(pending) {
-            ensure!(!c.cancelled(), "已停止，正在恢复本轮文件");
+            ensure!(
+                !c.cancelled(),
+                i18n::ui().stopped_restoring_files_for_this_round
+            );
             let path = safe_path(repo.path(), &w.name)?;
-            ensure!(matches(repo, w, &w.old)?, "{CHANGED}");
+            ensure!(matches(repo, w, &w.old)?, i18n::ui().ai_snapshot_changed);
             tmp.persist(path)?;
             count += 1;
         }
@@ -106,15 +121,18 @@ pub(super) fn apply(
                 && now.head == round.status.head
                 && now.operation == round.status.operation
                 && now.unmerged == round.status.unmerged
-                && Repository::staged_keys(&now) == round.state.staged
-                && repo.pull_state()? == round.state,
-            "{CHANGED}"
+                && Repository::staged_keys(&now) == Repository::staged_keys(&round.status),
+            i18n::ui().ai_snapshot_changed
         );
+        round.check_operation(repo)?;
         library.check(&all)?;
         for w in writes {
-            ensure!(matches(repo, w, &w.new)?, "{CHANGED}")
+            ensure!(matches(repo, w, &w.new)?, i18n::ui().ai_snapshot_changed)
         }
-        ensure!(!c.cancelled(), "已停止，正在恢复本轮文件");
+        ensure!(
+            !c.cancelled(),
+            i18n::ui().stopped_restoring_files_for_this_round
+        );
         repo.git.apply(&Action::Stage(staging.clone()))?;
         staged = true;
         let after = repo.tracked()?;
@@ -135,27 +153,23 @@ pub(super) fn apply(
                     .unstaged
                     .iter()
                     .any(|f| names.contains(f.path.as_str())),
-            "{CHANGED}"
+            i18n::ui().ai_snapshot_changed
         );
         for w in writes {
-            ensure!(matches(repo, w, &w.new)?, "{CHANGED}")
+            ensure!(matches(repo, w, &w.new)?, i18n::ui().ai_snapshot_changed)
         }
         library.check(&all)?;
-        ensure!(repo.pull_state()? == round.state, "{CHANGED}");
-        let mut saved = round.state.clone();
-        saved.staged = Repository::staged_keys(&after);
-        repo.log_pull(&saved, false)?;
+        round.check_operation(repo)?;
+        if let Some(mut saved) = round.pull.clone() {
+            saved.staged = Repository::staged_keys(&after);
+            repo.log_pull(&saved, false)?;
+        }
         Ok(after)
     })();
     repo.clear_previews();
     if run.is_err() && count > 0 && (staged || restore(repo, &writes[..count]).is_err()) {
         let path = backup.keep();
-        return run.with_context(|| {
-            format!(
-                "写入期间仓库发生变化，请核对暂存区和备份 {}",
-                path.display()
-            )
-        });
+        return run.with_context(|| i18n::fmt!(conflict_write_interrupted, path.display()));
     }
     run
 }

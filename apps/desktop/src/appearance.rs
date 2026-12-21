@@ -4,7 +4,11 @@ use super::*;
 use gpui_kit::component::ThemeMode;
 use native::ThemePreference::{self, Dark, Light, System};
 
-const MODES: [(ThemePreference, &str); 3] = [(Light, "浅色"), (Dark, "深色"), (System, "跟随系统")];
+const MODES: [(ThemePreference, &str); 3] = [
+    (Light, i18n::id::LIGHT),
+    (Dark, i18n::id::DARK),
+    (System, i18n::id::SYSTEM),
+];
 
 pub(super) struct Appearance {
     pub choice: ThemePreference,
@@ -72,21 +76,23 @@ impl Desktop {
     pub(super) fn theme_picker(&self, cx: &mut Context<Self>) -> Div {
         let mut line = row()
             .gap(px(7.))
-            .child(div().w(px(90.)).flex_shrink_0().child("全局主题"));
+            .child(div().w(px(90.)).flex_shrink_0().child(i18n::ui().theme));
         for (choice, label) in MODES {
             let active = self.appearance.choice == choice;
-            line = line.child(ui_kit::choice(label, label, active).px(px(10.)).on_click(
-                cx.listener(move |s, _, w, cx| {
-                    s.focus.focus(w, cx);
-                    s.preview_theme(choice, cx);
-                }),
-            ));
+            line = line.child(
+                ui_kit::choice(label, i18n::localize(label), active)
+                    .px(px(10.))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.focus.focus(w, cx);
+                        s.preview_theme(choice, cx);
+                    })),
+            );
         }
         line.child(
             div()
                 .text_size(px(12.))
                 .text_color(rgb(palette().muted))
-                .child("保存后对所有仓库生效"),
+                .child(i18n::ui().applies_to_all_repositories_on_save),
         )
     }
 }

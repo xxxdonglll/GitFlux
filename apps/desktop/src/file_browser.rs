@@ -13,7 +13,8 @@ pub struct Browser {
 
 impl Browser {
     pub fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选文件或路径"));
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::ui().filter_files_or_paths));
         cx.subscribe(&input, |s, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change)
                 && s.page == Page::Files
@@ -59,7 +60,7 @@ impl Desktop {
         self.browser.generation += 1;
         let epoch = self.browser.generation;
         let force = refresh || self.browser.pending;
-        if self.status.changed_paths < 2000 {
+        if self.status.changed_paths < refresh::ASYNC_ROWS {
             self.install_list(
                 self.browser
                     .view
@@ -70,6 +71,7 @@ impl Desktop {
             return;
         }
         // The row indices and the backing files must belong to the same snapshot.
+        timings::mark("file_rows_cleared");
         self.browser.list = Default::default();
         self.browser.pending = true;
         let snapshot = self.status.clone();
@@ -78,7 +80,7 @@ impl Desktop {
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             if !refresh {
-                executor.timer(Duration::from_millis(32)).await;
+                executor.timer(refresh::FILTER_DELAY).await;
                 if !this
                     .read_with(cx, |s, _| {
                         s.browser.generation == epoch && s.page == Page::Files
@@ -101,7 +103,12 @@ impl Desktop {
         cx.notify()
     }
 
-    fn install_list(&mut self, list: PendingList, refresh: bool, cx: &mut Context<Self>) {
+    pub(super) fn install_list(
+        &mut self,
+        list: PendingList,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.browser.pending = false;
         self.files_selected.retain(&self.status, &list);
         let row = self
@@ -191,13 +198,13 @@ impl Desktop {
 
     pub fn file_action_label(&self, f: &Change) -> &'static str {
         if f.side == Side::Index {
-            "取消暂存文件"
+            i18n::ui().unstage_file
         } else if !self.list_mode() {
-            "暂存文件"
+            i18n::ui().stage_file
         } else if self.browser.checked.contains(f) {
-            "取消勾选"
+            i18n::ui().uncheck
         } else {
-            "勾选文件"
+            i18n::ui().check_file
         }
     }
 
@@ -272,7 +279,7 @@ impl Desktop {
     }
     fn update_index(&mut self, side: Side, files: Vec<Change>, cx: &mut Context<Self>) {
         if files.is_empty() {
-            self.info("没有符合条件的可操作文件");
+            self.info(i18n::ui().no_applicable_files);
             cx.notify();
             return;
         }

@@ -12,7 +12,7 @@ pub fn parse_status(data: &[u8]) -> Result<Status> {
                 if id != "(initial)" {
                     ensure!(
                         matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()),
-                        "无法读取当前提交编号"
+                        i18n::ui().cannot_read_current_commit_id
                     );
                     s.head = Some(id.to_owned());
                 }
@@ -26,7 +26,9 @@ pub fn parse_status(data: &[u8]) -> Result<Status> {
             } else if let Some(name) = header.strip_prefix("branch.upstream ") {
                 s.upstream = name.to_owned();
             } else if let Some(ab) = header.strip_prefix("branch.ab +") {
-                let (ahead, behind) = ab.split_once(" -").context("无效的分支计数")?;
+                let (ahead, behind) = ab
+                    .split_once(" -")
+                    .context(i18n::ui().invalid_branch_count)?;
                 s.ahead = ahead.parse()?;
                 s.behind = behind.parse()?;
             }
@@ -43,7 +45,7 @@ pub fn parse_status(data: &[u8]) -> Result<Status> {
         }
         if line.starts_with("u ") {
             let fields: Vec<_> = line.splitn(11, ' ').collect();
-            let path = *fields.get(10).context("无效的冲突路径")?;
+            let path = *fields.get(10).context(i18n::ui().invalid_conflict_path)?;
             s.unmerged.push(git_model::Unmerged {
                 path: path.into(),
                 modes: [fields[3].into(), fields[4].into(), fields[5].into()],
@@ -55,15 +57,28 @@ pub fn parse_status(data: &[u8]) -> Result<Status> {
             continue;
         }
         let renamed = line.starts_with("2 ");
-        ensure!(renamed || line.starts_with("1 "), "暂不支持此 Git 状态记录");
+        ensure!(
+            renamed || line.starts_with("1 "),
+            i18n::ui().unsupported_git_status_record
+        );
         let mut fields = line.splitn(if renamed { 10 } else { 9 }, ' ');
-        let xy = fields.nth(1).context("缺少文件状态")?.as_bytes();
-        ensure!(xy.len() == 2, "状态标识无效");
-        let mode = fields.nth(2).context("缺少暂存模式")?;
-        let oid = fields.nth(2).context("缺少暂存对象")?;
-        let path = fields.nth(usize::from(renamed)).context("缺少文件路径")?;
+        let xy = fields
+            .nth(1)
+            .context(i18n::ui().missing_file_status)?
+            .as_bytes();
+        ensure!(xy.len() == 2, i18n::ui().invalid_status_code);
+        let mode = fields.nth(2).context(i18n::ui().missing_index_mode)?;
+        let oid = fields.nth(2).context(i18n::ui().missing_index_object)?;
+        let path = fields
+            .nth(usize::from(renamed))
+            .context(i18n::ui().missing_path)?;
         let mut old_path = if renamed {
-            Some(records.next().context("缺少原文件名")?.to_owned())
+            Some(
+                records
+                    .next()
+                    .context(i18n::ui().missing_original_name)?
+                    .to_owned(),
+            )
         } else {
             None
         };
@@ -81,7 +96,7 @@ pub fn parse_status(data: &[u8]) -> Result<Status> {
             s.unstaged.push(f);
         }
     }
-    ensure!(!s.branch.is_empty(), "无法读取当前分支");
+    ensure!(!s.branch.is_empty(), i18n::ui().cannot_read_current_branch);
     Ok(s)
 }
 
@@ -93,7 +108,7 @@ pub fn verify_commit(g: &Git, expected: &Status) -> Result<()> {
     let current = read_status(g, &Cancel::default(), "--untracked-files=no", None)?;
     ensure!(
         current.operation.is_none() && expected.same_commit_target(&current),
-        "分支、暂存内容或冲突状态已经变化。已取消提交，请核对后重试"
+        i18n::ui().commit_state_changed
     );
     Ok(())
 }

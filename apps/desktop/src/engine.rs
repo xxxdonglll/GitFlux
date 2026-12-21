@@ -34,7 +34,7 @@ pub(super) fn worker<T: Send + 'static>(
         let result = rx
             .recv()
             .await
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("后台任务中断")));
+            .unwrap_or_else(|_| Err(anyhow::anyhow!(i18n::ui().background_task_interrupted)));
         let _ = this.update(cx, move |s, cx| {
             done(s, result, cx);
             cx.notify();
@@ -58,9 +58,7 @@ impl Desktop {
                     && f.id == "settings"
                     && let Ok(info) = text
                 {
-                    f.prompt = format!(
-                        "Git 可执行文件路径。留空使用系统 Git，保存后重新打开当前仓库。\n\n当前工具\n{info}"
-                    );
+                    f.prompt = i18n::fmt!(detected_tools, info);
                 }
             },
         );
@@ -124,7 +122,7 @@ impl Desktop {
         self.status = Default::default();
         self.timeline = Timeline::default();
         self.reset_preview(cx);
-        self.info("就绪");
+        self.info(i18n::ui().ready);
         self.save_session();
         cx.notify();
     }
@@ -151,9 +149,9 @@ impl Desktop {
     pub fn bookmark(&mut self, path: &Path, cx: &mut Context<Self>) {
         let added = self.prefs.toggle_bookmark(path);
         self.info(if added {
-            "已存入书签"
+            i18n::ui().bookmarked
         } else {
-            "已删除书签，磁盘文件保持不变"
+            i18n::ui().bookmark_removed_files_remain_on_disk
         });
         self.save_session();
         cx.notify();
@@ -188,7 +186,7 @@ impl Desktop {
             Trigger::User
         };
         self.busy = true;
-        self.info("正在打开仓库…");
+        self.info(i18n::ui().opening_repository);
         let transfer = create
             .as_ref()
             .filter(|v| !v.is_empty())
@@ -217,7 +215,7 @@ impl Desktop {
                     Ok(v) => v,
                     Err(e) if trigger.silent(&e) => {
                         // Keep the last workspace and tabs available for a later retry.
-                        s.info("就绪");
+                        s.info(i18n::ui().ready);
                         return;
                     }
                     Err(e) => {
@@ -232,7 +230,7 @@ impl Desktop {
                     s.prefs.tabs.clear();
                 }
                 s.prefs.remember(&root);
-                s.info("就绪");
+                s.info(i18n::ui().ready);
                 if let Err(e) = s.prefs.save() {
                     s.fail(e)
                 }
@@ -265,7 +263,7 @@ impl Desktop {
                 s.reset_preview(cx);
                 match watch {
                     Ok(w) => s.listen(w, cx),
-                    Err(e) => s.fail(format!("监听不可用，按 F5 刷新 · {e}")),
+                    Err(e) => s.fail(i18n::fmt!(watcher_unavailable, e)),
                 }
                 s.read_changes(true, trigger, cx);
             },
@@ -280,9 +278,9 @@ impl Desktop {
             while rx.recv().await.is_ok() {
                 // Wait for a quiet interval without starting a Git process for
                 // each file in a batch. Continuous imports still get a progress read.
-                for _ in 0..16 {
+                for _ in 0..refresh::WATCH_BURST {
                     cx.background_executor()
-                        .timer(Duration::from_millis(10))
+                        .timer(refresh::WATCH_INTERVAL)
                         .await;
                     if rx.try_recv().is_err() {
                         break;
@@ -293,9 +291,7 @@ impl Desktop {
                     .read_with(cx, |s, _| s.busy && s.epoch.repo == generation)
                     .unwrap_or(false)
                 {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(40))
-                        .await;
+                    cx.background_executor().timer(refresh::WRITE_POLL).await;
                 }
                 if !this
                     .update(cx, |s, cx| {
@@ -344,6 +340,15 @@ impl Desktop {
                 "full_request"
             });
         }
+        // Build large lists against the incoming snapshot off the UI thread.
+        // A view change while reading invalidates the precomputed rows.
+        let prepared = (self.page == Page::Files).then(|| {
+            (
+                self.browser.generation,
+                self.browser.view.clone(),
+                self.browser.checked.clone(),
+            )
+        });
         let previous = self.status.clone();
         self.status_current = false;
         self.epoch.status += 1;
@@ -352,21 +357,37 @@ impl Desktop {
         worker(
             cx,
             move || {
+                let finish = |status: Status, partial| {
+                    let message = g.resolution_message(&status);
+                    let rows = prepared
+                        .filter(|_| status.changed_paths >= refresh::ASYNC_ROWS)
+                        .map(|(generation, view, mut checks)| {
+                            checks.reconcile(&status);
+                            (generation, view.build_with_checks(&status, &checks))
+                        });
+                    (status, partial, g.active_pull(), message, rows)
+                };
                 if let Some(dir) = scoped
                     && let Ok(Some(status)) = g.folder_status(&previous, &dir, &token)
                 {
-                    return Ok((status, true, g.active_pull()));
+                    return Ok(finish(status, true));
                 }
-                g.status(&token).map(|s| (s, false, g.active_pull()))
+                g.status(&token).map(|s| finish(s, false))
             },
             move |s, r, cx| {
                 if s.epoch.status != epoch {
                     return;
                 }
                 s.status_folder = None;
+                if s.updating_index {
+                    s.busy = false;
+                    s.updating_index = false;
+                }
                 match r {
-                    Ok((result, partial, pull)) => {
-                        if s.ai.pull.is_some() && pull.is_none() {
+                    Ok((result, partial, pull, message, rows)) => {
+                        s.ai.pending = message;
+                        let reset_checks = s.ai.pull.is_some() && pull.is_none();
+                        if reset_checks {
                             s.browser.checked.clear();
                         }
                         s.ai.pull = pull;
@@ -375,7 +396,9 @@ impl Desktop {
                             timings::mark("folder_status");
                             // Reconcile after a quiet period, including notifications missed by the OS.
                             cx.spawn(async move |this, cx| {
-                                cx.background_executor().timer(Duration::from_secs(2)).await;
+                                cx.background_executor()
+                                    .timer(refresh::RECONCILE_AFTER)
+                                    .await;
                                 let _ = this.update(cx, |s, cx| {
                                     if s.epoch.status == epoch && !s.busy {
                                         s.background_refresh(false, cx)
@@ -405,16 +428,25 @@ impl Desktop {
                             s.page = Page::Files;
                             s.reset_preview(cx);
                         }
-                        if had_conflicts
+                        let reset_filter = had_conflicts
                             && s.status.conflicts == 0
-                            && s.browser.view.filter == workspace::Filter::Conflicted
-                        {
+                            && s.browser.view.filter == workspace::Filter::Conflicted;
+                        if reset_filter {
                             s.browser.view.filter = workspace::Filter::Pending;
                         }
                         timings::status(s.status.staged.len(), s.status.unstaged.len());
                         if s.page == Page::Files {
                             s.load_author(cx);
-                            s.rebuild_files(true, cx);
+                            if let Some((generation, list)) = rows
+                                && generation == s.browser.generation
+                                && !reset_filter
+                                && !reset_checks
+                            {
+                                s.browser.generation += 1;
+                                s.install_list(list, true, cx);
+                            } else {
+                                s.rebuild_files(true, cx);
+                            }
                         }
                     }
                     Err(e) if trigger.silent(&e) => {}
@@ -462,7 +494,7 @@ impl Desktop {
                                     if let Some(entry) = s.refs.stashes.first().cloned() {
                                         s.view_stash(entry, cx)
                                     } else {
-                                        s.info("当前仓库没有贮藏");
+                                        s.info(i18n::ui().no_stashes_in_this_repository);
                                         s.load_history(false, cx);
                                     }
                                 }
@@ -533,7 +565,7 @@ impl Desktop {
         };
         self.epoch.author += 1;
         let epoch = (self.epoch.repo, self.epoch.author);
-        self.author_line = Some("正在读取提交身份…".into());
+        self.author_line = Some(i18n::ui().reading_commit_identity.into());
         worker(
             cx,
             move || repo.identity(None),
@@ -545,7 +577,7 @@ impl Desktop {
                     Ok(id) if !id.name.is_empty() && !id.email.is_empty() => {
                         format!("{} <{}>", id.name, id.email)
                     }
-                    _ => "设置 Git 提交姓名和邮箱…".into(),
+                    _ => i18n::ui().set_git_name_and_email.into(),
                 })
             },
         );
@@ -599,7 +631,10 @@ impl Desktop {
         q.limit = if append {
             history::MORE
         } else {
-            self.timeline.rows.len().clamp(history::FIRST_PAGE, 2000)
+            self.timeline
+                .rows
+                .len()
+                .clamp(history::FIRST_PAGE, git_model::limits::HISTORY_PAGE)
         };
         q.skip = if append { self.timeline.rows.len() } else { 0 };
         let filtered = !q.search.is_empty()
@@ -790,17 +825,35 @@ impl Desktop {
         self.epoch.diff += 1;
         let epoch = self.epoch.diff;
         let token = next(&mut self.diff_token);
+        // Keep a same-path preview visible until its replacement is ready.
+        // Status metadata alone cannot prove that a partial diff is unchanged.
+        let retain = trigger == Trigger::Background
+            && self.page == Page::Files
+            && self
+                .selected
+                .as_ref()
+                .zip(file.as_ref())
+                .is_some_and(|(old, new)| {
+                    old.path == new.path && old.code != 'U' && new.code != 'U'
+                })
+            && !self.raw.is_empty();
+        let previous =
+            (retain && self.selected == file && self.summary.is_empty()).then(|| self.raw.clone());
+        self.refreshing_diff = retain;
         self.selected = file.clone();
-        self.conflict_preview = None;
-        self.diff_layout = None;
-        self.raw = "".into();
-        self.summary.clear();
-        self.patch_info = Default::default();
-        self.hunk_page = 0;
-        self.diff.update(cx, |d, cx| {
-            d.set_selected_lines(None, cx);
-            d.set_files(Vec::new(), cx)
-        });
+        if !retain {
+            timings::mark("diff_model_cleared");
+            self.conflict_preview = None;
+            self.diff_layout = None;
+            self.raw = "".into();
+            self.summary.clear();
+            self.patch_info = Default::default();
+            self.hunk_page = 0;
+            self.diff.update(cx, |d, cx| {
+                d.set_selected_lines(None, cx);
+                d.set_files(Vec::new(), cx)
+            });
+        }
         let (Some(f), Some(g)) = (file, self.repo.clone()) else {
             return;
         };
@@ -819,7 +872,9 @@ impl Desktop {
                     .cloned()
             })
             .flatten();
-        self.summary = "读取差异…".into();
+        if !retain {
+            self.summary = i18n::ui().loading_diff.into();
+        }
         let base = self.compare_base.clone();
         worker(
             cx,
@@ -829,6 +884,9 @@ impl Desktop {
                 } else {
                     g.diff(&f, &id, &token)?
                 };
+                if previous.as_deref() == Some(raw.as_str()) {
+                    return Ok(None);
+                }
                 let mut info = workspace::PatchInfo::inspect(&raw);
                 let pointer = workflows::lfs_pointer_summary(&raw);
                 if pointer.is_some() {
@@ -837,7 +895,7 @@ impl Desktop {
                 let moved = f
                     .old_path
                     .as_ref()
-                    .map(|old| format!("重命名文件\n{old} → {}", f.path));
+                    .map(|old| i18n::fmt!(renamed_file, old, f.path));
                 let parsed = if !info.too_long && !info.binary {
                     DiffFile::parse(&raw).unwrap_or_default()
                 } else {
@@ -848,22 +906,38 @@ impl Desktop {
                 let comparison = sides
                     .filter(|_| !info.binary && !info.too_long && !info.starts.is_empty())
                     .and_then(|entry| conflicts::compare(&g, &entry, &token));
-                Ok((raw, parsed, info, moved, pointer, comparison))
+                Ok(Some((raw, parsed, info, moved, pointer, comparison)))
             },
             move |s, res, cx| {
                 if s.epoch.diff != epoch {
                     return;
                 }
+                s.refreshing_diff = false;
+                if retain && res.is_err() {
+                    s.preview(None, cx);
+                    if let Err(e) = res
+                        && !trigger.silent(&e)
+                    {
+                        s.fail(e);
+                    }
+                    return;
+                }
                 match res {
-                    Ok((raw, files, info, moved, pointer, comparison)) => {
+                    Ok(None) => timings::mark("diff_model_retained"),
+                    Ok(Some((raw, files, info, moved, pointer, comparison))) => {
+                        if retain {
+                            s.diff_layout = None;
+                            s.hunk_page = 0;
+                            s.diff.update(cx, |d, cx| d.set_selected_lines(None, cx));
+                        }
                         s.conflict_preview =
                             comparison.map(|files| conflicts::Preview::new(files, cx));
                         s.summary = if let Some(description) = pointer {
                             description
                         } else if info.binary {
-                            "二进制文件 · 无法显示文本差异，可按整个文件操作。".into()
+                            i18n::ui().binary_diff_hint.into()
                         } else if info.too_long {
-                            "差异超过 30,000 行，已停止预览。请使用外部工具查看。".into()
+                            i18n::fmt!(diff_line_limit, workspace::PatchInfo::MAX_LINES)
                         } else if info.starts.is_empty()
                             && let Some(description) = moved
                         {
@@ -871,11 +945,11 @@ impl Desktop {
                         } else if !files.is_empty() {
                             String::new()
                         } else if raw.is_empty() {
-                            "没有可显示的文本差异".into()
-                        } else if raw.len() < 400 {
+                            i18n::ui().no_text_diff_to_display.into()
+                        } else if raw.len() < refresh::RAW_PREVIEW_BYTES {
                             raw.clone()
                         } else {
-                            "差异过大或格式不支持，请在外部工具中查看".into()
+                            i18n::ui().unsupported_diff_hint.into()
                         };
                         s.patch_info = info;
                         s.raw = raw.into();
@@ -909,7 +983,7 @@ impl Desktop {
         let token = next(&mut self.diff_token);
         self.blame = Some(vec![]);
         self.blame_scroll = Default::default();
-        self.summary = "正在读取行历史…".into();
+        self.summary = i18n::ui().loading_line_history.into();
         worker(
             cx,
             move || repo.blame(&revision, &file.path, &token),
@@ -920,7 +994,7 @@ impl Desktop {
                 match r {
                     Ok(lines) => {
                         s.summary = if lines.is_empty() {
-                            "这个文件没有任何历史记录".into()
+                            i18n::ui().no_history_for_this_file.into()
                         } else {
                             String::new()
                         };
@@ -934,15 +1008,21 @@ impl Desktop {
         cx.notify()
     }
     pub fn run(&mut self, action: Op, cx: &mut Context<Self>) {
+        self.run_with_message(action, None, cx)
+    }
+    pub(super) fn run_with_message(
+        &mut self,
+        action: Op,
+        edit: Option<(Arc<Status>, repo_session::PendingMessage, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
         if self.busy {
             return;
         }
-        self.busy = true;
-        self.info("正在执行 Git 操作…");
-        let changes_history = !matches!(
+        let index_write = matches!(
             action,
             Op::Stage(..)
                 | Op::Unstage(..)
@@ -950,11 +1030,31 @@ impl Desktop {
                 | Op::UnstageAll
                 | Op::Patch { .. }
                 | Op::Lines { .. }
-                | Op::Discard { .. }
-                | Op::IgnoreFile(_)
-                | Op::Ignore { .. }
-                | Op::Resolve { .. }
         );
+        if self.refreshing_diff
+            && matches!(
+                action,
+                Op::Patch { .. } | Op::Lines { .. } | Op::Discard { .. }
+            )
+        {
+            return;
+        }
+        self.busy = true;
+        self.updating_index = index_write;
+        if index_write {
+            timings::mark("index_write_started");
+            self.epoch.status += 1;
+            self.status_token.cancel();
+            self.status_current = false;
+        }
+        if !index_write {
+            self.info(i18n::ui().running_git_operation);
+        }
+        let changes_history = !index_write
+            && !matches!(
+                action,
+                Op::Discard { .. } | Op::IgnoreFile(_) | Op::Ignore { .. } | Op::Resolve { .. }
+            );
         let after_filter = match &action {
             Op::RenameBranch { from, to } if self.branch_filter == format!("refs/heads/{from}") => {
                 Some(format!("refs/heads/{to}"))
@@ -985,20 +1085,28 @@ impl Desktop {
         };
         worker(
             cx,
-            move || repo.execute(&action),
+            move || match edit {
+                Some((expected, message, edited)) => {
+                    repo.continue_with_message(&expected, &message, &edited)
+                }
+                None => repo.execute(&action),
+            },
             move |s, res, cx| {
-                s.busy = false;
+                // Hold the write lock until the post-write status is installed.
+                s.busy = index_write;
                 let recovery = can_conflict && res.is_err();
                 match res {
                     Ok(out) => {
                         if let Some(filter) = after_filter {
                             s.branch_filter = filter
                         }
-                        s.info(if out.is_empty() {
-                            "操作成功".to_owned()
-                        } else {
-                            out
-                        });
+                        if !index_write || s.error || !out.is_empty() {
+                            s.info(if out.is_empty() {
+                                i18n::ui().done.to_owned()
+                            } else {
+                                out
+                            });
+                        }
                         if is_commit {
                             s.cancel_ai();
                             s.amend = None;
@@ -1019,7 +1127,9 @@ impl Desktop {
                 s.refresh(changes_history, cx);
             },
         );
-        cx.notify()
+        if !index_write {
+            cx.notify()
+        }
     }
 }
 impl Drop for Desktop {

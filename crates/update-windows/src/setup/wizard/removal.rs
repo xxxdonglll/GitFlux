@@ -29,23 +29,23 @@ impl Removal {
     }
     fn hint(&self, w: Dialog) {
         let text = if self.purge {
-            "共用配置的便携版也会恢复默认设置，需重新绑定 AI。\r\n清除本机 DeepSeek 密钥和 ChatGPT 登录凭据，不取消订阅。"
+            i18n::ui().remove_profile_warning
         } else {
-            "保留个人配置和本机 AI 凭据。重新安装或使用便携版时可继续使用。"
+            i18n::ui().keep_profile_hint
         };
         w.text(HINT, text);
     }
     fn progress(&self, w: Dialog) {
         let (percent, text) = match self.job.step.load(Ordering::Relaxed) {
-            0 => (5, "正在检查程序和文件占用…"),
-            1 => (25, "正在移除快捷方式…"),
-            2 => (50, "正在移除 GitFlux 程序文件…"),
-            3 if self.purge => (75, "正在清理个人配置和本机 AI 凭据…"),
-            3 | 4 => (90, "正在更新卸载登记…"),
-            _ => (100, "卸载完成。"),
+            0 => (5, i18n::ui().checking_running_apps),
+            1 => (25, i18n::ui().removing_shortcuts),
+            2 => (50, i18n::ui().removing_gitflux_files),
+            3 if self.purge => (75, i18n::ui().removing_settings_and_local_ai_credentials),
+            3 | 4 => (90, i18n::ui().updating_uninstall_registration),
+            _ => (100, i18n::ui().uninstall_complete),
         };
         w.text(INFO, text);
-        w.text(DETAIL, &format!("已完成 {percent}%"));
+        w.text(DETAIL, &i18n::fmt!(complete, percent));
         unsafe {
             // Backward steps are drawn immediately by the native themed control.
             // Avoid showing an almost empty bar beside 100% on fast uninstalls.
@@ -59,7 +59,7 @@ impl Removal {
 }
 
 impl Flow for Removal {
-    const CAPTION: &'static str = "GitFlux 卸载向导";
+    const CAPTION: &'static str = i18n::id::UNINSTALL_GITFLUX;
     fn init(&mut self, w: Dialog) {
         w.text(PRODUCT, &format!("GitFlux  {}", self.installed.version));
         w.text(REVIEW_PATH, &self.installed.dir.to_string_lossy());
@@ -71,20 +71,30 @@ impl Flow for Removal {
         let (number, title, sub, button) = match self.state {
             Confirm => (
                 1,
-                "确认卸载 GitFlux",
-                "本地仓库、未提交的修改和 Git 登录凭据将保留。",
-                "卸载(&U)",
+                i18n::ui().confirm_gitflux_removal,
+                i18n::ui().retained_data_hint,
+                i18n::ui().uninstall,
             ),
             Removing => (
                 2,
-                "正在卸载 GitFlux",
-                "请稍候，完成后将自动进入下一步。",
-                "卸载中",
+                i18n::ui().uninstalling_gitflux,
+                i18n::ui().setup_wait,
+                i18n::ui().uninstalling,
             ),
-            Retry => (2, "卸载未完成", "已保留本次卸载选项。", "重试(&R)"),
-            Finished => (3, "卸载完成", "已为当前用户卸载 GitFlux。", "完成(&F)"),
+            Retry => (
+                2,
+                i18n::ui().uninstall_incomplete,
+                i18n::ui().your_uninstall_choices_were_kept,
+                i18n::ui().retry,
+            ),
+            Finished => (
+                3,
+                i18n::ui().uninstall_complete_title,
+                i18n::ui().gitflux_removed_for_the_current_user,
+                i18n::ui().finish,
+            ),
         };
-        w.text(NUMBER, &format!("第 {number} 步 / 3"));
+        w.text(NUMBER, &i18n::fmt!(step_of_3, number));
         w.text(TITLE, title);
         w.text(SUBTITLE, sub);
         w.text(IDOK, button);
@@ -109,23 +119,23 @@ impl Flow for Removal {
         }
         match self.state {
             Confirm => {
-                w.text(INFO, "将移除以下位置的 GitFlux 程序及其快捷方式。");
+                w.text(INFO, i18n::ui().gitflux_and_its_shortcuts_will_be);
                 self.hint(w);
                 w.focus(IDCANCEL);
             }
             Removing => self.progress(w),
             Retry => {
-                w.text(INFO, "请根据下方提示处理后点击「重试」。");
+                w.text(INFO, i18n::ui().retry_uninstall_hint);
                 w.focus(IDOK);
             }
             Finished => {
-                w.text(INFO, "已移除程序、快捷方式和卸载记录。");
+                w.text(INFO, i18n::ui().uninstall_result);
                 w.text(
                     DETAIL,
                     if self.purge {
-                        "个人配置已清理，本机 AI 凭据已移除。\r\n本地仓库和未提交的修改已保留。"
+                        i18n::ui().profile_removed
                     } else {
-                        "个人配置和本机 AI 凭据已保留。\r\n本地仓库和未提交的修改已保留。"
+                        i18n::ui().profile_retained
                     },
                 );
                 w.focus(IDOK);

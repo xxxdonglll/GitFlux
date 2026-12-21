@@ -173,7 +173,7 @@ impl Recent {
         s.generation = s.generation.wrapping_add(1)
     }
     pub fn read(&self, g: &Git, q: &Query, c: &Cancel) -> Result<HistoryPage> {
-        ensure!(!c.cancelled(), "读取已取消");
+        ensure!(!c.cancelled(), i18n::ui().read_canceled);
         if q.skip != 0
             || q.limit > 400
             || q.follow
@@ -199,7 +199,7 @@ impl Recent {
             && page.start.elapsed() < TTL
             && self.0.lock().unwrap().generation == generation
         {
-            ensure!(!c.cancelled(), "读取已取消");
+            ensure!(!c.cancelled(), i18n::ui().read_canceled);
             return Ok(page.result.clone());
         }
         let start = Instant::now();
@@ -230,7 +230,7 @@ impl Recent {
                 }));
             }
         }
-        ensure!(!c.cancelled(), "读取已取消");
+        ensure!(!c.cancelled(), i18n::ui().read_canceled);
         Ok(result)
     }
 }

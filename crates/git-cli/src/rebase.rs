@@ -3,7 +3,7 @@ use super::{Cancel, Git, validate_ref};
 use anyhow::{Context, Result, ensure};
 use git_model::RebasePlan;
 
-const LIMIT: usize = 200;
+use git_model::limits::REBASE_PREVIEW as LIMIT;
 
 fn oid(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -22,9 +22,9 @@ impl Git {
                 c,
                 256,
             )
-            .context("无法解析变基目标，请核对分支或提交编号")?;
+            .context(i18n::ui().rebase_target_invalid)?;
         let id = std::str::from_utf8(&raw)?.trim();
-        ensure!(oid(id), "无效的目标提交");
+        ensure!(oid(id), i18n::ui().invalid_target_commit);
         Ok(id.into())
     }
 
@@ -35,7 +35,7 @@ impl Git {
         target: &str,
         c: &Cancel,
     ) -> Result<RebasePlan> {
-        ensure!(oid(&head), "无效的分支提交");
+        ensure!(oid(&head), i18n::ui().invalid_branch_commit);
         let target_tip = self.rebase_target(target, c)?;
         let range = format!("{target_tip}..{head}");
         let log = self.query(
@@ -54,8 +54,10 @@ impl Git {
         )?;
         let mut commits = Vec::new();
         for line in String::from_utf8_lossy(&log).lines() {
-            let (id, title) = line.split_once('\0').context("无法读取变基范围")?;
-            ensure!(oid(id), "无效的预览提交");
+            let (id, title) = line
+                .split_once('\0')
+                .context(i18n::ui().cannot_read_rebase_range)?;
+            ensure!(oid(id), i18n::ui().invalid_preview_commit);
             commits.push((
                 id.to_owned(),
                 title
@@ -92,19 +94,25 @@ impl Git {
             oid(old)
                 && self.text(&["symbolic-ref", "--quiet", "HEAD"])?.trim_end() == branch
                 && self.rebase_target(&plan.target, &Cancel::default())? == plan.target_tip,
-            "分支或变基目标已变化，请重新预览"
+            i18n::ui().branch_or_target_changed_preview_again
         );
         let backup = format!("refs/gitflux/undo/{old}");
         let existing = self.text(&["for-each-ref", "--format=%(objectname)", &backup])?;
         let verb = if existing.is_empty() {
             "create"
         } else {
-            ensure!(existing.trim_end() == old, "同名历史备份不一致，已停止变基");
+            ensure!(
+                existing.trim_end() == old,
+                i18n::ui().conflicting_history_backup_rebase_stopped
+            );
             "verify"
         };
         // Check the tracking ref and create the backup in one transaction.
         let check = if let Some(reference) = tracking {
-            ensure!(reference == plan.target, "上游目标不一致");
+            ensure!(
+                reference == plan.target,
+                i18n::ui().upstream_target_mismatch
+            );
             format!("verify {reference} {}\n", plan.target_tip)
         } else {
             String::new()
@@ -116,7 +124,7 @@ impl Git {
             &["update-ref", "--no-deref", "--stdin"],
             Some(txn.as_bytes()),
         )
-        .context("无法核对分支或保存历史备份，已停止变基")?;
+        .context(i18n::ui().cannot_verify_branch_or_save_backup_rebase)?;
         let mut args = Vec::new();
         if tracking.is_some() {
             args.extend(["-c", "merge.conflictStyle=diff3"]);
@@ -129,10 +137,7 @@ impl Git {
             &plan.target_tip,
         ]);
         self.write(&args, None)
-            .context("变基未完成。原提交已保存到「历史备份」，如有冲突可解决后继续或中止")?;
-        Ok(format!(
-            "变基完成。可在侧栏「历史备份」从 {} 新建恢复分支",
-            &old[..8]
-        ))
+            .context(i18n::ui().rebase_incomplete)?;
+        Ok(i18n::fmt!(rebase_backup, &old[..8]))
     }
 }

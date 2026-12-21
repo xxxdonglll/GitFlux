@@ -21,14 +21,14 @@ impl Criteria {
     pub fn validate(&self) -> Result<(), &'static str> {
         for date in [&self.since, &self.until] {
             if !date.is_empty() && !date_ok(date) {
-                return Err("日期须为有效的 YYYY-MM-DD，例如 2026-01-31");
+                return Err(i18n::ui().use_a_valid_yyyy_mm_dd_date);
             }
         }
         if !self.since.is_empty() && !self.until.is_empty() && self.since > self.until {
-            return Err("开始日期不能晚于结束日期");
+            return Err(i18n::ui().start_date_must_precede_or_equal_end);
         }
         if self.path.split('/').any(|s| s == "..") || self.path.starts_with('/') {
-            return Err("请输入仓库内的相对路径");
+            return Err(i18n::ui().enter_a_repository_relative_path);
         }
         Ok(())
     }

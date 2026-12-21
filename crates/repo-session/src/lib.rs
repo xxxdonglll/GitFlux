@@ -12,7 +12,9 @@ mod tools;
 pub use git_cli::{Identity, Scope};
 pub use tools::ToolInputs;
 mod assistant;
-pub use assistant::Verification;
+pub use assistant::{
+    ConflictReport, PendingMessage, Verification, append_resolutions, preserve_resolutions,
+};
 mod preview;
 mod pull;
 mod recent_history;
@@ -59,7 +61,7 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         let result = self.git.update_workflow(plan, t);
         self.clear_previews();
         result
@@ -71,14 +73,17 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         self.git.set_identity(scope, old, new)?;
         self.clear_previews();
         Ok(())
     }
     pub fn validate_git(exe: &Path) -> Result<String> {
         let version = Git::new(std::env::temp_dir(), exe).text(&["--version"])?;
-        ensure!(version.starts_with("git version "), "无法识别所选 Git 程序");
+        ensure!(
+            version.starts_with("git version "),
+            i18n::ui().unrecognized_git_executable
+        );
         Ok(version.trim().to_owned())
     }
     pub fn tools(exe: &Path) -> String {
@@ -91,7 +96,7 @@ impl Repository {
                         .next()
                         .map(|l| l.chars().take(68).collect::<String>())
                 })
-                .unwrap_or_else(|| "未检测到".to_string())
+                .unwrap_or_else(|| i18n::ui().not_detected.to_string())
         };
         format!(
             "Git    {}\nGit LFS    {}\nGit Flow    {}",
@@ -162,7 +167,7 @@ impl Repository {
     pub fn commit_message(&self, id: &str, c: &Cancel) -> Result<String> {
         ensure!(
             matches!(id.len(), 40 | 64) && id.bytes().all(|ch| ch.is_ascii_hexdigit()),
-            "无效提交"
+            i18n::ui().invalid_commit
         );
         let bytes = self.git.query(
             &["show", "--no-patch", "--format=%B", id, "--"],
@@ -204,7 +209,7 @@ impl Repository {
     ) -> Result<String> {
         ensure!(
             file.side == git_model::Side::Commit,
-            "请选择历史记录中的文件"
+            i18n::ui().choose_a_file_in_history
         );
         self.patches
             .read(head, Some(base), Some(&file.path), c, || {
@@ -229,7 +234,7 @@ impl Repository {
         while page.more && (depth < previous || (!found && depth < previous.saturating_add(4000))) {
             let next = Query {
                 skip: q.skip + depth,
-                limit: 2000,
+                limit: git_model::limits::HISTORY_PAGE,
                 ..q.clone()
             };
             let batch = self.history(&next, c)?;
@@ -261,7 +266,7 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常，请重新打开仓库"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed_reopen_repository))?;
         self.verify_operation(op)?;
         if let Action::Commit { expected, .. } = op {
             git_read::verify_commit(&self.git, expected)?;
@@ -320,7 +325,7 @@ impl Repository {
         if extra && common.join("refs").is_dir() {
             watcher.watch(&common.join("refs"), RecursiveMode::Recursive)?;
         }
-        ensure!(self.path().is_dir(), "仓库已被移除");
+        ensure!(self.path().is_dir(), i18n::ui().repository_removed);
         Ok(Watch {
             scopes,
             _watcher: watcher,

@@ -52,20 +52,20 @@ pub(super) fn safe_path(root: &Path, name: &str) -> Result<PathBuf> {
                 && !matches!(s, "." | "..")
                 && !s.eq_ignore_ascii_case(".git")
                 && !s.ends_with(['.', ' '])),
-        "不支持的路径"
+        i18n::ui().unsupported_path
     );
     let mut path = root.to_owned();
     for part in name.split('/') {
         path.push(part);
         match path.symlink_metadata() {
             Ok(meta) => {
-                ensure!(!meta.is_symlink(), "路径包含符号链接，已停止");
+                ensure!(!meta.is_symlink(), i18n::ui().symlink_in_path_stopped);
                 #[cfg(windows)]
                 {
                     use std::os::windows::fs::MetadataExt;
                     ensure!(
                         meta.file_attributes() & 0x400 == 0,
-                        "路径包含重解析点，已停止"
+                        i18n::ui().reparse_point_in_path_stopped
                     );
                 }
             }
@@ -86,10 +86,10 @@ impl Repository {
         let file = self.journal();
         ensure!(
             file.symlink_metadata()?.is_file() && file.metadata()?.len() < 8 * 1024 * 1024,
-            "拉取记录无效"
+            i18n::ui().invalid_pull_record
         );
         let t: Pull = serde_json::from_slice(&fs::read(file)?)
-            .map_err(|_| anyhow::anyhow!("拉取记录损坏，请核对恢复引用"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().damaged_pull_record_check_recovery_refs))?;
         ensure!(
             t.id.len() <= 64
                 && !t.id.is_empty()
@@ -99,7 +99,7 @@ impl Repository {
                 && t.operation_head.as_deref().is_none_or(oid)
                 && t.stash.as_deref().is_none_or(oid)
                 && t.integrated.as_deref().is_none_or(oid),
-            "拉取记录无效"
+            i18n::ui().invalid_pull_record
         );
         if t.phase != Phase::Done {
             for (suffix, id) in [("base", Some(&t.original)), ("work", t.stash.as_ref())] {
@@ -109,7 +109,7 @@ impl Repository {
                             .text(&["rev-parse", "--verify", &format!("{}/{suffix}", t.prefix())])?
                             .trim()
                             == id,
-                        "恢复引用已变化"
+                        i18n::ui().recovery_ref_changed
                     )
                 }
             }
@@ -152,7 +152,7 @@ impl Repository {
             let path = safe_path(self.path(), &name)?;
             ensure!(
                 !path.try_exists()?,
-                "新增路径 {name} 与本地文件冲突，原内容已保留"
+                i18n::fmt!(recovery_path_conflict, name)
             )
         }
         Ok(())
@@ -169,7 +169,7 @@ impl Repository {
         let (branch, _) = self.git.verify_divergence(d)?;
         ensure!(
             mode != Integration::Rebase || d.preview().is_some(),
-            "请先预览拉取变基范围"
+            i18n::ui().preview_pull_rebase_range_first
         );
         let old = d.plan().source();
         let status = self.tracked()?;
@@ -179,20 +179,19 @@ impl Repository {
                 && status.head.as_deref() == Some(old)
                 && status.branch == branch
                 && self.matches_work(d.work())?,
-            "拉取预览后工作区或分支发生变化，请重新拉取"
+            i18n::ui().pull_preview_expired
         );
         let mut paths = BTreeSet::new();
         for ch in status.staged.iter().chain(&status.unstaged) {
             let path = safe_path(self.path(), &ch.path)?;
             ensure!(
                 !path.is_dir() && !(ch.code == 'D' && path.try_exists()?),
-                "请先保护同名文件或子模块 {}",
-                ch.path
+                i18n::fmt!(protect_existing_file, ch.path)
             );
             if let Some(old_name) = &ch.old_path {
                 ensure!(
                     !safe_path(self.path(), old_name)?.try_exists()?,
-                    "重命名前的路径 {old_name} 仍有文件，请先手动保护"
+                    i18n::fmt!(original_path_occupied, old_name)
                 );
             }
             for p in ch.old_path.iter().chain(std::iter::once(&ch.path)) {
@@ -202,7 +201,7 @@ impl Repository {
         }
         ensure!(
             paths.is_empty() == d.work().is_none(),
-            "无法完整贮藏当前改动"
+            i18n::ui().cannot_stash_all_current_changes
         );
         let mut t = Pull {
             id: std::time::SystemTime::now()
@@ -228,13 +227,13 @@ impl Repository {
             ensure!(
                 self.git.text(&["rev-parse", &format!("{id}^1")])?.trim() == old
                     && self.matches_work(Some(id))?,
-                "本地修改已变化，停止拉取"
+                i18n::ui().local_changes_differ_pull_stopped
             );
             self.git.protect_clean(&paths)?;
         }
         ensure!(
             self.git.tracked_snapshot()?.is_none(),
-            "工作区仍有修改，停止整合"
+            i18n::ui().dirty_tree_before_integration
         );
         t.phase = Phase::Integrate;
         self.log_pull(&t, false)?;
@@ -251,7 +250,7 @@ impl Repository {
         };
         ensure!(
             s.operation.as_deref() == Some(op),
-            "当前 Git 操作与拉取记录不一致"
+            i18n::ui().git_operation_differs_from_pull_record
         );
         let commit = self
             .git
@@ -265,7 +264,7 @@ impl Repository {
                     && fs::read_to_string(path.join("onto"))?.trim() == t.target
                     && fs::read_to_string(path.join("head-name"))?.trim()
                         == format!("refs/heads/{}", t.branch),
-                "变基目标已变化"
+                i18n::ui().rebase_target_changed
             );
             self.git
                 .text(&["merge-base", "--is-ancestor", &commit, &t.original])?;
@@ -274,7 +273,7 @@ impl Repository {
                 commit == t.target
                     && s.head.as_deref() == Some(&t.original)
                     && s.branch == t.branch,
-                "合并目标已变化"
+                i18n::ui().merge_target_changed
             );
         }
         Ok(commit)
@@ -293,22 +292,22 @@ impl Repository {
                 t.operation_head = Some(self.verify_pull_op(t, &s)?);
                 t.staged = Self::staged_keys(&s);
                 self.log_pull(t, false)?;
-                bail!(
-                    "拉取遇到 {} 个冲突，可选择 AI 自动解决或手动处理",
-                    s.conflicts
-                )
+                bail!(i18n::fmt!(pull_conflicts, s.conflicts))
             }
-            return result.and_then(|_| anyhow::bail!("请完成当前 Git 操作"));
+            return result
+                .and_then(|_| anyhow::bail!(i18n::ui().complete_the_current_git_operation));
         }
         ensure!(
             s.branch == t.branch && s.conflicts == 0,
-            "当前分支已改变，请核对恢复记录"
+            i18n::ui().branch_changed_check_recovery_record
         );
-        let head = s.head.context("无法核对本次整合结果")?;
+        let head = s
+            .head
+            .context(i18n::ui().cannot_verify_integration_result)?;
         if head != t.original {
             self.git
                 .text(&["merge-base", "--is-ancestor", &t.target, &head])
-                .context("整合目标与历史不一致")?;
+                .context(i18n::ui().integration_history_mismatch)?;
             if !t.rebase {
                 self.git
                     .text(&["merge-base", "--is-ancestor", &t.original, &head])?;
@@ -328,13 +327,13 @@ impl Repository {
         let s = self.tracked()?;
         ensure!(
             s.head == t.integrated && s.branch == t.branch && s.operation.is_none(),
-            "拉取后的提交已变化，保留自动贮藏"
+            i18n::ui().commit_changed_after_pull_autostash_kept
         );
-        let id = t.stash.clone().context("未找到自动贮藏")?;
+        let id = t.stash.clone().context(i18n::ui().autostash_missing)?;
         if t.phase == Phase::Restore {
             ensure!(
                 s.conflicts == 0 && s.staged.is_empty() && s.unstaged.is_empty(),
-                "工作区另有改动，已保留自动贮藏"
+                i18n::ui().autostash_retained
             );
             self.check_paths(&t.original, &id)?;
             t.phase = Phase::Applying;
@@ -345,34 +344,45 @@ impl Repository {
                 t.phase = Phase::Conflict;
                 t.staged = Self::staged_keys(&current);
                 self.log_pull(t, false)?;
-                bail!("恢复本地修改遇到冲突。可用 AI 自动解决，或手动解决后恢复暂存范围")
+                bail!(i18n::ui().restore_conflicts)
             }
-            result.context("恢复未完成。已保留自动贮藏，禁止重复应用")?;
+            result.context(i18n::ui().incomplete_restore)?;
         } else {
-            ensure!(s.conflicts == 0, "请先解决剩余冲突");
+            ensure!(
+                s.conflicts == 0,
+                i18n::ui().resolve_remaining_conflicts_first
+            );
             if t.phase == Phase::Applying {
-                let head = t.integrated.as_deref().context("缺少整合结果")?;
+                let head = t
+                    .integrated
+                    .as_deref()
+                    .context(i18n::ui().missing_integration_result)?;
                 let (merged, conflicts) = self.git.merged_layer(&t.original, head, &id)?;
                 ensure!(
                     conflicts.is_empty() && self.git.matches_layer(&merged, false, None)?,
-                    "上次恢复被中断且工作区无法核验，请手动核对 {}/work，未重复应用",
-                    t.prefix()
+                    i18n::fmt!(interrupted_restore, t.prefix())
                 );
             }
         }
         self.restore_staging(t)
     }
     pub(super) fn restore_staging(&self, t: &mut Pull) -> Result<String> {
-        let head = t.integrated.as_deref().context("缺少已整合的提交")?;
+        let head = t
+            .integrated
+            .as_deref()
+            .context(i18n::ui().integrated_commit_missing)?;
         let s = self.tracked()?;
         ensure!(
             s.operation.is_none()
                 && s.branch == t.branch
                 && s.head == t.integrated
                 && s.conflicts == 0,
-            "恢复期间提交或冲突状态已变化"
+            i18n::ui().restore_target_changed
         );
-        let stash = t.stash.as_deref().context("缺少贮藏对象")?;
+        let stash = t
+            .stash
+            .as_deref()
+            .context(i18n::ui().stash_object_missing)?;
         let index = format!("{stash}^2");
         let staged = self.git.changed_paths(&t.original, &index, false)?;
         let unstaged = self.git.changed_paths(&index, stash, false)?;
@@ -387,7 +397,7 @@ impl Repository {
             modified.is_subset(&affected)
                 && ambiguous.is_subset(&affected)
                 && s.staged.iter().all(|f| affected.contains(&f.path)),
-            "恢复中出现额外暂存或重命名，已保留备份"
+            i18n::ui().restore_extra_staging
         );
         // Only a conflicting partial stage loses its boundary. Fully staged resolutions stay staged.
         let fallback: BTreeSet<_> = ambiguous.intersection(&unstaged).cloned().collect();
@@ -396,26 +406,32 @@ impl Repository {
             ensure!(
                 s.staged.iter().any(|f| &f.path == path)
                     || !s.unstaged.iter().any(|f| &f.path == path),
-                "请手动核对已解决文件 {path} 的暂存状态"
+                i18n::fmt!(check_staging_of_resolved_file, path)
             );
         }
         let verified = || -> Result<bool> {
             Ok(self.git.matches_layer(&tree, true, Some(&restore))?
                 && self.git.matches_layer(head, true, Some(&fallback))?)
         };
-        ensure!(self.tracked()? == s, "恢复期间暂存状态已变化");
+        ensure!(
+            self.tracked()? == s,
+            i18n::ui().index_changed_during_recovery
+        );
         if !verified()? {
             let before = Self::staged_keys(&s);
             ensure!(
                 t.phase != Phase::Index || before == t.staged,
-                "中断后暂存区已变化，保留恢复引用"
+                i18n::ui().interrupted_index_changed
             );
             t.phase = Phase::Index;
             t.staged = before;
             self.log_pull(t, false)?;
-            ensure!(self.tracked()? == s, "写入前仓库已变化");
+            ensure!(
+                self.tracked()? == s,
+                i18n::ui().repository_changed_before_write
+            );
             self.git.restore_index(&tree, &restore, head, &fallback)?;
-            ensure!(verified()?, "暂存范围未能核实，已保留恢复引用");
+            ensure!(verified()?, i18n::ui().unverified_staging);
         }
         let final_s = self.tracked()?;
         ensure!(
@@ -423,13 +439,13 @@ impl Repository {
                 && final_s.branch == t.branch
                 && final_s.conflicts == 0
                 && final_s.operation.is_none(),
-            "恢复后仓库状态不一致，已保留备份"
+            i18n::ui().restore_inconsistent
         );
         let message = if fallback.is_empty() {
-            "已恢复本地修改和暂存状态".to_owned()
+            i18n::ui().local_changes_and_staging_restored.to_owned()
         } else {
-            format!(
-                "已恢复本地修改，以下文件全部退回未暂存：{}",
+            i18n::fmt!(
+                local_changes_restored_fully_unstaged,
                 fallback.into_iter().collect::<Vec<_>>().join("、")
             )
         };
@@ -440,20 +456,20 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         let mut t = self.pull_state()?;
         self.clear_previews();
         match t.phase {
             Phase::Done => {
                 self.finish(&mut t)?;
-                Ok("已完成清理".into())
+                Ok(i18n::ui().cleanup_complete.into())
             }
             Phase::Protect if self.matches_work(t.stash.as_deref())? => {
                 self.finish(&mut t)?;
-                Ok("原工作区完整，已取消拉取".into())
+                Ok(i18n::ui().working_tree_intact_pull_canceled.into())
             }
             Phase::Protect | Phase::Integrate => {
-                self.after_git(&mut t, Ok("已核对整合结果".into()))
+                self.after_git(&mut t, Ok(i18n::ui().integration_verified.into()))
             }
             _ => self.restore(&mut t),
         }
@@ -463,24 +479,21 @@ impl Repository {
         let _guard = self
             .lock
             .lock()
-            .map_err(|_| anyhow::anyhow!("仓库任务异常"))?;
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         let mut t = self.pull_state()?;
         let s = self.tracked()?;
         ensure!(
             id == t.id && s.operation.is_none() && s.conflicts == 0,
-            "当前拉取或 Git 操作已变化"
+            i18n::ui().pull_or_git_operation_changed
         );
         let work = t
             .stash
             .clone()
-            .context("本次未贮藏本地改动，请使用恢复入口")?;
+            .context(i18n::ui().no_local_autostash_use_recovery)?;
         self.git.keep_work(&work)?;
         self.finish(&mut t)?;
         self.clear_previews();
-        Ok(format!(
-            "已将原始本地修改保存在贮藏列表（{}）。当前工作区和暂存区保持原样，不再自动恢复。",
-            &work[..8]
-        ))
+        Ok(i18n::fmt!(local_changes_stashed, &work[..8]))
     }
     pub(super) fn execute_with_pull(&self, op: &Action) -> Result<String> {
         if let Action::Pull { branch, upstream } = op {
@@ -488,7 +501,7 @@ impl Repository {
                 !self.pull_pending()
                     && self.tracked()?.operation.is_none()
                     && self.tracked()?.conflicts == 0,
-                "请先完成当前操作"
+                i18n::ui().finish_the_operation_first
             );
             let plan = self.sync_plan(SyncRequest::Pull {
                 branch: branch.clone(),
@@ -499,7 +512,7 @@ impl Repository {
                 super::SyncOutcome::Diverged(d) if d.counts().0 == 0 => {
                     self.integrate_guarded(&d, Integration::Merge)
                 }
-                _ => bail!("本地与上游已分叉，请选择整合方式"),
+                _ => bail!(i18n::ui().branches_diverged_choose_how_to_integrate),
             };
         }
         if !self.pull_pending() {
@@ -524,7 +537,7 @@ impl Repository {
                             && before.operation.is_none()
                             && before.head == t.integrated
                             && before.branch == t.branch,
-                        "恢复目标已改变"
+                        i18n::ui().recovery_target_changed
                     );
                 }
                 let msg = self.git.apply(op)?;

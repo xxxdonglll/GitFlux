@@ -1,20 +1,27 @@
 //! Async requests are scoped to the current desktop session. No persistent AI consent.
 use super::*;
 use ai_deepseek::{DeepSeek, Profile};
-use native::credentials::Vault;
+use native::{AiService, credentials::Vault};
+mod services;
+pub(crate) use services::{Bindings, Purpose};
 
 pub(super) fn profile(ai: &native::AiPreferences) -> anyhow::Result<Profile> {
     Profile::from_ids(ai.model.as_deref(), ai.reasoning_effort.as_deref())
 }
 fn provider(
+    service: AiService,
     ai: &native::AiPreferences,
     stop: &Cancel,
 ) -> anyhow::Result<Box<dyn ai_core::ModelProvider>> {
-    if let Some(chat) = ai.subscription() {
+    if service == AiService::ChatGpt {
+        let chat = ai
+            .chatgpt
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!(i18n::ui().configure_chatgpt_first))?;
         let choice = chat
             .choices
             .get(&chat.account)
-            .ok_or_else(|| anyhow::anyhow!("请在设置 → AI 中登录 ChatGPT 并选择模型"))?;
+            .ok_or_else(|| anyhow::anyhow!(i18n::ui().chatgpt_setup_required))?;
         return Ok(Box::new(ai_chatgpt::ChatGpt::connect(
             &chat.account,
             choice.clone(),
@@ -33,6 +40,9 @@ struct Candidate {
 #[derive(Default)]
 pub(super) struct State {
     pub pull: Option<String>,
+    pub pending: Option<repo_session::PendingMessage>,
+    draft_notes: Vec<String>,
+    draft_language: i18n::Language,
     job: Option<Cancel>,
     solving: bool,
     progress: String,
@@ -68,36 +78,43 @@ impl Desktop {
         }
         if let Some(job) = self.ai.job.take() {
             job.cancel();
-            self.info("已取消生成，已发出的请求仍可能计费");
+            self.info(i18n::ui().ai_cancel_notice);
             cx.notify();
             return;
         }
-        if !self.can_commit() || !self.status_current || self.form.is_some() {
+        if self.busy || !self.can_commit() || !self.status_current || self.form.is_some() {
             return;
         }
         let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        let Some(service) = self.ai_service(Purpose::Description) else {
             return;
         };
         let amend = self.amend.is_some();
         let draft = self.draft.read(cx).value().to_string();
         let target = self.status.clone();
         let selection = self.prefs.ai.clone();
+        let language = self.prefs.ai_language;
         let token = Cancel::default();
         let c = token.clone();
         self.ai.job = Some(token.clone());
         self.ai.candidate = None;
-        self.info("正在根据拟提交的改动生成说明…");
+        self.info(i18n::ui().generating_a_message_from_your_changes);
         engine::worker(
             cx,
             move || {
-                let model = provider(&selection, &c)?;
-                let answer = repo.generate_message(&target, amend, model.as_ref(), &c)?;
-                Ok(Candidate {
-                    target,
-                    amend,
-                    draft,
-                    answer,
-                    arrived: true,
+                i18n::with_output(language, || {
+                    let model = provider(service, &selection, &c)?;
+                    let mut answer = repo.generate_message(&target, amend, model.as_ref(), &c)?;
+                    answer.message = repo_session::preserve_resolutions(&answer.message, &draft);
+                    Ok(Candidate {
+                        target,
+                        amend,
+                        draft,
+                        answer,
+                        arrived: true,
+                    })
                 })
             },
             move |s, r, cx| {
@@ -109,12 +126,15 @@ impl Desktop {
                     Ok(v)
                         if v.amend == s.amend.is_some()
                             && v.target.same_commit_target(&s.status)
-                            && !s.busy =>
+                            && (!s.busy || s.options.saving) =>
                     {
                         s.ai.candidate = Some(v)
                     }
-                    Ok(_) => s.fail("仓库或提交目标已改变，已丢弃生成结果"),
-                    Err(e) => s.fail(e),
+                    Ok(_) => s.fail(i18n::ui().ai_target_changed),
+                    Err(e) => {
+                        s.refresh_bindings(cx);
+                        s.fail(e)
+                    }
                 }
                 cx.notify()
             },
@@ -122,6 +142,17 @@ impl Desktop {
         cx.notify();
     }
     pub(super) fn receive_message(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ai.draft_notes.is_empty() && !self.draft.read(cx).is_composing() {
+            let original = self.draft.read(cx).value().to_string();
+            let updated = i18n::with_output(self.ai.draft_language, || {
+                repo_session::append_resolutions(&original, &self.ai.draft_notes)
+            });
+            if updated != original {
+                self.draft.update(cx, |d, c| d.set_value(updated, w, c));
+            }
+            self.ai.draft_notes.clear();
+            self.ai.inserted = None;
+        }
         if self.form.is_some() || self.busy || !self.status_current || self.page != Page::Files {
             return;
         }
@@ -142,12 +173,12 @@ impl Desktop {
             self.draft.update(cx, |d, c| d.set_value(msg.clone(), w, c));
             self.ai.inserted = Some(msg);
             self.info(if omitted == 0 {
-                "AI 说明已填入，请检查后提交".into()
+                i18n::ui().ai_review_message.into()
             } else {
-                format!("已生成说明，排除 {omitted} 个文件。点击「查看结果」核对")
+                i18n::fmt!(ai_files_excluded, omitted)
             });
         } else {
-            self.info("已保留当前草稿，点击「查看结果」选择是否采用 AI 说明")
+            self.info(i18n::ui().ai_draft_preserved)
         }
     }
     fn show_candidate(&mut self, cx: &mut Context<Self>) {
@@ -159,15 +190,15 @@ impl Desktop {
         }
         let mut prompt = v.answer.message.clone();
         if !v.answer.omitted.is_empty() {
-            prompt.push_str(&format!(
-                "\n\n以下 {} 项未发送（敏感、二进制、特殊类型或超过上限）\n{}",
+            prompt.push_str(&i18n::fmt!(
+                ai_excluded_details,
                 v.answer.omitted.len(),
                 v.answer.omitted.join("\n")
             ));
         }
         self.form = Some(Form {
             id: "ai-candidate",
-            title: "使用后将替换当前提交说明".into(),
+            title: i18n::ui().this_replaces_your_commit_message.into(),
             prompt,
             fields: vec![],
             action: None,
@@ -180,7 +211,7 @@ impl Desktop {
             return;
         }
         let Some(v) = self.ai.candidate.as_ref() else {
-            return self.fail("生成结果已经过期");
+            return self.fail(i18n::ui().this_suggestion_is_out_of_date);
         };
         let msg = v.answer.message.clone();
         self.draft.update(cx, |d, c| d.set_value(msg.clone(), w, c));
@@ -189,20 +220,17 @@ impl Desktop {
     }
     pub(super) fn ai_draft_buttons(&self, cx: &mut Context<Self>) -> Div {
         let waiting = self.ai.active() && !self.ai.solving;
-        let enabled = waiting || self.can_commit() && self.status_current;
-        row()
+        let enabled = waiting || self.can_commit() && (self.status_current || self.updating_index);
+        let group = row()
             .gap(px(5.))
-            .when(self.prefs.ai.subscription().is_some(), |row| {
-                row.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgb(palette().muted))
-                        .child("ChatGPT"),
-                )
-            })
+            .child(self.service_selector(Purpose::Description, cx));
+        if self.ai_service(Purpose::Description).is_none() && !waiting {
+            return group;
+        }
+        group
             .when(self.ai.candidate.is_some(), |r| {
                 r.child(
-                    button("ai-view", "查看结果", false)
+                    button("ai-view", i18n::ui().view_result, false)
                         .h(px(23.))
                         .px(px(7.))
                         .on_click(cx.listener(|s, _, _, cx| s.show_candidate(cx))),
@@ -212,9 +240,9 @@ impl Desktop {
                 button(
                     "ai-generate",
                     if waiting {
-                        "取消生成"
+                        i18n::ui().cancel_generation
                     } else {
-                        "AI 生成说明"
+                        i18n::ui().generate_with_ai
                     },
                     false,
                 )
@@ -226,35 +254,41 @@ impl Desktop {
                 .on_click(cx.listener(|s, _, _, cx| s.generate_message(cx))),
             )
     }
-    pub(super) fn ai_pull_buttons(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn ai_conflict_buttons(&self, cx: &mut Context<Self>) -> Div {
         let mut group = row().gap(px(7.));
         if self.ai.solving {
             return group
                 .child(ellipsis(self.ai.progress.clone()).max_w(px(245.)))
                 .child(
-                    button("ai-stop", "停止", false).on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(job) = &s.ai.job {
-                            job.cancel()
-                        }
-                        s.ai.progress = "正在停止…".into();
-                        cx.notify();
-                    })),
+                    button("ai-stop", i18n::ui().stop, false).on_click(cx.listener(
+                        |s, _, _, cx| {
+                            if let Some(job) = &s.ai.job {
+                                job.cancel()
+                            }
+                            s.ai.progress = i18n::ui().stopping.into();
+                            cx.notify();
+                        },
+                    )),
                 );
         }
         if self.status.conflicts > 0 {
+            group = group.child(self.service_selector(Purpose::Conflict, cx));
+            if self.ai_service(Purpose::Conflict).is_none() {
+                return group;
+            }
             group = group.child(
-                button("ai-solve", "AI 自动解决", true)
+                button("ai-solve", i18n::ui().resolve_with_ai, true)
                     .child(icon("sparkles", 14., palette().on_fill))
-                    .on_click(cx.listener(|s, _, _, cx| s.run_pull_task(true, cx))),
+                    .on_click(cx.listener(|s, _, _, cx| s.run_conflict_task(true, cx))),
             );
         } else if self.status.operation.is_none() {
             group = group
                 .child(
-                    button("pull-resume", "恢复本地修改", true)
-                        .on_click(cx.listener(|s, _, _, cx| s.run_pull_task(false, cx))),
+                    button("pull-resume", i18n::ui().restore_local_changes, true)
+                        .on_click(cx.listener(|s, _, _, cx| s.run_conflict_task(false, cx))),
                 )
                 .child(
-                    button("pull-keep", "保留为贮藏…", false)
+                    button("pull-keep", i18n::ui().keep_as_stash, false)
                         .on_click(cx.listener(|s, _, _, cx| s.ask_keep_backup(cx))),
                 );
         }
@@ -266,12 +300,12 @@ impl Desktop {
         }
         self.form = Some(Form {
             id: "pull-keep",
-            title: "将原始修改保留为贮藏？".into(),
-            prompt: concat!(
-                "将拉取前的原始修改保存在贮藏列表，结束本次恢复。",
-                "现有工作区和暂存区保持原样。以后应用该贮藏前，请先核对已经恢复的部分。"
-            )
-            .into(),
+            title: i18n::ui().keep_the_original_changes_as_a_stash.into(),
+            prompt: format!(
+                "{} {}",
+                i18n::ui().keep_stash_description,
+                i18n::ui().your_working_tree_and_index_will_stay
+            ),
             action: None,
             fields: vec![],
         });
@@ -298,17 +332,20 @@ impl Desktop {
             },
         )
     }
-    fn run_pull_task(&mut self, solve: bool, cx: &mut Context<Self>) {
+    fn run_conflict_task(&mut self, solve: bool, cx: &mut Context<Self>) {
         if self.busy || self.form.is_some() || !self.status_current {
             return;
         }
-        let (Some(repo), Some(id)) = (self.repo.clone(), self.ai.pull.clone()) else {
+        let Some(repo) = self.repo.clone() else {
             return;
         };
+        let id = self.ai.pull.clone();
+        let target = self.status.clone();
+        let service = self.ai_service(Purpose::Conflict);
         self.cancel_ai();
         self.busy = true;
         self.ai.solving = solve;
-        self.ai.progress = "正在核对冲突…".into();
+        self.ai.progress = i18n::ui().checking_conflicts.into();
         let c = Cancel::default();
         self.ai.job = Some(c.clone());
         let (tx, rx) = async_channel::unbounded::<String>();
@@ -323,6 +360,7 @@ impl Desktop {
             })
             .unwrap_or_default();
         let selection = self.prefs.ai.clone();
+        let language = self.prefs.ai_language;
         let epoch = self.epoch.repo;
         cx.spawn(async move |this, cx| {
             while let Ok(msg) = rx.recv().await {
@@ -338,20 +376,31 @@ impl Desktop {
         engine::worker(
             cx,
             move || {
-                if solve {
-                    let model = provider(&selection, &c)?;
-                    repo.solve_checked(
-                        &id,
-                        model.as_ref(),
-                        &c,
-                        |s| {
-                            let _ = tx.try_send(s);
-                        },
-                        &checks,
-                    )
-                } else {
-                    repo.resume_pull()
-                }
+                i18n::with_output(language, || {
+                    if solve {
+                        let model = provider(
+                            service
+                                .ok_or_else(|| anyhow::anyhow!(i18n::ui().configure_ai_first))?,
+                            &selection,
+                            &c,
+                        )?;
+                        Ok(repo.solve_conflicts(
+                            &target,
+                            id.as_deref(),
+                            model.as_ref(),
+                            &c,
+                            |s| {
+                                let _ = tx.try_send(s);
+                            },
+                            &checks,
+                        ))
+                    } else {
+                        Ok(repo_session::ConflictReport {
+                            result: repo.resume_pull(),
+                            draft: vec![],
+                        })
+                    }
+                })
             },
             move |s, out, cx| {
                 if s.epoch.repo != epoch {
@@ -361,27 +410,41 @@ impl Desktop {
                 s.ai.job = None;
                 s.ai.solving = false;
                 s.browser.checked.clear();
-                match out {
+                let result = out.and_then(|report| {
+                    s.ai.draft_language = language;
+                    s.ai.draft_notes.extend(report.draft);
+                    report.result
+                });
+                let hint = if s.ai.draft_notes.is_empty() {
+                    ""
+                } else {
+                    i18n::ui().resolution_notes_were_added_to_the_commit
+                };
+                match result {
                     Ok(msg) => {
-                        s.info("已处理本次拉取，请检查修改");
+                        s.info(i18n::ui().review_the_changes);
                         s.form = Some(Form {
                             id: "about",
-                            title: "拉取处理结果".into(),
-                            prompt: format!(
-                                "{msg}\n\n请检查文件差异和提交历史，确认业务逻辑正确。"
-                            ),
+                            title: if solve {
+                                i18n::ui().conflict_resolution_results
+                            } else {
+                                i18n::ui().restore_local_changes
+                            }
+                            .into(),
+                            prompt: i18n::fmt!(check_the_diff_and_history_to_verify, msg, hint),
                             fields: vec![],
                             action: None,
                         });
                     }
                     Err(e) => {
+                        if solve {
+                            s.refresh_bindings(cx);
+                        }
                         s.fail(format!("{e:#}"));
                         s.form = Some(Form {
                             id: "about",
-                            title: "拉取处理已暂停".into(),
-                            prompt: format!(
-                                "{e:#}\n\n保留当前 Git 现场与恢复记录，可手动处理。停止 AI 不会中止 Git 操作。"
-                            ),
+                            title: i18n::ui().paused.into(),
+                            prompt: i18n::fmt!(check_your_files_and_index_stopping_ai, e, hint),
                             fields: vec![],
                             action: None,
                         })

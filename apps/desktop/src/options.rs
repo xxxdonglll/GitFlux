@@ -5,6 +5,7 @@ use gpui_kit::component::diff::DiffMode;
 use repo_session::{Identity, Scope, Transfer};
 mod connection;
 mod identity;
+mod language;
 mod panel;
 use Field::*;
 
@@ -37,10 +38,13 @@ pub(super) struct Options {
     initial: Option<Snapshot>,
     bound: bool,
     checking: bool,
+    pub(super) saving: bool,
     remove_key: bool,
     key_test: Cancel,
     feedback: String,
     selectors: Option<connection::Selectors>,
+    languages: Option<language::Pickers>,
+    ai_language: i18n::Language,
 }
 
 #[derive(PartialEq)]
@@ -50,6 +54,8 @@ struct Snapshot {
     display: [native::Display; 2],
     trusted: bool,
     theme: native::ThemePreference,
+    language: i18n::Language,
+    ai_language: i18n::Language,
 }
 impl Desktop {
     fn settings_snapshot(&self, cx: &Context<Self>) -> Option<Snapshot> {
@@ -65,6 +71,8 @@ impl Desktop {
             display: self.options.display.clone(),
             trusted: self.options.trusted,
             theme: self.appearance.choice,
+            language: i18n::language(),
+            ai_language: self.options.ai_language,
         })
     }
     pub(super) fn clean_settings(&self, cx: &Context<Self>) -> bool {
@@ -90,44 +98,39 @@ impl Desktop {
             .unwrap_or_else(|| remotes::preferred(&self.refs.remote_names, &self.status.upstream));
         let minutes = project.auto.as_ref().map_or(0, |f| f.minutes);
         let tools = &self.prefs.tools;
-        let mut fields: Vec<_> = [
-            ("留空使用系统 Git", self.prefs.git.display().to_string()),
-            ("界面字体", global.font.clone()),
-            ("11 到 16", global.size.to_string()),
-            ("仓库字体", local.font.clone()),
-            ("11 到 16", local.size.to_string()),
-            ("留空使用默认编辑器", tools.editor.display().to_string()),
-            ("差异工具 .exe", tools.diff.display().to_string()),
-            ("{left} {right}", tools.diff_args.clone()),
-            ("合并工具 .exe", tools.merge.display().to_string()),
-            ("{base} {local} {remote} {merged}", tools.merge_args.clone()),
-            ("0 关闭", minutes.to_string()),
-            ("远端名称", remote),
-            (
-                "可选，仓库外的验证程序 .exe",
-                project.ai_check.display().to_string(),
-            ),
-            (
-                "可选，UnityYAMLMerge.exe",
-                project.unity_merge.display().to_string(),
-            ),
+        let fields: Vec<_> = [
+            self.prefs.git.display().to_string(),
+            global.font.clone(),
+            global.size.to_string(),
+            local.font.clone(),
+            local.size.to_string(),
+            tools.editor.display().to_string(),
+            tools.diff.display().to_string(),
+            tools.diff_args.clone(),
+            tools.merge.display().to_string(),
+            tools.merge_args.clone(),
+            minutes.to_string(),
+            remote,
+            project.ai_check.display().to_string(),
+            project.unity_merge.display().to_string(),
+            String::new(),
         ]
         .into_iter()
-        .map(|(label, value)| {
+        .zip(language::placeholders())
+        .enumerate()
+        .map(|(i, (value, label))| {
             cx.new(|cx| {
                 InputState::new(w, cx)
+                    .masked(i == ApiKey as usize)
                     .placeholder(label)
                     .default_value(value)
             })
         })
         .collect();
-        fields.push(cx.new(|cx| {
-            InputState::new(w, cx)
-                .masked(true)
-                .placeholder("输入新的 API Key，留空保留原连接")
-        }));
         self.options.key_test.cancel();
         self.options = Options {
+            languages: Some(language::Pickers::new(&self.prefs, w, cx)),
+            ai_language: self.prefs.ai_language,
             selectors: Some(connection::Selectors::new(
                 &self.prefs.ai,
                 &fields[ApiKey as usize],
@@ -141,8 +144,8 @@ impl Desktop {
         };
         self.form = Some(Form {
             id: "settings",
-            title: "选项".into(),
-            prompt: "正在检测 Git、Git LFS 和 Git Flow…".into(),
+            title: i18n::ui().options.into(),
+            prompt: i18n::ui().detecting_git_git_lfs_and_git_flow.into(),
             fields,
             action: None,
         });
@@ -180,9 +183,13 @@ impl Desktop {
         let display = |index: usize, font: Field, size: Field| -> Result<native::Display> {
             let mut d = self.options.display[index].clone();
             d.font = value(font);
-            d.size = value(size)
-                .parse()
-                .map_err(|_| anyhow!("字号应为 11 到 16 的整数"))?;
+            d.size = value(size).parse().map_err(|_| {
+                anyhow!(i18n::fmt!(
+                    font_integer,
+                    native::limits::MIN_FONT_SIZE,
+                    native::limits::MAX_FONT_SIZE
+                ))
+            })?;
             d.validate()?;
             Ok(d)
         };
@@ -192,6 +199,8 @@ impl Desktop {
         }
         p.ai = self.ai_selection(cx);
         p.theme = self.appearance.choice;
+        p.language = i18n::language();
+        p.ai_language = self.options.ai_language;
         p.git = value(GitPath).into();
         p.display = display(0, Font, Size)?;
         p.tools = native::Tools {
@@ -214,7 +223,7 @@ impl Desktop {
                     !path
                         .canonicalize()?
                         .starts_with(repo.path().canonicalize()?),
-                    "验证程序必须放在仓库外"
+                    i18n::ui().validator_must_be_outside_the_repository
                 );
                 Ok(path)
             };
@@ -226,7 +235,7 @@ impl Desktop {
                         .unity_merge
                         .file_stem()
                         .is_some_and(|s| s.eq_ignore_ascii_case("UnityYAMLMerge")),
-                "请选择 UnityYAMLMerge.exe"
+                i18n::ui().choose_unity_yamlmerge_exe
             );
             project.display = if self.options.local {
                 Some(display(1, RepoFont, RepoSize)?)
@@ -237,7 +246,10 @@ impl Desktop {
                 fetch_minutes(&value(Minutes), project.trusted).map_err(|e| anyhow!(e))?;
             project.auto = if minutes > 0 {
                 let remote = value(Remote);
-                anyhow::ensure!(!remote.is_empty(), "自动获取需要指定远端名称");
+                anyhow::ensure!(
+                    !remote.is_empty(),
+                    i18n::ui().auto_fetch_requires_a_remote_name
+                );
                 let endpoint = project
                     .auto
                     .as_ref()
@@ -288,7 +300,8 @@ impl Desktop {
             self.cancel_ai();
         }
         self.busy = true;
-        self.info("正在验证选项…");
+        self.options.saving = true;
+        self.info(i18n::ui().validating_options);
         engine::worker(
             cx,
             move || {
@@ -331,6 +344,7 @@ impl Desktop {
             },
             move |s, result, cx| {
                 s.busy = false;
+                s.options.saving = false;
                 let result = result.and_then(|(prefs, report)| {
                     // Session and layout may have changed while a path was being probed.
                     let mut current = s.prefs.clone();
@@ -338,11 +352,13 @@ impl Desktop {
                     current.projects = prefs.projects;
                     current.tools = prefs.tools;
                     current.theme = prefs.theme;
+                    current.language = prefs.language;
+                    current.ai_language = prefs.ai_language;
                     current.display = prefs.display;
                     current.ai = prefs.ai;
                     current.save().map_err(|error| {
                         if key_changed {
-                            anyhow!("AI 凭据已更新，其他设置保存失败。{error}")
+                            anyhow!(i18n::fmt!(credential_save_failure, error))
                         } else {
                             error
                         }
@@ -350,11 +366,12 @@ impl Desktop {
                     s.prefs = current;
                     Ok(report)
                 });
+                s.refresh_bindings(cx);
                 match result {
                     Err(e) => {
                         s.options.error = format!("{e:#}");
                         s.form = Some(form);
-                        s.fail("选项未保存")
+                        s.fail(i18n::ui().options_not_saved)
                     }
                     Ok(report) => {
                         if display_changed {
@@ -368,7 +385,7 @@ impl Desktop {
                                 s.open(repo.path().to_owned(), None, cx)
                             }
                         } else {
-                            s.info("已保存选项")
+                            s.info(i18n::ui().options_saved)
                         }
                     }
                 }
@@ -422,7 +439,7 @@ impl Desktop {
         };
         let previous = (self.note.clone(), self.error);
         let task = self.track_transfer(Transfer::background(), cx);
-        self.info(format!("自动获取 {}…", fetch.remote));
+        self.info(i18n::fmt!(auto_fetching, fetch.remote));
         cx.notify();
         engine::worker(
             cx,
@@ -439,10 +456,10 @@ impl Desktop {
                 }
                 s.background_refresh(true, cx);
                 match result {
-                    Ok(()) => s.info("自动获取完成"),
+                    Ok(()) => s.info(i18n::ui().auto_fetch_complete),
                     Err(e) => {
                         s.schedule = None;
-                        s.fail(format!("本次会话已暂停自动获取 · {e:#}"))
+                        s.fail(i18n::fmt!(auto_fetch_paused_for_this_session, e))
                     }
                 }
             },

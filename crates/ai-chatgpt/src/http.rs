@@ -11,8 +11,8 @@ impl Http {
         let client = Client::builder()
             .https_only(true)
             .redirect(Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(ai_core::limits::CONNECT_TIMEOUT)
+            .timeout(crate::config::METADATA_TIMEOUT)
             .retry(reqwest::retry::never())
             .user_agent(concat!("GitFlux/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -55,18 +55,21 @@ pub fn run<T>(stop: &Stop<'_>, work: impl Future<Output = Result<T>>) -> Result<
 }
 pub fn network(e: reqwest::Error) -> anyhow::Error {
     if e.is_timeout() {
-        anyhow::anyhow!("ChatGPT 请求超时，请稍后再试")
+        anyhow::anyhow!(i18n::ui().chatgpt_timed_out_retry_later)
     } else {
-        anyhow::anyhow!("无法连接 ChatGPT，请检查网络或代理")
+        anyhow::anyhow!(i18n::ui().chatgpt_network_error)
     }
 }
 pub async fn read(mut res: reqwest::Response) -> Result<Value> {
     let mut data = zeroize::Zeroizing::new(Vec::new());
     while let Some(chunk) = res.chunk().await.map_err(network)? {
-        ensure!(data.len() + chunk.len() <= 2 * 1024 * 1024, "{INVALID}");
+        ensure!(
+            data.len() + chunk.len() <= crate::config::METADATA_BYTES,
+            i18n::ui().invalid_chatgpt_response
+        );
         data.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&data).map_err(|_| anyhow::anyhow!(INVALID))
+    serde_json::from_slice(&data).map_err(|_| anyhow::anyhow!(i18n::ui().invalid_chatgpt_response))
 }
 pub async fn send(builder: RequestBuilder) -> Result<reqwest::Response> {
     let res = builder.send().await.map_err(network)?;

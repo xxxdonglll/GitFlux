@@ -16,7 +16,10 @@ impl Stream {
     }
     pub fn feed(&mut self, bytes: &[u8]) -> Result<()> {
         self.bytes += bytes.len();
-        ensure!(self.bytes <= 8 * 1024 * 1024, "{INVALID}");
+        ensure!(
+            self.bytes <= crate::config::STREAM_BYTES,
+            i18n::ui().invalid_chatgpt_response
+        );
         for part in bytes.split_inclusive(|b| *b == b'\n') {
             self.line.extend_from_slice(part);
             if !self.line.ends_with(b"\n") {
@@ -44,19 +47,30 @@ impl Stream {
     }
     fn event(&mut self) -> Result<()> {
         if self.data == b"[DONE]" {
-            ensure!(self.completed, "{INVALID}");
+            ensure!(self.completed, i18n::ui().invalid_chatgpt_response);
             return Ok(());
         }
-        let v: Value = serde_json::from_slice(&self.data).map_err(|_| anyhow::anyhow!(INVALID))?;
-        match v["type"].as_str().context(INVALID)? {
+        let v: Value = serde_json::from_slice(&self.data)
+            .map_err(|_| anyhow::anyhow!(i18n::ui().invalid_chatgpt_response))?;
+        match v["type"]
+            .as_str()
+            .context(i18n::ui().invalid_chatgpt_response)?
+        {
             "response.output_text.delta" => {
-                ensure!(!self.completed, "{INVALID}");
-                self.text.push_str(v["delta"].as_str().context(INVALID)?);
-                ensure!(self.text.len() <= 1024 * 1024, "{INVALID}");
+                ensure!(!self.completed, i18n::ui().invalid_chatgpt_response);
+                self.text.push_str(
+                    v["delta"]
+                        .as_str()
+                        .context(i18n::ui().invalid_chatgpt_response)?,
+                );
+                ensure!(
+                    self.text.len() <= ai_core::limits::RESPONSE_BYTES,
+                    i18n::ui().invalid_chatgpt_response
+                );
             }
             "response.failed" | "response.incomplete" | "error" => return Err(failure(0, &v)),
             "response.refusal.delta" | "response.refusal.done" => {
-                bail!("ChatGPT 拒绝处理请求，未应用结果")
+                bail!(i18n::ui().chatgpt_request_declined)
             }
             "response.completed" => {
                 let response = &v["response"];
@@ -64,7 +78,7 @@ impl Stream {
                     !self.completed
                         && response["status"] == "completed"
                         && response["error"].is_null(),
-                    "{INVALID}"
+                    i18n::ui().invalid_chatgpt_response
                 );
                 self.completed = true;
                 self.tokens = response["usage"]["total_tokens"].as_u64();
@@ -74,7 +88,10 @@ impl Stream {
         Ok(())
     }
     pub fn finish(self) -> Result<Response> {
-        ensure!(self.completed && !self.text.trim().is_empty(), "{INVALID}");
+        ensure!(
+            self.completed && !self.text.trim().is_empty(),
+            i18n::ui().invalid_chatgpt_response
+        );
         Ok(Response {
             json: self.text,
             tokens: self.tokens,

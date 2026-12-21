@@ -1,0 +1,4 @@
+[
+  { "variant": "Chinese", "name": "中文", "code": "zh-CN", "alias": "zh", "menu_width": 44, "context_width": 226 },
+  { "variant": "English", "name": "English", "code": "en", "alias": "en-US", "menu_width": 68, "context_width": 284 }
+]

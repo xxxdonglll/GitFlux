@@ -312,7 +312,7 @@ impl Snapshot {
 
 impl FullScan {
     pub fn read(&self, g: &Git, c: &Cancel) -> Result<Status> {
-        ensure!(!c.cancelled(), "读取已取消");
+        ensure!(!c.cancelled(), i18n::ui().read_canceled);
         let path = g.git_dir().join("index");
         let Some(before) = stamp(&path) else {
             return super::status(g, c);

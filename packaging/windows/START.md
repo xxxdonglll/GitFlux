@@ -1,4 +1,16 @@
-# GitFlux 0.18.1 · Windows x64
+# GitFlux 0.19.0 · Windows x64
+
+## Language and installation
+
+To switch to English, open 设置 → 外观与差异, select English and save. The AI output language is a separate global preference under Settings → AI. For repository operations, install Git for Windows.
+
+The installer is per user. For a portable installation, extract the entire ZIP to a writable folder and run the top-level GitFlux.exe. Updates are available in Settings → Updates. The uninstaller offers to remove settings and AI credentials by default. Clear that option to keep them. Your repositories and Git credentials are preserved.
+
+AI is optional. Commit messages use the proposed diff. Conflict resolution may send full files, base and branch versions, and related code to the selected provider, including uncommitted work. Only use it where your project allows this.
+
+## 界面与输出语言
+
+在「设置 → 外观与差异」选择中文或 English 即可预览，保存后生效。取消、关闭或按 Esc 退出设置会恢复原来的语言。所有仓库共用「设置 → AI」中的输出语言，适用于新生成的提交说明和冲突解决记录。
 
 ## 安装与修复
 
@@ -19,8 +31,9 @@
 ## 可选的 AI 辅助
 
 - 在「设置 → AI」选择「ChatGPT 订阅 → 使用 ChatGPT 继续」，在系统浏览器中完成授权。登录凭据由当前 Windows 用户加密保存，按需自动续期。也可选择 DeepSeek，使用 Windows 凭据管理器保存 API Key。
-- 选择模型和思考强度后点击「保存」。切换模型时自动采用新模型的默认强度。两项 AI 功能共用选择。
+- 选择模型和思考强度后点击「保存」。切换模型时自动采用新模型的默认强度。提交说明和冲突解决分别记住上次使用的服务商，选择列表仅显示已绑定的服务。
 - 暂存文件后点击「AI 生成说明」，核对并编辑草稿，再自行提交。仅勾选但未暂存的修改不会进入普通提交说明。
+- 手动合并、变基、遴选或回滚时，AI 可暂存通过检查的文本冲突解决结果。继续前可复核差异，编辑按文件记录的说明。应用贮藏和恢复本地修改时，解决记录会追加到当前仓库的提交草稿。
 - 拉取发生文本冲突时，点击「AI 自动解决」可连续处理分支整合与恢复本地修改两个阶段的冲突。无法还原部分暂存时，该文件会回到未暂存列表。推送前请复核结果并测试。
 - 生成说明时发送拟提交差异。解决冲突时会向所选服务商发送冲突文件全文、共同基线、双方版本和按需检索的关联代码，可能包含未提交修改。大文件会分段读取，可能增加费用或套餐用量。只在允许发送代码的项目中使用。ChatGPT 额度不足时仅提示并停止请求。
 - AI 可修复直接相关的调用方。整合提交时，关联修复随本次整合提交。恢复本地修改时，新增的关联修复留在未暂存列表。
@@ -41,13 +54,14 @@
 
 首次使用或从没有主题设置的旧版本升级时默认开启深色。打开「设置 → 外观与差异 → 全局主题」，选浅色、深色或跟随系统，即可预览。点击「保存」记住选择，点击「取消」或按 Esc 恢复。所有仓库共用主题，下面的字体、字号和差异显示可继续按仓库设置。
 
-顶部中文菜单与窗口按钮共用一行。拖动中间空白处移动窗口，双击空白处最大化或还原。
+顶部菜单与窗口按钮共用一行。拖动中间空白处移动窗口，双击空白处最大化或还原。
 
 从开始菜单或便携包顶层运行 `GitFlux.exe`。在「设置 → 软件更新」检查新版本，点击「立即更新」后将自动校验、安装并重启。本包无 Windows 发布者签名。
 
 安装、启动和软件更新无需 Git。打开仓库、克隆、拉取或提交等操作需要 Git for Windows。已安装 Git 时，可在「设置 → Git 与身份 → Git 程序」中指定可信的 `git.exe` 完整路径，然后重试。
 
 - 用「添加仓库」打开本机可信 Git 工作目录，或用「克隆」将仓库复制到新目录。
+- 点击右上角的文件夹图标或按 Ctrl+E 打开当前仓库根目录。
 - 左键点击左上角的仓库名切换已打开的仓库。右键可进入「本地仓库与书签」、添加仓库、管理书签、复制路径，也可选择「关闭仓库」「关闭其他仓库」或「关闭所有仓库」。Ctrl+Tab 和 Ctrl+Shift+Tab 循环切换仓库，Ctrl+W 关闭当前仓库。关闭仓库或移除书签会保留本地文件。
 - 窗口底部的状态栏显示最近操作、错误和传输进度。点击可查看详细信息、路径和当前分支。
 - 点击侧栏「搜索」或按 Ctrl+F 可按作者姓名或邮箱查找提交。点击侧栏底部的「设置」可调整偏好。Alt+F 等访问菜单，方向键切换菜单或选择可用项，Enter 执行，Esc 关闭。

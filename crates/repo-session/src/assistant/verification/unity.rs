@@ -22,7 +22,7 @@ fn references(text: &str) -> Result<BTreeSet<String>> {
             owner = m[1].parse::<i64>()?;
             ensure!(
                 owner != 0 && ids.insert(owner),
-                "重复的 Unity 对象编号 {owner}"
+                i18n::fmt!(duplicate_unity_object_id, owner)
             );
         }
         let field = line.trim_start();
@@ -35,38 +35,41 @@ fn references(text: &str) -> Result<BTreeSet<String>> {
                 guids.insert(g[1].to_owned());
                 continue;
             }
-            ensure!(!m[2].contains("guid:"), "Unity 引用标识无效");
+            ensure!(!m[2].contains("guid:"), i18n::ui().invalid_unity_reference);
             if in_children {
-                ensure!(children.insert((owner, target)), "重复的子对象 {target}")
+                ensure!(
+                    children.insert((owner, target)),
+                    i18n::fmt!(duplicate_child, target)
+                )
             }
             if field.starts_with("m_Father:") {
                 parents.insert(owner, target);
             }
         }
     }
-    ensure!(!ids.is_empty(), "无法识别 Unity 场景对象");
+    ensure!(!ids.is_empty(), i18n::ui().unknown_unity_scene_object);
     for m in link.captures_iter(text) {
         let id = m[1].parse::<i64>()?;
         ensure!(
             id == 0 || m[2].contains("guid:") || ids.contains(&id),
-            "无法解析 Unity fileID {id}"
+            i18n::fmt!(cannot_parse_unity_file_id, id)
         );
     }
     for (&id, &parent) in &parents {
         ensure!(
             parent == 0 || children.contains(&(parent, id)),
-            "父子关系不一致 {id}"
+            i18n::fmt!(parent_child_mismatch, id)
         );
         let mut walk = id;
         let mut seen = BTreeSet::new();
         while let Some(&next) = parents.get(&walk) {
-            ensure!(seen.insert(walk), "父子关系循环 {walk}");
+            ensure!(seen.insert(walk), i18n::fmt!(parent_child_cycle, walk));
             walk = next;
         }
     }
     ensure!(
         children.iter().all(|(p, v)| parents.get(v) == Some(p)),
-        "子对象缺少对应的父引用"
+        i18n::ui().missing_parent_reference_for_child
     );
     Ok(guids)
 }
@@ -80,13 +83,13 @@ pub(super) fn check(
 ) -> Result<()> {
     let name = &w.name;
     if name.to_ascii_lowercase().ends_with(".meta") {
-        let id = guid(&w.new).context("资源标识无效")?;
+        let id = guid(&w.new).context(i18n::ui().invalid_asset_id)?;
         ensure!(
             input.objects.iter().all(|v| guid(v) == Some(id)),
-            "资源标识冲突，请核对 {name}"
+            i18n::fmt!(asset_id_conflict_check, name)
         );
         let asset = safe_path(repo.path(), &name[..name.len() - 5])?;
-        ensure!(asset.exists(), "资源与 .meta 未配对");
+        ensure!(asset.exists(), i18n::ui().mismatched_asset_and_meta);
         return Ok(());
     }
     let exe = tool
@@ -94,7 +97,7 @@ pub(super) fn check(
             v.file_stem()
                 .is_some_and(|s| s.eq_ignore_ascii_case("UnityYAMLMerge"))
         })
-        .context("场景和 Prefab 需要单独授权 UnityYAMLMerge")?;
+        .context(i18n::ui().unity_merge_required)?;
     let dir = tempfile::tempdir()?;
     for (label, src) in ["base", "local", "remote"].iter().zip(&input.objects) {
         fs::write(dir.path().join(label), src)?;
@@ -109,7 +112,7 @@ pub(super) fn check(
     let actual = fs::read_to_string(dir.path().join("merged"))?;
     ensure!(
         actual.replace("\r\n", "\n") == w.new.replace("\r\n", "\n"),
-        "AI 和 Unity 合并结果不一致，请核对 {name}"
+        i18n::fmt!(ai_and_unity_results_disagree_review, name)
     );
     for id in references(&w.new)? {
         let paths = repo.git.query(
@@ -137,7 +140,7 @@ pub(super) fn check(
                         .is_some_and(|s| guid(&s) == Some(&id))
             })
             .count();
-        ensure!(hits == 1, "无法唯一确认引用 {id}");
+        ensure!(hits == 1, i18n::fmt!(cannot_uniquely_resolve_reference, id));
     }
     Ok(())
 }

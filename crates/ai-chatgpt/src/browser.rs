@@ -15,8 +15,8 @@ pub(super) struct Listener {
 }
 impl Listener {
     pub fn new() -> Result<Self> {
-        let socket =
-            TcpListener::bind(("127.0.0.1", 0)).context("无法启动本机 ChatGPT 登录回调")?;
+        let socket = TcpListener::bind(("127.0.0.1", 0))
+            .context(i18n::ui().cannot_start_local_chatgpt_callback)?;
         socket.set_nonblocking(true)?;
         Ok(Self {
             redirect: format!("http://{}{PATH}", socket.local_addr()?),
@@ -30,7 +30,7 @@ impl Listener {
         stop: &Stop<'_>,
     ) -> Result<(String, String)> {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(240) {
+        while start.elapsed() < crate::config::SIGN_IN_TIMEOUT {
             check(stop)?;
             let (mut stream, _) = match self.socket.accept() {
                 Ok(v) => v,
@@ -38,19 +38,19 @@ impl Listener {
                     std::thread::sleep(Duration::from_millis(65));
                     continue;
                 }
-                Err(_) => bail!("无法接收 ChatGPT 登录回调"),
+                Err(_) => bail!(i18n::ui().cannot_receive_chatgpt_callback),
             };
             let Some(url) = request(&mut stream, &self.redirect) else {
                 continue;
             };
             let result = parse(&url, state, existing);
             let (status, text) = match &result {
-                None => ("400 Bad Request", "此请求无效，请返回 GitFlux。"),
-                Some(Err(_)) => ("400 Bad Request", "授权未完成，请返回 GitFlux。"),
-                Some(Ok(_)) => (
-                    "200 OK",
-                    "GitFlux 已收到授权信息。请关闭此页面，返回应用查看登录结果。",
+                None => (
+                    "400 Bad Request",
+                    i18n::ui().invalid_request_return_to_gitflux,
                 ),
+                Some(Err(_)) => ("400 Bad Request", i18n::ui().authorization_incomplete),
+                Some(Ok(_)) => ("200 OK", i18n::ui().authorization_received),
             };
             let _ = write!(
                 stream,
@@ -61,17 +61,17 @@ impl Listener {
                 return out;
             }
         }
-        bail!("ChatGPT 登录已超时，请重新登录")
+        bail!(i18n::ui().chatgpt_sign_in_timed_out_sign)
     }
 }
 
 fn request(stream: &mut TcpStream, redirect: &str) -> Option<Url> {
     stream.set_nonblocking(false).ok()?;
     stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
+        .set_read_timeout(Some(crate::config::CALLBACK_TIMEOUT))
         .ok()?;
     stream
-        .set_write_timeout(Some(Duration::from_millis(500)))
+        .set_write_timeout(Some(crate::config::CALLBACK_TIMEOUT))
         .ok()?;
     let mut buf = [0; 16384];
     let mut n = 0;
@@ -111,22 +111,25 @@ fn parse(url: &Url, state: &str, existing: Option<&str>) -> Option<Result<(Strin
         return None;
     }
     Some((|| {
-        ensure!(!fields.contains_key("error"), "ChatGPT 授权已取消或被拒绝");
+        ensure!(
+            !fields.contains_key("error"),
+            i18n::ui().chatgpt_authorization_canceled_or_denied
+        );
         let id = fields
             .get("client_id")
             .map(|s| s.as_ref())
             .or(existing)
-            .context("未收到注册标识")?;
+            .context(i18n::ui().missing_registration_id)?;
         ensure!(
             models::valid_id(id)
                 && id != "dynamic_agent_client"
                 && existing.is_none_or(|s| id == s),
-            "ChatGPT 授权账号不匹配"
+            i18n::ui().chatgpt_account_mismatch
         );
         let code = fields
             .get("code")
             .filter(|s| !s.is_empty())
-            .context("未收到授权码")?;
+            .context(i18n::ui().missing_authorization_code)?;
         Ok((id.into(), code.to_string()))
     })())
 }

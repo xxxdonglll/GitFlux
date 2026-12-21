@@ -1,6 +1,7 @@
 //! Types shared by the engine and feature modules. No window handles or git-library types.
 use std::{path::PathBuf, sync::Arc};
 mod ignore;
+pub mod limits;
 pub use ignore::IgnoreRule;
 mod operations;
 mod sync;

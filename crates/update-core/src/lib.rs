@@ -39,10 +39,10 @@ pub fn unhex(s: &str) -> Result<Vec<u8>> {
         .collect()
 }
 pub fn stable(v: &str) -> Result<Version> {
-    let version = Version::parse(v).context("版本号无效")?;
+    let version = Version::parse(v).context(i18n::ui().invalid_version)?;
     ensure!(
         version.pre.is_empty() && version.build.is_empty() && version.to_string() == v,
-        "仅允许稳定版"
+        i18n::ui().stable_releases_only
     );
     Ok(version)
 }
@@ -59,7 +59,7 @@ pub fn hash(mut source: impl Read) -> Result<String> {
     Ok(hex(h.finish().as_ref()))
 }
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut f = tempfile::NamedTempFile::new_in(path.parent().context("无效目录")?)?;
+    let mut f = tempfile::NamedTempFile::new_in(path.parent().context(i18n::ui().invalid_folder)?)?;
     f.write_all(bytes)?;
     f.as_file_mut().sync_all()?;
     f.persist(path)?;
@@ -68,11 +68,11 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 pub fn signed<T: serde::de::DeserializeOwned>(bytes: &[u8], sig: &[u8]) -> Result<T> {
     ensure!(
         bytes.len() <= 32768 && sig.len() == 64,
-        "更新签名或清单长度异常"
+        i18n::ui().invalid_signature_or_manifest_length
     );
     signature::UnparsedPublicKey::new(&signature::ED25519, unhex(PUBLIC)?)
         .verify(bytes, sig)
-        .map_err(|_| anyhow::anyhow!("更新签名无效，已停止安装"))?;
+        .map_err(|_| anyhow::anyhow!(i18n::ui().invalid_signature))?;
     Ok(serde_json::from_slice(bytes)?)
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -99,7 +99,7 @@ impl Release {
                 && self.sha256.len() == 64
                 && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
                 && self.notes.len() <= 4096,
-            "更新清单与 Windows x64 稳定版不符"
+            i18n::ui().manifest_does_not_match_stable_windows_x64
         );
         Ok(())
     }
@@ -114,7 +114,7 @@ impl Release {
         f.rewind()?;
         ensure!(
             self.length == f.metadata()?.len() && self.sha256 == hash(&mut *f)?,
-            "下载文件大小或 SHA-256 校验失败"
+            i18n::ui().download_size_or_sha_256_mismatch
         );
         f.rewind()?;
         Ok(())
@@ -132,12 +132,15 @@ pub fn verify_dir(dir: &Path, version: &str) -> Result<()> {
         &std::fs::read(dir.join("receipt.json"))?,
         &std::fs::read(dir.join("receipt.sig"))?,
     )?;
-    ensure!(receipt.version == version, "安装记录与版本不符");
+    ensure!(
+        receipt.version == version,
+        i18n::ui().version_record_mismatch
+    );
     for (name, digest) in FILES.iter().zip(receipt.hashes) {
         let p = dir.join(name);
         ensure!(
             p.symlink_metadata()?.is_file() && hash(File::open(p)?)? == digest,
-            "程序文件校验失败 {name}"
+            i18n::fmt!(program_file_verification_failed, name)
         );
     }
     Ok(())
@@ -147,7 +150,10 @@ pub fn unpack(file: File, release: &Release, out: &Path) -> Result<()> {
     let mut f = file;
     release.check(&mut f)?;
     let mut zip = zip::ZipArchive::new(f)?;
-    ensure!(zip.len() == FILES.len() + 4, "压缩包结构不兼容");
+    ensure!(
+        zip.len() == FILES.len() + 4,
+        i18n::ui().unsupported_archive_layout
+    );
     let prefix = format!("versions/{}/", release.version);
     let dir = out.join(&prefix);
     std::fs::create_dir_all(&dir)?;
@@ -162,19 +168,19 @@ pub fn unpack(file: File, release: &Release, out: &Path) -> Result<()> {
         let size = entry.size();
         ensure!(
             entry.is_file() && !entry.is_symlink() && size <= remaining,
-            "安装文件超限"
+            i18n::ui().installation_files_exceed_limit
         );
         remaining -= size;
         let mut dest = File::create_new(out.join(&key))?;
         ensure!(
             std::io::copy(&mut entry.take(size + 1), &mut dest)? == size,
-            "解压失败"
+            i18n::ui().extraction_failed
         );
         dest.sync_all()?;
     }
     ensure!(
         std::fs::read_to_string(out.join("current"))?.trim() == release.version,
-        "入口与版本不一致"
+        i18n::ui().launcher_version_mismatch
     );
     verify_dir(&dir, &release.version)
 }

@@ -74,7 +74,7 @@ impl Job {
         step.store(0, Ordering::Relaxed);
         ensure!(
             unsafe { SetTimer(w.0, 1, 40, None) } != 0,
-            "无法启动进度计时器"
+            i18n::ui().cannot_start_progress_timer
         );
         match std::thread::Builder::new().spawn(move || run(&|i| step.store(i, Ordering::Relaxed)))
         {
@@ -96,22 +96,23 @@ impl Job {
             KillTimer(w.0, 1);
         }
         Some(
-            self.worker
-                .take()?
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("任务意外停止，请重试"))),
+            self.worker.take()?.join().unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(i18n::ui().task_stopped_unexpectedly_retry))
+            }),
         )
     }
 }
 
-const PROGRESS: [(usize, &str); 6] = [
-    (4, "正在检查安装位置…"),
-    (15, "正在读取安装包…"),
-    (30, "正在校验并解压程序文件…"),
-    (65, "正在安装程序文件…"),
-    (82, "正在验证安装结果…"),
-    (95, "正在设置快捷方式和卸载信息…"),
-];
+fn progress_steps() -> [(usize, &'static str); 6] {
+    [
+        (4, i18n::ui().checking_destination),
+        (15, i18n::ui().reading_package),
+        (30, i18n::ui().verifying_and_extracting_files),
+        (65, i18n::ui().installing_files),
+        (82, i18n::ui().verifying_installation),
+        (95, i18n::ui().creating_shortcuts),
+    ]
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -170,9 +171,9 @@ impl Dialog {
         }
     }
     fn progress(self, step: usize) {
-        let (value, label) = PROGRESS[step];
+        let (value, label) = progress_steps()[step];
         self.text(INFO, label);
-        self.text(DETAIL, &format!("已完成 {value}%    ·    请等待安装完成。"));
+        self.text(DETAIL, &i18n::fmt!(complete_please_wait, value));
         unsafe {
             SendMessageW(self.item(BAR), PBM_SETPOS, value, 0);
         }
@@ -202,14 +203,32 @@ impl<T: Flow> Modal<T> {
                 self.title_font = CreateFontIndirectW(&lf);
                 SendMessageW(w.item(TITLE), WM_SETFONT, self.title_font as usize, 1);
             }
-            let caption: Vec<_> = T::CAPTION.encode_utf16().chain([0]).collect();
+            let caption: Vec<_> = i18n::localize(T::CAPTION)
+                .encode_utf16()
+                .chain([0])
+                .collect();
             SetWindowTextW(w.0, caption.as_ptr());
+        }
+        let text = i18n::ui();
+        for (control, label) in [
+            (BROWSE, text.setup_browse),
+            (DESKTOP, text.setup_desktop),
+            (MENU, text.setup_menu),
+            (LAUNCH, text.setup_launch),
+            (REPLACE, text.setup_replace),
+            (REPAIR, text.setup_repair),
+            (PURGE, text.setup_purge),
+            (BACK, text.setup_back),
+            (IDOK, text.wizard_next),
+            (IDCANCEL, text.cancel),
+        ] {
+            w.text(control, label);
         }
         self.flow.init(w);
     }
 }
 impl Flow for Wizard {
-    const CAPTION: &'static str = "GitFlux 安装向导";
+    const CAPTION: &'static str = i18n::id::GITFLUX_SETUP;
     fn init(&mut self, w: Dialog) {
         w.show(PURGE, false);
         unsafe {
@@ -233,30 +252,33 @@ impl Flow for Wizard {
         let action = self.options.action();
         let (title, sub) = match page {
             Location if previous.is_some() => (
-                "管理现有安装",
-                "沿用原安装目录。请先关闭正在运行的 GitFlux。",
+                i18n::ui().manage_installation,
+                i18n::ui().existing_setup_hint,
             ),
             Location => (
-                "选择安装位置",
-                "GitFlux  ·  Windows x64  ·  仅为当前用户安装",
+                i18n::ui().choose_installation_folder,
+                i18n::ui().gitflux_windows_x64_current_user_only,
             ),
-            Review => ("确认安装选项", "请核对安装位置并选择要创建的快捷方式。"),
-            Installing => ("正在安装 GitFlux", "请稍候，完成后将自动进入下一步。"),
-            Done => ("安装完成", "GitFlux 已可使用。"),
+            Review => (i18n::ui().review_options, i18n::ui().review_setup_hint),
+            Installing => (i18n::ui().installing_gitflux, i18n::ui().setup_wait),
+            Done => (
+                i18n::ui().installation_complete,
+                i18n::ui().gitflux_is_ready,
+            ),
         };
         w.text(TITLE, title);
         w.text(SUBTITLE, sub);
         w.text(
             NUMBER,
-            &format!("第 {} 步 / {}", page as usize + 1, Done as usize + 1),
+            &i18n::fmt!(step_of, page as usize + 1, Done as usize + 1),
         );
         w.text(
             IDOK,
             match page {
                 Review => action,
-                Done => "完成(&F)",
-                Installing => "安装中",
-                _ => "下一步(&N)",
+                Done => i18n::ui().finish,
+                Installing => i18n::ui().installing,
+                _ => i18n::ui().wizard_next,
             },
         );
         for id in PATH..=HINT {
@@ -282,48 +304,31 @@ impl Flow for Wizard {
         match page {
             Location => {
                 if let Some(p) = previous {
-                    w.text(
-                        INFO,
-                        &format!("已安装 GitFlux {}。如需更换位置，请先卸载。", p.version),
-                    );
+                    w.text(INFO, &i18n::fmt!(installed_version_hint, p.version));
                     if same {
-                        w.text(
-                            HINT,
-                            "覆盖安装会替换同版本的程序文件。修复仅还原缺失或损坏的文件。",
-                        );
+                        w.text(HINT, i18n::ui().replace_or_repair_hint);
                     } else if stable(&p.version).ok() > stable(VERSION).ok() {
-                        w.text(
-                            DETAIL,
-                            "当前安装的版本较高。请退出向导，使用相同或更高版本的安装包。",
-                        );
+                        w.text(DETAIL, i18n::ui().a_newer_version_is_installed_close_setup);
                     } else {
-                        w.text(
-                            DETAIL,
-                            &format!("将升级到 {VERSION}。仓库和个人设置会保留。"),
-                        );
+                        w.text(DETAIL, &i18n::fmt!(upgrade_description, VERSION));
                     }
                 } else {
-                    w.text(INFO, "安装到以下文件夹，可直接编辑路径或点击「浏览」。");
+                    w.text(INFO, i18n::ui().edit_the_path_or_click_browse);
                     let need = paths::required_mb(self.package.release.length);
-                    w.text(DETAIL, &format!(
-                        "请为 GitFlux 预留至少 {need} MB 空间。\r\n请选择当前用户可写的新文件夹或空目录。"
-                    ));
+                    w.text(DETAIL, &i18n::fmt!(allow_at_least_mb_for_gitflux, need));
                 }
             }
             Review => {
                 w.text(
                     INFO,
-                    &format!(
-                        "即将{action} GitFlux {VERSION}    ·    可用空间 {:.1} GB",
-                        self.free as f64 / 1024.0
-                    ),
+                    &i18n::fmt!(gitflux_gb_free, action, VERSION, self.free as f64 / 1024.0),
                 );
                 w.text(REVIEW_PATH, &self.options.dir.to_string_lossy());
             }
             Installing => w.progress(0),
             Done => w.text(
                 INFO,
-                &format!("GitFlux {VERSION} 已成功{action}。点击「完成」退出向导。"),
+                &i18n::fmt!(gitflux_complete_click_finish_to_exit, VERSION, action),
             ),
         }
         if page != Installing {
@@ -451,7 +456,10 @@ unsafe extern "system" fn callback<T: Flow>(hwnd: HWND, msg: u32, wp: usize, lp:
         };
         if let Err(e) = result {
             let text: Vec<_> = format!("{e:#}").encode_utf16().chain([0]).collect();
-            let caption: Vec<_> = T::CAPTION.encode_utf16().chain([0]).collect();
+            let caption: Vec<_> = i18n::localize(T::CAPTION)
+                .encode_utf16()
+                .chain([0])
+                .collect();
             MessageBoxW(
                 hwnd,
                 text.as_ptr(),
@@ -493,7 +501,7 @@ fn show<T: Flow>(flow: T) -> Result<()> {
         );
         if result == -1 {
             return Err(std::io::Error::last_os_error())
-                .with_context(|| format!("无法打开{}", T::CAPTION));
+                .with_context(|| i18n::fmt!(cannot_open, i18n::localize(T::CAPTION)));
         }
         let font = wizard.into_inner().title_font;
         if !font.is_null() {

@@ -13,7 +13,7 @@ pub use packed_page::packed_first_page;
 pub fn details(g: &Git, id: &str, c: &Cancel) -> Result<Details> {
     ensure!(
         id.len() >= 7 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-        "无效提交"
+        i18n::ui().invalid_commit
     );
     let data = g.query(
         &[
@@ -36,10 +36,11 @@ pub fn details(g: &Git, id: &str, c: &Cancel) -> Result<Details> {
     )?;
     let mut chunks = data.split(|b| *b == 0);
     let committer =
-        String::from_utf8_lossy(chunks.next().context("提交中缺少提交者")?).into_owned();
-    let message = String::from_utf8_lossy(chunks.next().context("提交中缺少说明")?)
-        .trim_end()
-        .to_string();
+        String::from_utf8_lossy(chunks.next().context(i18n::ui().committer_missing)?).into_owned();
+    let message =
+        String::from_utf8_lossy(chunks.next().context(i18n::ui().commit_message_missing)?)
+            .trim_end()
+            .to_string();
     changes(message, committer, chunks)
 }
 
@@ -48,7 +49,7 @@ pub fn compare(g: &Git, base: &str, head: &str, c: &Cancel) -> Result<Details> {
         [base, head]
             .into_iter()
             .all(|id| matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())),
-        "无效的提交编号"
+        i18n::ui().invalid_commit_id
     );
     let data = g.query(
         &[
@@ -67,7 +68,7 @@ pub fn compare(g: &Git, base: &str, head: &str, c: &Cancel) -> Result<Details> {
         32 * MB,
     )?;
     changes(
-        format!("比较提交    {} → {}", &base[..8], &head[..8]),
+        i18n::fmt!(compare_commits, &base[..8], &head[..8]),
         String::new(),
         data.split(|b| *b == 0),
     )
@@ -83,10 +84,10 @@ fn changes<'a>(
             .trim()
             .chars()
             .next()
-            .context("缺少文件状态")?;
+            .context(i18n::ui().missing_file_status)?;
         let mut name = || -> Result<String> {
-            let path = chunks.next().context("提交中缺少文件路径")?;
-            ensure!(!path.is_empty(), "文件路径为空");
+            let path = chunks.next().context(i18n::ui().commit_missing_file_path)?;
+            ensure!(!path.is_empty(), i18n::ui().empty_file_path);
             Ok(std::str::from_utf8(path)?.to_owned())
         };
         let old_path = if matches!(code, 'R' | 'C') {
@@ -132,8 +133,8 @@ pub fn refs(g: &Git, c: &Cancel) -> Result<Refs> {
     let mut stash = false;
     for row in std::str::from_utf8(&bytes)?.lines() {
         let mut fields = row.splitn(4, '\0');
-        let name = fields.next().context("无效引用")?;
-        let target = fields.next().context("引用缺少目标")?;
+        let name = fields.next().context(i18n::ui().invalid_reference)?;
+        let target = fields.next().context(i18n::ui().missing_ref_target)?;
         let upstream = fields.next().unwrap_or_default();
         let location = fields.next().unwrap_or_default();
         stash |= name == "refs/stash";
@@ -170,13 +171,19 @@ pub fn refs(g: &Git, c: &Cancel) -> Result<Refs> {
         let list = g.query(&["stash", "list", "--format=%H%x00%P%x00%gs"], c, 8 * MB)?;
         for (slot, line) in String::from_utf8_lossy(&list).lines().enumerate() {
             let mut fields = line.splitn(3, '\0');
-            let oid = fields.next().context("贮藏编号缺失")?.to_owned();
+            let oid = fields
+                .next()
+                .context(i18n::ui().missing_stash_id)?
+                .to_owned();
             ensure!(
                 matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
-                "贮藏编号无效"
+                i18n::ui().invalid_stash_id
             );
-            let parents = fields.next().context("贮藏父提交缺失")?;
-            let label = fields.next().context("贮藏说明缺失")?.to_owned();
+            let parents = fields.next().context(i18n::ui().missing_stash_parent)?;
+            let label = fields
+                .next()
+                .context(i18n::ui().missing_stash_message)?
+                .to_owned();
             refs.stashes.push(git_model::StashEntry {
                 slot,
                 oid,

@@ -10,7 +10,7 @@ fn valid_id(id: &str) -> bool {
 impl Git {
     /// Use all locally known remote branches, even if this branch has no upstream.
     pub fn unpublished(&self, head: &str, c: &Cancel) -> Result<bool> {
-        ensure!(valid_id(head), "无效的提交编号");
+        ensure!(valid_id(head), i18n::ui().invalid_commit_id);
         let found = self.run_with_env(
             &[
                 "for-each-ref",
@@ -39,7 +39,7 @@ impl Git {
         ] {
             ensure!(
                 !self.git_dir().join(marker).try_exists()?,
-                "请先结束当前 Git 操作"
+                i18n::ui().finish_the_current_git_operation_first
             );
         }
         Ok(())
@@ -52,7 +52,7 @@ impl Git {
         ensure!(
             self.query(&["ls-files", "--unmerged", "-z"], c, 64 * 1024 * 1024)?
                 .is_empty(),
-            "请先处理全部冲突"
+            i18n::ui().resolve_conflicts_before_undo
         );
         let current = self
             .query(
@@ -60,35 +60,38 @@ impl Git {
                 c,
                 65536,
             )
-            .context("请先检出本地分支")?;
+            .context(i18n::ui().check_out_a_local_branch_first)?;
         let reference = std::str::from_utf8(&current)?.trim_end();
         let branch = reference
             .strip_prefix("refs/heads/")
-            .context("请先检出本地分支")?;
+            .context(i18n::ui().check_out_a_local_branch_first)?;
         let oid = self
             .query(&["rev-parse", "--verify", reference], c, 256)
-            .context("当前分支没有提交")?;
+            .context(i18n::ui().branch_has_no_commits)?;
         let head = std::str::from_utf8(&oid)?.trim();
-        ensure!(valid_id(head), "无效的提交编号");
+        ensure!(valid_id(head), i18n::ui().invalid_commit_id);
 
         // Read physical parents, not a revision walk's apparent roots at a shallow boundary.
         let raw = self.run_with_env(
             &["cat-file", "commit", head],
             None,
             Some(c),
-            8 * 1024 * 1024,
+            crate::limits::COMMIT_BODY,
             &[("GIT_NO_REPLACE_OBJECTS", "1")],
         )?;
         let end = raw
             .windows(2)
             .position(|w| w == b"\n\n")
-            .context("提交记录不完整")?;
+            .context(i18n::ui().incomplete_commit_record)?;
         let mut parents = Vec::new();
         let mut encoded = false;
         for line in raw[..end].split(|&b| b == b'\n') {
             if let Some(parent) = line.strip_prefix(b"parent ") {
                 let id = std::str::from_utf8(parent)?;
-                ensure!(valid_id(id) && id.len() == head.len(), "无效的父提交");
+                ensure!(
+                    valid_id(id) && id.len() == head.len(),
+                    i18n::ui().invalid_parent_commit
+                );
                 parents.push(id.to_owned());
             }
             encoded |= line.starts_with(b"encoding ");
@@ -97,7 +100,7 @@ impl Git {
         if shallow.try_exists()? {
             ensure!(
                 !std::fs::read_to_string(shallow)?.lines().any(|s| s == head),
-                "无法撤销浅克隆边界的提交，请先获取完整历史"
+                i18n::ui().undo_shallow_boundary
             );
         }
         let message = if encoded {
@@ -112,16 +115,13 @@ impl Git {
                 ],
                 None,
                 Some(c),
-                8 * 1024 * 1024,
+                crate::limits::COMMIT_BODY,
                 &[("GIT_NO_REPLACE_OBJECTS", "1")],
             )?)?
         } else {
             std::str::from_utf8(&raw[end + 2..])?.to_owned()
         };
-        ensure!(
-            self.unpublished(head, c)?,
-            "该提交已在远程跟踪分支中，不能撤销"
-        );
+        ensure!(self.unpublished(head, c)?, i18n::ui().undo_published_commit);
         Ok(UndoPlan {
             branch: branch.to_owned(),
             head: head.to_owned(),
@@ -135,14 +135,17 @@ impl Git {
         let branch = format!("refs/heads/{}", plan.branch);
         ensure!(
             self.plan_undo(&Cancel::default())? == *plan,
-            "分支或提交已改变，请重新确认"
+            i18n::ui().undo_target_changed
         );
         let backup = format!("refs/gitflux/undo/{old}");
         let existing = self.text(&["for-each-ref", "--format=%(objectname) %(symref)", &backup])?;
         let verb = if existing.is_empty() {
             "create"
         } else {
-            ensure!(existing.trim_end() == old, "同名历史备份不一致，撤销已停止");
+            ensure!(
+                existing.trim_end() == old,
+                i18n::ui().conflicting_history_backup_undo_stopped
+            );
             "verify"
         };
         // Delete only the branch ref for an initial commit. HEAD stays symbolic,
@@ -156,17 +159,14 @@ impl Git {
             self.text(&["symbolic-ref", "--quiet", "--no-recurse", "HEAD"])?
                 .trim_end()
                 == branch,
-            "当前分支已改变，撤销已停止"
+            i18n::ui().branch_changed_undo_stopped
         );
         self.check_undo_operation()?;
         self.write(
             &["update-ref", "--no-deref", "-m", "GitFlux undo", "--stdin"],
             Some(txn.as_bytes()),
         )
-        .context("无法备份原提交或分支已变化，撤销已停止")?;
-        Ok(format!(
-            "已撤销 {}，可从「历史备份」恢复原提交。",
-            &old[..8]
-        ))
+        .context(i18n::ui().undo_backup_failed)?;
+        Ok(i18n::fmt!(undo_complete, &old[..8]))
     }
 }

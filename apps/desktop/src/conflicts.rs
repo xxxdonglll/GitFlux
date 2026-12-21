@@ -37,10 +37,11 @@ pub(super) fn compare(
 
 fn side_text(file: &git_model::Unmerged, i: usize, label: &str) -> String {
     match file.modes[i].as_str() {
-        "000000" => format!("{label}（删除）"),
-        "120000" => format!("{label}（符号链接）"),
-        "160000" => format!(
-            "{label}（子模块 {}）",
+        "000000" => i18n::fmt!(deleted, label),
+        "120000" => i18n::fmt!(symlink, label),
+        "160000" => i18n::fmt!(
+            submodule,
+            label,
             file.stages[i].chars().take(8).collect::<String>()
         ),
         _ => label.into(),
@@ -59,7 +60,7 @@ impl Desktop {
             .find(|x| x.path == path)
             .cloned()
         else {
-            self.fail("此文件已无冲突，请刷新列表");
+            self.fail(i18n::ui().conflict_already_resolved_refresh_the_list);
             return;
         };
         if matches!(action, "edit" | "merge-tool") {
@@ -86,7 +87,7 @@ impl Desktop {
         let (choice, description) = match action {
             "ours" => (Resolution::Ours, labels[0]),
             "theirs" => (Resolution::Theirs, labels[1]),
-            "mark" => (Resolution::Mark, "当前工作区内容"),
+            "mark" => (Resolution::Mark, i18n::ui().working_tree_content),
             _ => return,
         };
         let idx = if choice == Resolution::Ours { 1 } else { 2 };
@@ -97,26 +98,26 @@ impl Desktop {
         };
         let warning = if conflict.gitlink() {
             if choice == Resolution::Mark {
-                "只记录已检出子模块的当前 HEAD。请确认已在子模块内提交合并结果，未提交的改动不会写入父仓库。"
+                i18n::ui().submodule_head_warning
             } else if conflict.modes[idx] == "000000" {
-                "只从父仓库索引移除子模块引用，保留目录和本地改动。请另行核对 .gitmodules。"
+                i18n::ui().submodule_delete_warning
             } else {
-                "只记录所选子模块提交，保留子模块目录与本地改动。请在确认安全后自行同步子模块。"
+                i18n::ui().submodule_commit_warning
             }
         } else if choice == Resolution::Mark && conflict.symlink() {
-            "仅暂存实际符号链接或删除状态。在 Windows 上若链接显示为文本，请直接采用一侧。"
+            i18n::ui().symlink_stage_warning
         } else if choice == Resolution::Mark {
-            "请先保存编辑并确认已移除冲突标记。将按当前文件或删除状态暂存。"
+            i18n::ui().conflict_mark_warning
         } else if conflict.modes[idx] == "000000" {
-            "该侧已删除文件。将删除工作区的该文件并暂存删除。"
+            i18n::ui().conflict_delete_warning
         } else if conflict.modes[idx] == "120000" {
-            "用所选链接覆盖工作区条目并保留链接类型，不修改链接目标。禁用符号链接时，工作区显示为路径文本。"
+            i18n::ui().symlink_target_warning
         } else {
-            "将覆盖此文件尚未保存到索引的修改并标记为已解决。"
+            i18n::ui().overwrite_warning
         };
         self.ask(
-            "解决文件冲突",
-            format!("{path}\n采用{description}。\n\n{warning}"),
+            i18n::ui().resolve_file_conflict,
+            i18n::fmt!(use, path, description, warning),
             Op::Resolve {
                 conflict,
                 choice,
@@ -132,15 +133,15 @@ impl Desktop {
         };
         let paired = self.conflict_preview.as_ref().is_some_and(|v| v.visible);
         let hint = if paired {
-            "采用一侧会覆盖整个文件。可用外部合并保留双方修改。".into()
+            i18n::ui().choosing_a_side_overwrites_the_file_use.into()
         } else if file.gitlink() {
-            "子模块冲突 · 仅更新父仓库中的引用，保留子模块目录。".into()
+            i18n::ui().submodule_conflict_hint.into()
         } else if file.symlink() {
-            "符号链接冲突 · 采用一侧会保留链接类型。".into()
+            i18n::ui().symlink_conflict_hint.into()
         } else if !file.mergeable() {
-            "修改与删除冲突 · 请核对删除方，选择删除会移除工作区文件。".into()
+            i18n::ui().modify_delete_hint.into()
         } else {
-            format!("以{}为基准查看工作区，选用一侧会覆盖该文件。", labels[0])
+            i18n::fmt!(conflict_comparison_hint, labels[0])
         };
         let p = palette();
         let strip = col()
@@ -155,11 +156,17 @@ impl Desktop {
             .px(px(7.))
             .flex_wrap();
         for (key, title) in [
-            ("ours", format!("采用{}…", side_text(file, 1, labels[0]))),
-            ("theirs", format!("采用{}…", side_text(file, 2, labels[1]))),
-            ("edit", "外部编辑".to_owned()),
-            ("merge-tool", "外部合并…".to_owned()),
-            ("mark", "标记解决…".to_owned()),
+            (
+                "ours",
+                i18n::fmt!(use_detail, side_text(file, 1, labels[0])),
+            ),
+            (
+                "theirs",
+                i18n::fmt!(use_detail, side_text(file, 2, labels[1])),
+            ),
+            ("edit", i18n::ui().edit_externally.to_owned()),
+            ("merge-tool", i18n::ui().merge_externally.to_owned()),
+            ("mark", i18n::ui().mark_resolved.to_owned()),
         ] {
             if (key == "merge-tool" && !file.mergeable()) || (key == "edit" && !file.editable()) {
                 continue;
@@ -211,13 +218,16 @@ impl Desktop {
                                     .text_color(rgb(color)),
                             )
                             .child(
-                                button(key, "采用…", false)
+                                button(key, i18n::ui().use_label, false)
                                     .h(px(25.))
                                     .px(px(6.))
                                     .text_size(px(12.))
                                     .tooltip(move |w, cx| {
-                                        component::tooltip::Tooltip::new(format!("采用{label}"))
-                                            .build(w, cx)
+                                        component::tooltip::Tooltip::new(i18n::fmt!(
+                                            use_side_tooltip,
+                                            label
+                                        ))
+                                        .build(w, cx)
                                     })
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         s.conflict_action(&path, key, cx);
@@ -240,9 +250,9 @@ impl Desktop {
         let label = operation
             .map(refs::operation_name)
             .unwrap_or(if self.ai.pull.is_some() {
-                "恢复本地修改"
+                i18n::ui().restore_local_changes
             } else {
-                "文件冲突"
+                i18n::ui().file_conflict
             });
         let mut strip = row()
             .flex_shrink_0()
@@ -253,7 +263,7 @@ impl Desktop {
             .child(icon("git-merge", 16., palette().warning))
             .child(
                 ellipsis(if unresolved > 0 {
-                    format!("{label}{progress}   ·   {unresolved} 个冲突待解决")
+                    i18n::fmt!(unresolved, label, progress, unresolved)
                 } else {
                     format!("{label}{progress}")
                 })
@@ -263,20 +273,26 @@ impl Desktop {
             );
         if unresolved > 0 {
             strip = strip.child(
-                button("view-conflicts", "查看冲突", false).on_click(cx.listener(|s, _, w, cx| {
-                    s.browser.view.filter = workspace::Filter::Conflicted;
-                    s.browser.view.collapsed.clear();
-                    s.browser.view.needle.clear();
-                    s.browser.input.update(cx, |i, c| i.set_value("", w, c));
-                    s.change_view(cx)
-                })),
+                button("view-conflicts", i18n::ui().view_conflicts, false).on_click(cx.listener(
+                    |s, _, w, cx| {
+                        s.browser.view.filter = workspace::Filter::Conflicted;
+                        s.browser.view.collapsed.clear();
+                        s.browser.view.needle.clear();
+                        s.browser.input.update(cx, |i, c| i.set_value("", w, c));
+                        s.change_view(cx)
+                    },
+                )),
             );
         }
-        if self.ai.pull.is_some() {
-            strip = strip.child(self.ai_pull_buttons(cx));
+        if self.ai.pull.is_some() || unresolved > 0 {
+            strip = strip.child(self.ai_conflict_buttons(cx));
         }
         if let Some(op) = operation {
-            for (id, label) in [("abort", "中止"), ("skip", "跳过"), ("continue", "继续")] {
+            for (id, label) in [
+                ("abort", i18n::ui().abort),
+                ("skip", i18n::ui().skip),
+                ("continue", i18n::ui().continue_action),
+            ] {
                 if id == "skip" && op == "merge" {
                     continue;
                 }
@@ -292,21 +308,17 @@ impl Desktop {
             .flex_shrink_0()
             .bg(rgb(palette().warning_panel))
             .child(strip);
-        if self.ai.pull.is_some() && unresolved > 0 {
-            let provider = if self.prefs.ai.subscription().is_some() {
-                "ChatGPT"
-            } else {
-                "DeepSeek"
-            };
+        if unresolved > 0
+            && let Some(service) = self.ai_service(assistant::Purpose::Conflict)
+        {
+            let provider = service.label();
             banner = banner.child(
                 div()
                     .px(px(12.))
                     .pb(px(6.))
                     .text_size(px(12.))
                     .text_color(rgb(palette().muted))
-                    .child(format!(
-                        "AI 自动解决会向 {provider} 发送冲突全文和关联代码，可能包含未提交的修改。"
-                    )),
+                    .child(i18n::fmt!(conflict_privacy, provider)),
             );
         }
         banner

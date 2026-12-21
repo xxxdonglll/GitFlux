@@ -38,10 +38,10 @@ pub struct Module {
 impl Registry {
     pub fn register_panel(&mut self, module: Module, create: PanelFactory) -> Result<(), String> {
         let [cmd] = module.commands else {
-            return Err("只读面板需要一个入口命令".to_owned());
+            return Err(i18n::ui().read_only_panels_require_one_command.to_owned());
         };
         if module.panels != [cmd.id] {
-            return Err("面板与入口命令标识必须相同".to_owned());
+            return Err(i18n::ui().panel_and_command_ids_must_match.to_owned());
         }
         self.register(module)?;
         self.factories.insert(cmd.id, create);
@@ -56,16 +56,16 @@ impl Registry {
         let mut panels = self.panels.clone();
         for &panel in module.panels {
             if panels.contains(&panel) {
-                return Err(format!("面板重复 {panel}"));
+                return Err(i18n::fmt!(duplicate_panel, panel));
             }
             panels.push(panel);
         }
         for (i, c) in module.commands.iter().enumerate() {
             if ids.insert(c.id, self.commands.len() + i).is_some() {
-                return Err(format!("命令重复 {}", c.id));
+                return Err(i18n::fmt!(duplicate_command, c.id));
             }
             if !c.shortcut.is_empty() && keys.insert(c.shortcut, c.id).is_some() {
-                return Err(format!("快捷键重复 {}", c.shortcut));
+                return Err(i18n::fmt!(duplicate_shortcut, c.shortcut));
             }
         }
         self.indices = ids;

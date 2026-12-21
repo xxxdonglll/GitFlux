@@ -20,8 +20,6 @@ const ISSUER: &str = "https://auth.openai.com";
 const TOKEN: &str = "https://auth.openai.com/api/accounts/oauth/token";
 const AUTHORIZE: &str = "https://auth.openai.com/api/accounts/authorize";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-const INVALID_ID: &str = "ChatGPT 身份验证失败，请重新授权";
-const TOKEN_ERROR: &str = "未获得有效的 ChatGPT 凭据，请重新授权";
 
 #[derive(Serialize, Deserialize, Default)]
 struct Store {
@@ -64,28 +62,34 @@ impl Credentials {
         let text = |k: &str| v[k].as_str().filter(|s| !s.is_empty());
         ensure!(
             text("token_type").is_some_and(|s| s.eq_ignore_ascii_case("bearer")),
-            "{TOKEN_ERROR}"
+            i18n::ui().chatgpt_credentials_missing
         );
         let ttl = v["expires_in"]
             .as_u64()
             .filter(|t| *t > 0)
-            .context(TOKEN_ERROR)?;
+            .context(i18n::ui().chatgpt_credentials_missing)?;
         Ok(Self {
             session: match prior {
                 Some(old) => old.session.clone(),
                 None => random()?,
             },
-            access: text("access_token").context(TOKEN_ERROR)?.into(),
-            refresh: text("refresh_token").context(TOKEN_ERROR)?.into(),
+            access: text("access_token")
+                .context(i18n::ui().chatgpt_credentials_missing)?
+                .into(),
+            refresh: text("refresh_token")
+                .context(i18n::ui().chatgpt_credentials_missing)?
+                .into(),
             identity: text("id_token")
                 .or_else(|| prior.map(|c| c.identity.as_str()))
-                .context(TOKEN_ERROR)?
+                .context(i18n::ui().chatgpt_credentials_missing)?
                 .into(),
             scope: text("scope")
                 .or_else(|| prior.map(|c| c.scope.as_str()))
                 .unwrap_or_default()
                 .into(),
-            expires: now()?.checked_add(ttl).context(TOKEN_ERROR)?,
+            expires: now()?
+                .checked_add(ttl)
+                .context(i18n::ui().chatgpt_credentials_missing)?,
             earliest: v["earliest_refresh_at"].as_u64().unwrap_or_default(),
         })
     }
@@ -118,7 +122,7 @@ fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
     SystemRandom::new()
         .fill(&mut bytes)
-        .map_err(|_| anyhow::anyhow!("无法生成登录随机数"))?;
+        .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_generate_login_nonce))?;
     Ok(bytes)
 }
 fn random() -> Result<String> {
@@ -144,7 +148,7 @@ impl Store {
         let data = match vault.read()? {
             None => Self::default(),
             Some(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|_| anyhow::anyhow!("ChatGPT 凭据格式异常"))?,
+                .map_err(|_| anyhow::anyhow!(i18n::ui().invalid_chatgpt_credentials))?,
         };
         Ok((vault, data))
     }
@@ -152,11 +156,14 @@ impl Store {
         vault.write(&Zeroizing::new(serde_json::to_vec(self)?))
     }
     fn account(&self, id: &str) -> Result<&Registration> {
-        self.accounts.iter().find(|a| a.id == id).context(LOGIN)
+        self.accounts
+            .iter()
+            .find(|a| a.id == id)
+            .context(i18n::ui().sign_in_again_under_settings_ai)
     }
 }
 pub fn accounts(stop: &Stop<'_>) -> Result<Vec<Account>> {
-    let dir = platform::user_data_dir().context(LOGIN)?;
+    let dir = platform::user_data_dir().context(i18n::ui().sign_in_again_under_settings_ai)?;
     if !dir.join(platform::subscription::FILE).try_exists()? {
         return Ok(vec![]);
     }
@@ -165,29 +172,40 @@ pub fn accounts(stop: &Stop<'_>) -> Result<Vec<Account>> {
 }
 pub(super) fn session(dir: &Path, id: &str, stop: &Stop<'_>) -> Result<String> {
     let (_, data) = Store::open(dir, stop)?;
-    let c = data.account(id)?.credentials.as_ref().context(LOGIN)?;
-    ensure!(c.enabled(), "{NO_PLAN}");
+    let c = data
+        .account(id)?
+        .credentials
+        .as_ref()
+        .context(i18n::ui().sign_in_again_under_settings_ai)?;
+    ensure!(c.enabled(), i18n::ui().plan_access_missing);
     Ok(c.session.clone())
 }
 
 fn decode(s: &str) -> Result<Vec<u8>> {
-    B64.decode(s).map_err(|_| anyhow::anyhow!(INVALID_ID))
+    B64.decode(s)
+        .map_err(|_| anyhow::anyhow!(i18n::ui().chatgpt_auth_failed))
 }
 fn decode_json(s: &str) -> Result<Value> {
-    serde_json::from_slice(&decode(s)?).map_err(|_| anyhow::anyhow!(INVALID_ID))
+    serde_json::from_slice(&decode(s)?).map_err(|_| anyhow::anyhow!(i18n::ui().chatgpt_auth_failed))
 }
 fn identity(jwt: &str, keys: &Value, client: &str, nonce: &str) -> Result<(String, String)> {
-    let (signed, sig) = jwt.rsplit_once('.').context(INVALID_ID)?;
-    let (header, claims) = signed.split_once('.').context(INVALID_ID)?;
+    let (signed, sig) = jwt
+        .rsplit_once('.')
+        .context(i18n::ui().chatgpt_auth_failed)?;
+    let (header, claims) = signed
+        .split_once('.')
+        .context(i18n::ui().chatgpt_auth_failed)?;
     let header = decode_json(header)?;
     ensure!(
         header["alg"] == "RS256" && header.get("crit").is_none(),
-        "{INVALID_ID}"
+        i18n::ui().chatgpt_auth_failed
     );
-    let kid = header["kid"].as_str().context(INVALID_ID)?;
+    let kid = header["kid"]
+        .as_str()
+        .context(i18n::ui().chatgpt_auth_failed)?;
     let key = keys["keys"]
         .as_array()
-        .context(INVALID_ID)?
+        .context(i18n::ui().chatgpt_auth_failed)?
         .iter()
         .find(|k| {
             k["kid"] == kid
@@ -195,17 +213,17 @@ fn identity(jwt: &str, keys: &Value, client: &str, nonce: &str) -> Result<(Strin
                 && k["alg"] == "RS256"
                 && (k["use"].is_null() || k["use"] == "sig")
         })
-        .context(INVALID_ID)?;
+        .context(i18n::ui().chatgpt_auth_failed)?;
     signature::RsaPublicKeyComponents {
-        n: decode(key["n"].as_str().context(INVALID_ID)?)?,
-        e: decode(key["e"].as_str().context(INVALID_ID)?)?,
+        n: decode(key["n"].as_str().context(i18n::ui().chatgpt_auth_failed)?)?,
+        e: decode(key["e"].as_str().context(i18n::ui().chatgpt_auth_failed)?)?,
     }
     .verify(
         &signature::RSA_PKCS1_2048_8192_SHA256,
         signed.as_bytes(),
         &decode(sig)?,
     )
-    .map_err(|_| anyhow::anyhow!(INVALID_ID))?;
+    .map_err(|_| anyhow::anyhow!(i18n::ui().chatgpt_auth_failed))?;
     validate_claims(&decode_json(claims)?, client, nonce, now()?)
 }
 fn validate_claims(v: &Value, client: &str, nonce: &str, now: u64) -> Result<(String, String)> {
@@ -222,12 +240,12 @@ fn validate_claims(v: &Value, client: &str, nonce: &str, now: u64) -> Result<(St
             && v["exp"].as_u64().is_some_and(|s| s > now)
             && v["nbf"].as_u64().is_none_or(|s| s <= now + 60)
             && v["iat"].as_u64().is_none_or(|s| s <= now + 60),
-        "{INVALID_ID}"
+        i18n::ui().chatgpt_auth_failed
     );
     let sub = v["sub"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .context(INVALID_ID)?;
+        .context(i18n::ui().chatgpt_auth_failed)?;
     let email = v["email"]
         .as_str()
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
@@ -240,7 +258,7 @@ pub fn login(
     open: impl FnOnce(String) -> Result<()>,
     stop: &Stop<'_>,
 ) -> Result<(Account, bool)> {
-    let dir = platform::user_data_dir().context(LOGIN)?;
+    let dir = platform::user_data_dir().context(i18n::ui().sign_in_again_under_settings_ai)?;
     login_in(dir, &Http::new()?, existing, open, stop)
 }
 fn login_in(
@@ -313,19 +331,22 @@ fn login_in(
     let credentials = Credentials::from_response(&raw, None)?;
     let (subject, email) = identity(&credentials.identity, &keys, &client, &nonce)?;
     let (vault, mut data) = Store::open(&dir, stop)?;
-    ensure!(data.host == host, "{LOGIN}");
+    ensure!(
+        data.host == host,
+        i18n::ui().sign_in_again_under_settings_ai
+    );
     let account = if let Some(id) = existing {
         let old = data
             .accounts
             .iter_mut()
             .find(|a| a.id == id)
-            .context(LOGIN)?;
+            .context(i18n::ui().sign_in_again_under_settings_ai)?;
         ensure!(
             old.client == client
                 && old.subject == subject
                 && old.credentials.as_ref().map(|c| &c.session)
                     == registration.as_ref().and_then(|v| v.1.as_ref()),
-            "{INVALID_ID}"
+            i18n::ui().chatgpt_auth_failed
         );
         old.email = email;
         old.credentials = Some(credentials);
@@ -333,7 +354,7 @@ fn login_in(
     } else {
         ensure!(
             !data.accounts.iter().any(|a| a.client == client),
-            "此账号已绑定，请选择已有账号重新授权"
+            i18n::ui().chatgpt_account_exists
         );
         data.accounts.push(Registration {
             client,
@@ -378,10 +399,16 @@ pub(super) fn access_token(
         .accounts
         .iter_mut()
         .find(|a| a.id == id)
-        .context(LOGIN)?;
-    let c = entry.credentials.as_ref().context(LOGIN)?;
-    ensure!(c.session == session, "{LOGIN}");
-    ensure!(c.enabled(), "{NO_PLAN}");
+        .context(i18n::ui().sign_in_again_under_settings_ai)?;
+    let c = entry
+        .credentials
+        .as_ref()
+        .context(i18n::ui().sign_in_again_under_settings_ai)?;
+    ensure!(
+        c.session == session,
+        i18n::ui().sign_in_again_under_settings_ai
+    );
+    ensure!(c.enabled(), i18n::ui().plan_access_missing);
     let t = now()?;
     if c.expires > t + 90 || (t < c.earliest && t < c.expires) {
         return Ok(c.access.clone());
@@ -408,21 +435,21 @@ pub(super) fn access_token(
         if revoked(&raw) {
             entry.credentials = None;
             data.save(&vault)?;
-            bail!(LOGIN)
+            bail!(i18n::ui().sign_in_again_under_settings_ai)
         }
-        bail!("ChatGPT 暂时无法续期，请稍后再试")
+        bail!(i18n::ui().chatgpt_renewal_failed_try_later)
     }
     let next = Credentials::from_response(&raw, Some(c))?;
     let token = next.access.clone();
     let enabled = next.enabled();
     entry.credentials = Some(next);
     data.save(&vault)?;
-    ensure!(enabled, "{NO_PLAN}");
+    ensure!(enabled, i18n::ui().plan_access_missing);
     Ok(token)
 }
 
 pub fn logout(id: &str, stop: &Stop<'_>) -> Result<bool> {
-    let dir = platform::user_data_dir().context(LOGIN)?;
+    let dir = platform::user_data_dir().context(i18n::ui().sign_in_again_under_settings_ai)?;
     logout_in(dir, Http::new().ok(), id, stop)
 }
 fn logout_in(dir: PathBuf, http: Option<Http>, id: &str, stop: &Stop<'_>) -> Result<bool> {
@@ -431,7 +458,7 @@ fn logout_in(dir: PathBuf, http: Option<Http>, id: &str, stop: &Stop<'_>) -> Res
         .accounts
         .iter_mut()
         .find(|a| a.id == id)
-        .context(LOGIN)?;
+        .context(i18n::ui().sign_in_again_under_settings_ai)?;
     let Some(c) = entry.credentials.take() else {
         return Ok(true);
     };

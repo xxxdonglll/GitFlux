@@ -7,7 +7,7 @@ impl Desktop {
             return;
         };
         self.busy = true;
-        self.info("正在核对当前版本与本地文件…");
+        self.info(i18n::ui().checking_version_and_local_files);
         self.workflow = None;
         engine::worker(
             cx,
@@ -25,12 +25,12 @@ impl Desktop {
                             &plan.examples(),
                         );
                         let confirm = !plan.dirty() && plan.pending() > 0;
-                        s.info("检查完成");
+                        s.info(i18n::ui().checks_complete);
                         s.form = Some(Form {
                             id: if confirm { "workflow" } else { "about" },
                             title: match kind {
-                                Workflow::Lfs => "拉取 Git LFS 对象",
-                                Workflow::Submodules => "递归更新子模块",
+                                Workflow::Lfs => i18n::ui().pull_git_lfs_objects,
+                                Workflow::Submodules => i18n::ui().update_submodules_recursively,
                             }
                             .into(),
                             prompt,

@@ -19,6 +19,7 @@ mod layout;
 mod monitor;
 mod navigation;
 mod options;
+mod refresh;
 mod sync;
 mod timings;
 mod undo;
@@ -68,6 +69,11 @@ struct Epoch {
 }
 enum FormAction {
     Git(Op),
+    Continue {
+        expected: Arc<Status>,
+        message: repo_session::PendingMessage,
+        editor: Entity<TextareaState>,
+    },
     Worktree(repo_session::WorktreePlan),
 }
 struct Form {
@@ -144,6 +150,8 @@ struct Desktop {
     epoch: Epoch,
     reading: bool,
     busy: bool,
+    updating_index: bool,
+    refreshing_diff: bool,
     sync: sync::SyncUi,
     note: String,
     error: bool,
@@ -159,6 +167,7 @@ struct Desktop {
     amend: Option<commit::Amend>,
     undo: undo::UndoState,
     ai: assistant::State,
+    bindings: assistant::Bindings,
     sidebar_scroll: UniformListScrollHandle,
     file_scroll: [UniformListScrollHandle; 3],
     splitter: Option<u8>,
@@ -175,7 +184,7 @@ fn repo_title(p: &Path) -> String {
 fn new_draft(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
     cx.new(|cx| {
         TextareaState::new(window, cx)
-            .placeholder("输入提交说明…")
+            .placeholder(i18n::ui().enter_commit_message)
             .rows(3)
     })
 }
@@ -190,10 +199,13 @@ fn registered_commands() -> Registry {
         workflows::module(),
         settings::module(),
     ] {
-        commands.register(m).expect("模块注册失败");
+        commands
+            .register(m)
+            .unwrap_or_else(|err| panic!("{} · {err}", i18n::ui().module_registration_failed));
     }
     #[cfg(feature = "diagnostics")]
-    stats::register(&mut commands).expect("测试模块注册失败");
+    stats::register(&mut commands)
+        .unwrap_or_else(|err| panic!("{} · {err}", i18n::ui().test_module_registration_failed));
 
     commands
 }
@@ -201,6 +213,7 @@ fn registered_commands() -> Registry {
 impl Desktop {
     fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = native::Preferences::load();
+        i18n::set_language(prefs.language);
         let appearance = appearance::Appearance::new(prefs.theme, window, cx);
         let commands = registered_commands();
         Self::install_keys(window, cx);
@@ -219,8 +232,9 @@ impl Desktop {
             })
             .detach()
         }
-        let query =
-            cx.new(|cx| InputState::new(window, cx).placeholder("输入关键词，按 Enter 搜索"));
+        let query = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(i18n::ui().enter_keywords_and_press_enter)
+        });
         cx.subscribe(&query, |this, input, e: &InputEvent, cx| {
             if input.read(cx).is_composing() || this.page != Page::Search || this.form.is_some() {
                 return;
@@ -234,14 +248,15 @@ impl Desktop {
         focus.focus(window, cx);
         let desired = layout::preferences(prefs.layout);
         let [sidebar, list_width, history_height] = desired;
-        let jump_input = cx.new(|cx| InputState::new(window, cx).placeholder("提交 ID"));
+        let jump_input = cx.new(|cx| InputState::new(window, cx).placeholder(i18n::ui().commit_id));
         cx.subscribe(&jump_input, |s, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
                 s.jump_to_input(cx);
             }
         })
         .detach();
-        let repo_filter = cx.new(|c| InputState::new(window, c).placeholder("搜索本地仓库"));
+        let repo_filter = cx
+            .new(|c| InputState::new(window, c).placeholder(i18n::ui().search_local_repositories));
         cx.subscribe(&repo_filter, |s, input, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) && !input.read(cx).is_composing() {
                 s.repo_query = input.read(cx).value().trim().to_lowercase();
@@ -330,8 +345,10 @@ impl Desktop {
             epoch: Epoch::default(),
             reading: false,
             busy: false,
+            updating_index: false,
+            refreshing_diff: false,
             sync: Default::default(),
-            note: "就绪".into(),
+            note: i18n::ui().ready.into(),
             error: false,
             log_token: Cancel::default(),
             status_token: Cancel::default(),
@@ -347,11 +364,13 @@ impl Desktop {
             amend: None,
             undo: Default::default(),
             ai: Default::default(),
+            bindings: Default::default(),
             splitter: None,
             sidebar: sidebar.clamp(145., 340.),
             list_width: list_width.clamp(228., 1000.),
             history_height: history_height.clamp(135., 1600.),
         };
+        desktop.refresh_bindings(cx);
         desktop.init_updates(window, cx);
         if let Some(path) = path {
             desktop.open(path, None, cx)
@@ -369,7 +388,7 @@ fn main() {
     {
         if let Err(e) = update_windows::setup::uninstall_current() {
             if !std::env::args_os().any(|arg| arg == "--silent") {
-                update_windows::setup::error(&format!("GitFlux 卸载失败\n\n{e:#}"));
+                update_windows::setup::error(&i18n::fmt!(gitflux_uninstall_failed, e));
             }
             std::process::exit(1);
         }
@@ -382,7 +401,7 @@ fn main() {
     let _profile = match update_windows::setup::profile_lease() {
         Ok(guard) => guard,
         Err(e) => {
-            update_windows::setup::error(&format!("无法打开 GitFlux\n\n{e:#}"));
+            update_windows::setup::error(&i18n::fmt!(cannot_open_gitflux, e));
             return;
         }
     };

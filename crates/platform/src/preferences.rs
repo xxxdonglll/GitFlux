@@ -33,7 +33,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             font: "Microsoft YaHei UI".into(),
-            size: 13,
+            size: crate::limits::DEFAULT_FONT_SIZE,
             split: false,
             files: false,
         }
@@ -41,12 +41,19 @@ impl Default for Display {
 }
 impl Display {
     pub fn validate(&self) -> Result<()> {
-        ensure!((11..=16).contains(&self.size), "字号范围为 11 到 16");
+        ensure!(
+            (crate::limits::MIN_FONT_SIZE..=crate::limits::MAX_FONT_SIZE).contains(&self.size),
+            i18n::fmt!(
+                font_range,
+                crate::limits::MIN_FONT_SIZE,
+                crate::limits::MAX_FONT_SIZE
+            )
+        );
         ensure!(
             !self.font.trim().is_empty()
-                && self.font.len() <= 128
+                && self.font.len() <= crate::limits::MAX_FONT_NAME_BYTES
                 && !self.font.chars().any(char::is_control),
-            "请填写有效的界面字体"
+            i18n::ui().enter_a_valid_ui_font
         );
         Ok(())
     }
@@ -82,7 +89,9 @@ impl Preferences {
             .auto
             .as_ref()
             .filter(|f| {
-                (1..=1440).contains(&f.minutes) && !f.remote.is_empty() && !f.endpoint.is_empty()
+                (1..=crate::limits::MAX_FETCH_MINUTES).contains(&f.minutes)
+                    && !f.remote.is_empty()
+                    && !f.endpoint.is_empty()
             })
     }
 }
@@ -110,12 +119,12 @@ impl Default for Tools {
 pub fn executable(p: &Path) -> Result<()> {
     ensure!(
         p.is_absolute() && p.is_file(),
-        "请选择已存在的可信程序完整路径"
+        i18n::ui().select_the_full_path_to_a_trusted
     );
     #[cfg(windows)]
     ensure!(
         p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")),
-        "请选择 .exe 程序"
+        i18n::ui().choose_an_exe_file
     );
     Ok(())
 }
@@ -126,13 +135,13 @@ pub fn work_file(root: &Path, relative: &str) -> Result<PathBuf> {
             && Path::new(relative)
                 .components()
                 .all(|x| matches!(x, Component::Normal(_))),
-        "路径不在工作区内"
+        i18n::ui().path_outside_working_tree
     );
     let path = root.join(relative);
     ensure!(
         path.symlink_metadata()?.is_file()
             && path.canonicalize()?.starts_with(root.canonicalize()?),
-        "请选择仓库内的普通文件"
+        i18n::ui().choose_a_regular_file_in_the_repository
     );
     Ok(path)
 }
@@ -141,7 +150,7 @@ pub fn work_file(root: &Path, relative: &str) -> Result<PathBuf> {
 fn arguments(template: &str, files: &[(&str, &Path)]) -> Result<Vec<OsString>> {
     ensure!(
         template.len() <= 1024 && !template.chars().any(char::is_control),
-        "工具参数过长或含控制字符"
+        i18n::ui().invalid_tool_arguments
     );
     let mut seen = vec![false; files.len()];
     let mut args = vec![];
@@ -151,25 +160,25 @@ fn arguments(template: &str, files: &[(&str, &Path)]) -> Result<Vec<OsString>> {
             let (prefix, key) = token.split_at(start);
             ensure!(
                 prefix.is_empty() || (prefix.ends_with('=') && !prefix.contains(['{', '}'])),
-                "占位符需单独使用或紧随等号"
+                i18n::ui().placeholder_position
             );
             let i = files
                 .iter()
                 .position(|(name, _)| *name == key)
-                .context("包含不支持的工具参数占位符")?;
+                .context(i18n::ui().unsupported_argument_placeholder)?;
             seen[i] = true;
             value.push(prefix);
             value.push(files[i].1);
         } else {
             ensure!(
                 !token.contains(['}', '"', '\'']),
-                "选项按空格分隔，文件路径无需引号"
+                i18n::ui().tool_argument_syntax
             );
             value.push(token)
         }
         args.push(value);
     }
-    ensure!(seen.iter().all(|v| *v), "工具参数必须包含全部文件占位符");
+    ensure!(seen.iter().all(|v| *v), i18n::ui().missing_placeholders);
     Ok(args)
 }
 impl Tools {
@@ -222,7 +231,7 @@ impl Tools {
         let mut child = tool_command(&self.editor)?
             .arg(work_file(root, relative)?)
             .spawn()
-            .context("无法启动外部编辑器")?;
+            .context(i18n::ui().cannot_start_external_editor)?;
         std::thread::spawn(move || {
             let _ = child.wait();
         });
@@ -232,22 +241,19 @@ impl Tools {
 fn tool_command(exe: &Path) -> Result<Command> {
     ensure!(
         !exe.as_os_str().is_empty(),
-        "请先在「工具 → 选项 → 外部工具」指定程序"
+        i18n::ui().set_a_program_in_tools_options_external
     );
     executable(exe)?;
     let mut command = Command::new(exe);
-    command.current_dir(exe.parent().context("无效程序目录")?);
+    command.current_dir(exe.parent().context(i18n::ui().invalid_program_directory)?);
     Ok(command)
 }
 fn launch(exe: &Path, template: &str, files: &[(&str, &Path)]) -> Result<()> {
     let status = tool_command(exe)?
         .args(arguments(template, files)?)
         .status()
-        .context("无法启动外部工具，请检查路径和参数")?;
-    ensure!(
-        status.success(),
-        "外部工具未正常完成（{status}），请检查文件和仓库状态"
-    );
+        .context(i18n::ui().tool_start_failed)?;
+    ensure!(status.success(), i18n::fmt!(tool_abnormal_exit, status));
     Ok(())
 }
 #[cfg(test)]

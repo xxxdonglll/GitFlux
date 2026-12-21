@@ -14,7 +14,10 @@ pub fn effort(v: &str) -> Option<&'static str> {
 }
 pub fn parse(v: &Value) -> Result<Access> {
     let mut models = Vec::new();
-    for item in v["models"].as_array().context(INVALID)? {
+    for item in v["models"]
+        .as_array()
+        .context(i18n::ui().invalid_chatgpt_response)?
+    {
         if item["visibility"] != "list" {
             continue;
         }
@@ -60,7 +63,7 @@ pub fn parse(v: &Value) -> Result<Access> {
             default_effort: default,
         });
     }
-    ensure!(!models.is_empty(), "当前 ChatGPT 账号没有可用的订阅模型");
+    ensure!(!models.is_empty(), i18n::ui().no_subscription_models);
     Ok(Access {
         models,
         remaining: None,

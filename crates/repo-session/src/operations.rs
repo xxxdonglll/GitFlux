@@ -10,11 +10,11 @@ impl Repository {
                 && s.conflicts == 0
                 && s.staged.is_empty()
                 && s.unstaged.is_empty(),
-            "请先完成当前操作，提交或贮藏已跟踪的改动"
+            i18n::ui().finish_the_operation_and_commit_or_stash
         );
         ensure!(
             s.head.is_some() && s.branch != "HEAD (detached)",
-            "请先检出有提交的本地分支"
+            i18n::ui().pull_requires_local_branch
         );
         Ok(s)
     }
@@ -33,12 +33,15 @@ impl Repository {
         let s = git_read::tracked_status(&self.git, c)?;
         ensure!(
             s.operation.is_none() && s.conflicts == 0,
-            "请先完成或中止当前操作并处理全部冲突"
+            i18n::ui().finish_or_abort_the_operation_and_resolve
         );
-        let head = s.head.as_deref().context("当前分支没有提交")?;
+        let head = s
+            .head
+            .as_deref()
+            .context(i18n::ui().branch_has_no_commits)?;
         ensure!(
             !s.upstream.is_empty() && s.ahead > 0 && s.behind == 0,
-            "没有可核实的未推送提交。请确认已设置上游、抓取远端，且分支仅领先上游"
+            i18n::ui().unverified_unpushed_range
         );
         self.git.local_history(&s.branch, head, c)
     }
@@ -65,20 +68,20 @@ impl Repository {
                         }
                         _ => true,
                     };
-                    ensure!(!blocked, "请先逐个检查冲突文件，并使用「标记解决」");
+                    ensure!(!blocked, i18n::ui().review_conflicts_first);
                 }
             }
             Action::Rebase(plan) => {
                 let s = self.clean_branch(&c)?;
                 ensure!(
                     s.branch == plan.branch && s.head.as_ref() == Some(&plan.head),
-                    "当前分支或提交已经改变，请重新预览"
+                    i18n::ui().branch_or_commit_changed_preview_again
                 );
             }
             Action::Rewrite { plan, .. } => {
                 ensure!(
                     self.local_history(&c)? == **plan,
-                    "分支或可改写范围已经变化，请重新预览"
+                    i18n::ui().rewrite_scope_changed
                 );
             }
             Action::Resolve {
@@ -90,17 +93,17 @@ impl Repository {
                 let s = git_read::tracked_status(&self.git, &c)?;
                 ensure!(
                     s.operation == *operation && s.head == *head && s.unmerged.contains(conflict),
-                    "冲突内容或当前操作已改变，请刷新后重新选择"
+                    i18n::ui().conflict_changed
                 );
             }
             Action::Continue(expected) | Action::Abort(expected) | Action::Skip(expected) => {
                 let s = git_read::tracked_status(&self.git, &c)?;
                 ensure!(
                     s.operation.as_ref() == Some(expected),
-                    "当前操作已改变，请刷新"
+                    i18n::ui().operation_changed_refresh
                 );
                 if matches!(op, Action::Continue(_)) {
-                    ensure!(s.conflicts == 0, "仍有未解决的冲突");
+                    ensure!(s.conflicts == 0, i18n::ui().unresolved_conflicts_remain);
                 }
             }
             _ => {}

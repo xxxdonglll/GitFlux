@@ -1,6 +1,8 @@
 use super::*;
 #[path = "context.rs"]
 mod context;
+#[path = "manual.rs"]
+mod manual;
 use ai_core::{ModelProvider, Request, Response, Stop};
 use std::sync::Mutex;
 struct Fake<F>(F);
@@ -300,8 +302,10 @@ fn two_phase_one_click_does_not_commit_dirty_content() {
     };
     assert!(f.repo.integrate(&d, Integration::Merge).is_err());
     let calls = Mutex::new(0);
-    let msg = solve(
-        &f,
+    let c = Cancel::default();
+    let report = f.repo.solve_conflicts(
+        &f.repo.status(&c).unwrap(),
+        f.repo.active_pull().as_deref(),
         &Fake(|data: &str| {
             let mut count = calls.lock().unwrap();
             *count += 1;
@@ -309,16 +313,21 @@ fn two_phase_one_click_does_not_commit_dirty_content() {
                 assert!(
                     !data.contains("speed") && data.contains("local") && data.contains("remote")
                 );
-                answer("combined")
+                serde_json::json!({"answers":[{"id":1,"text":"combined","reason":"整合远端改动"}]}).to_string()
             } else {
                 assert!(data.contains("speed and log"));
-                answer("combined speed and log")
+                serde_json::json!({"answers":[{"id":1,"text":"combined speed and log","reason":"恢复本地日志"}]}).to_string()
             }
         }),
-    )
-    .unwrap();
+        &c, |_| {}, &Default::default()
+    );
+    let msg = report.result.unwrap();
     assert_eq!(*calls.lock().unwrap(), 2);
     assert!(msg.contains("退回未暂存"));
+    let log = git(p, &["log", "-1", "--format=%B"]);
+    assert!(log.contains("整合远端改动") && !log.contains("恢复本地日志"));
+    assert_eq!(report.draft.len(), 1);
+    assert!(report.draft[0].contains("恢复本地日志"));
     assert_eq!(git(p, &["show", "HEAD:base"]), "combined");
     assert_eq!(git(p, &["show", ":base"]), "combined");
     assert_eq!(git(p, &["show", ":UI.cs"]), "fix");
@@ -378,14 +387,18 @@ fn two_rebase_rounds_and_cancellation() {
             *i += 1;
             if *i == 1 {
                 assert!(s.contains("first"));
-                answer("part one")
+                serde_json::json!({"answers":[{"id":1,"text":"part one","reason":"第一轮保留新接口"}]}).to_string()
             } else {
                 assert!(s.contains("second") && s.contains("part one"));
-                answer("done")
+                serde_json::json!({"answers":[{"id":1,"text":"done","reason":"第二轮合入校验"}]}).to_string()
             }
         }),
     )
     .unwrap();
+    let first = git(p, &["log", "-1", "--format=%B", "HEAD^"]);
+    let second = git(p, &["log", "-1", "--format=%B"]);
+    assert!(first.contains("第一轮保留新接口") && !first.contains("第二轮"));
+    assert!(second.contains("第二轮合入校验") && !second.contains("第一轮"));
     assert_eq!(*calls.lock().unwrap(), 2);
     assert_eq!(git(p, &["show", "HEAD:base"]), "done");
     assert_eq!(git(p, &["rev-parse", "HEAD~2"]), d.fetched());

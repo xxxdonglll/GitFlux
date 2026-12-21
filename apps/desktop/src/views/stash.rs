@@ -15,7 +15,7 @@ impl Desktop {
         self.files_selected = Default::default();
         let epoch = self.epoch.details;
         let token = engine::next(&mut self.details_token);
-        self.info("正在读取贮藏…");
+        self.info(i18n::ui().reading_stash);
         engine::worker(
             cx,
             move || repo.stash_details(&entry, &token),
@@ -26,7 +26,7 @@ impl Desktop {
                 match result {
                     Ok(details) => {
                         let first = details.files.first().cloned();
-                        s.info(format!("贮藏中有 {} 个文件", details.files.len()));
+                        s.info(i18n::fmt!(files_in_stash, details.files.len()));
                         timings::mark("stash_files_ready");
                         s.details = details;
                         s.preview(first, cx);
@@ -46,15 +46,27 @@ impl Desktop {
         );
         let branch = &self.status.branch;
         match command {
-            "apply" => self.ask("应用贮藏",format!("{target}\n\n将改动应用到 {branch} 的工作区，保留这条贮藏？"), Op::ApplyStash(entry)),
-            "pop" => self.ask("弹出贮藏",format!("{target}\n\n将改动应用到 {branch} 的工作区并在成功后删除贮藏？如有冲突将保留原贮藏。"), Op::PopStash(entry)),
-            "drop" => self.ask("删除贮藏",format!("{target}\n\n只删除这一条贮藏，工作区保持不变。删除后无法通过 GitFlux 恢复，确认删除？"),Op::DropStash(entry)),
+            "apply" => self.ask(
+                i18n::ui().apply_stash_title,
+                i18n::fmt!(apply_changes_to_and_keep_the_stash, target, branch),
+                Op::ApplyStash(entry),
+            ),
+            "pop" => self.ask(
+                i18n::ui().pop_stash_title,
+                i18n::fmt!(apply_changes_to_and_remove_the_stash, target, branch),
+                Op::PopStash(entry),
+            ),
+            "drop" => self.ask(
+                i18n::ui().drop_stash_title,
+                i18n::fmt!(drop_stash_warning, target),
+                Op::DropStash(entry),
+            ),
             _ => {}
         }
     }
     pub fn stash_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let Some(entry) = &self.stash else {
-            return flex().child(empty("请选择一条贮藏"));
+            return flex().child(empty(i18n::ui().select_a_stash));
         };
         let mut tools = row()
             .h(px(48.))
@@ -68,7 +80,11 @@ impl Desktop {
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_1(),
             );
-        for (id, label) in [("apply", "应用…"), ("pop", "弹出…"), ("drop", "删除…")] {
+        for (id, label) in [
+            ("apply", i18n::ui().apply),
+            ("pop", i18n::ui().pop),
+            ("drop", i18n::ui().drop),
+        ] {
             let target = entry.clone();
             tools = tools.child(
                 button(id, label, id == "apply")
@@ -97,7 +113,7 @@ impl Desktop {
                             .flex_1()
                             .text_color(rgb(palette().muted)),
                     )
-                    .child(format!("{} 个文件", self.details.files.len())),
+                    .child(i18n::fmt!(files_detail, self.details.files.len())),
             )
             .child(divider())
             .child(self.file_list(cx));

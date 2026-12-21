@@ -27,18 +27,13 @@ fn prompt(plan: &UndoPlan) -> String {
         .take(70)
         .collect();
     let target = match plan.parents.as_slice() {
-        [] => "这是首次提交。撤销后当前分支没有提交，保留分支名称。".to_string(),
-        [parent] => format!("当前分支将退回 {}。", &parent[..8]),
-        [parent, ..] => format!(
-            "这是合并提交。将退回合并前的 {} 并移除合并关系。合入的改动与冲突解决结果保留，普通提交无法恢复合并关系。",
-            &parent[..8]
-        ),
+        [] => i18n::ui()
+            .undoing_the_first_commit_keeps_the_branch
+            .to_string(),
+        [parent] => i18n::fmt!(undo_target, &parent[..8]),
+        [parent, ..] => i18n::fmt!(undo_merge_hint, &parent[..8]),
     };
-    format!(
-        "分支 {}  ·  {}  {title}\n\n{target}\n文件和暂存区内容保留，撤回的改动可在「已暂存文件」查看。原提交将保存在「历史备份」。\n\n仅核对本地远程跟踪记录。若有远程仓库，请确认已抓取最新记录。",
-        plan.branch,
-        &plan.head[..8]
-    )
+    i18n::fmt!(undo_preview, title, target, plan.branch, &plan.head[..8])
 }
 
 fn can_fill(current: &str, previous: Option<&str>, composing: bool) -> bool {
@@ -66,7 +61,7 @@ impl Desktop {
                     match result {
                         Ok(allowed) => s.undo.unpublished = allowed,
                         Err(err) if err.is::<repo_session::MissingGit>() => {}
-                        Err(err) => s.fail(format!("无法核对撤销范围：{err:#}")),
+                        Err(err) => s.fail(i18n::fmt!(cannot_verify_undo_scope, err)),
                     }
                 }
             },
@@ -93,7 +88,7 @@ impl Desktop {
         }
         let previous = self.status.clone();
         self.busy = true;
-        self.info("正在核对最新提交…");
+        self.info(i18n::ui().checking_latest_commit);
         engine::worker(
             cx,
             move || repo.plan_undo(&Cancel::default()),
@@ -104,11 +99,15 @@ impl Desktop {
                         if plan.branch == previous.branch
                             && Some(&plan.head) == previous.head.as_ref() =>
                     {
-                        s.info("就绪");
-                        s.ask("撤销上次提交", prompt(&plan), Op::Undo(plan.into()));
+                        s.info(i18n::ui().ready);
+                        s.ask(
+                            i18n::ui().undo_last_commit,
+                            prompt(&plan),
+                            Op::Undo(plan.into()),
+                        );
                         return;
                     }
-                    Ok(_) => s.fail("当前分支或提交已变化，请重新确认"),
+                    Ok(_) => s.fail(i18n::ui().branch_or_commit_changed_confirm_again),
                     Err(e) => s.fail(format!("{e:#}")),
                 }
                 s.refresh(true, cx);

@@ -9,9 +9,9 @@ impl AuthProvider for Vault {
             c.credential == NAME
                 && c.service == "deepseek"
                 && c.authorization == ai_core::Authorization::ApiKey,
-            "不支持的 AI 连接"
+            i18n::ui().unsupported_ai_connection
         );
-        read()?.context("请先在设置 → AI 中绑定 DeepSeek API Key")
+        read()?.context(i18n::ui().add_a_deepseek_api_key_under)
     }
 }
 #[cfg(windows)]
@@ -43,13 +43,16 @@ mod os {
         replace(None).unwrap();
         assert!(read().unwrap().is_none());
     }
-    const ERROR: &str = "无法访问 Windows 凭据管理器，请检查当前用户权限";
+
     pub fn read() -> Result<Option<Secret>> {
         let mut ptr = std::ptr::null_mut();
         // SAFETY: CredRead owns the buffer until CredFree. Copy the bounded bytes before freeing.
         unsafe {
             if CredReadW(target().as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) == 0 {
-                ensure!(GetLastError() == ERROR_NOT_FOUND, "{ERROR}");
+                ensure!(
+                    GetLastError() == ERROR_NOT_FOUND,
+                    i18n::ui().credential_service_error
+                );
                 return Ok(None);
             }
             let c = &*ptr;
@@ -63,7 +66,9 @@ mod os {
                 v
             };
             CredFree(ptr.cast());
-            Ok(Some(Secret::new(value.context(ERROR)?)?))
+            Ok(Some(Secret::new(
+                value.context(i18n::ui().credential_service_error)?,
+            )?))
         }
     }
     pub fn replace(key: Option<&Secret>) -> Result<()> {
@@ -79,12 +84,15 @@ mod os {
                     Persist: CRED_PERSIST_LOCAL_MACHINE,
                     ..Default::default()
                 };
-                ensure!(CredWriteW(&entry, 0) != 0, "无法保存至 Windows 凭据管理器");
+                ensure!(
+                    CredWriteW(&entry, 0) != 0,
+                    i18n::ui().cannot_save_to_windows_credential_manager
+                );
             } else {
                 ensure!(
                     CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) != 0
                         || GetLastError() == ERROR_NOT_FOUND,
-                    "无法移除凭据"
+                    i18n::ui().cannot_remove_credentials
                 );
             }
         }
@@ -95,9 +103,9 @@ mod os {
 pub use os::{read, replace};
 #[cfg(not(windows))]
 pub fn read() -> Result<Option<Secret>> {
-    anyhow::bail!("当前平台尚无可用的凭据服务")
+    anyhow::bail!(i18n::ui().no_credential_service_on_this_platform)
 }
 #[cfg(not(windows))]
 pub fn replace(_: Option<&Secret>) -> Result<()> {
-    anyhow::bail!("当前平台尚无可用的凭据服务")
+    anyhow::bail!(i18n::ui().no_credential_service_on_this_platform)
 }

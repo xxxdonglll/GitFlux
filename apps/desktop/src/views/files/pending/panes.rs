@@ -17,19 +17,19 @@ impl Desktop {
             .flex_shrink_0()
             .h_full()
             .child(self.pane_header(Side::Index, cx))
-            .child(self.pane_rows(Side::Index, "没有已暂存的文件", cx))
+            .child(self.pane_rows(Side::Index, i18n::ui().no_staged_files, cx))
             .child(divider())
             .child(self.pane_header(Side::Worktree, cx))
-            .child(self.pane_rows(Side::Worktree, "没有未暂存的文件", cx))
+            .child(self.pane_rows(Side::Worktree, i18n::ui().no_unstaged_files, cx))
     }
 
     fn pane_header(&self, side: Side, cx: &mut Context<Self>) -> Div {
         let list = &self.browser.list;
         let index = side == Side::Index;
         let (label, total) = if index {
-            ("已暂存", self.status.staged.len())
+            (i18n::ui().staged, self.status.staged.len())
         } else {
-            ("未暂存", self.status.unstaged.len())
+            (i18n::ui().unstaged, self.status.unstaged.len())
         };
         let shown = list.pane(side).len();
         let count = if self.browser.pending {
@@ -70,7 +70,7 @@ impl Desktop {
         let checked = self.browser.checked.count();
         let mut actions = row().gap(px(4.));
         let add = |id: &'static str, text: String, action: Action, enabled: bool| {
-            let disabled = !enabled || self.busy || self.browser.pending;
+            let disabled = !enabled || self.global_busy() || self.browser.pending;
             let generation = self.browser.generation;
             choice(id, text, !disabled && matches!(action, Action::Stage))
                 .h(px(26.))
@@ -97,14 +97,14 @@ impl Desktop {
                 .as_ref()
                 .is_some_and(|f| f.side == Side::Index);
             let all = if shown < total {
-                "取消匹配暂存"
+                i18n::ui().unstage_matches
             } else {
-                "取消全部暂存"
+                i18n::ui().unstage_all
             };
             actions = actions
                 .child(add(
                     "unstage-selected",
-                    "取消暂存".into(),
+                    i18n::ui().unstage.into(),
                     Action::Unstage,
                     active,
                 ))
@@ -116,20 +116,20 @@ impl Desktop {
                 ));
         } else {
             let text = if checked == 0 {
-                "暂存".into()
+                i18n::ui().stage.into()
             } else {
-                format!("暂存 ({checked})")
+                i18n::fmt!(stage_checked, checked)
             };
             actions = actions
                 .child(add(
                     "check-all",
-                    "全选".into(),
+                    i18n::ui().all.into(),
                     Action::SelectAll,
                     shown.saturating_sub(list.visible.conflicts) > checked,
                 ))
                 .child(add(
                     "clear-checks",
-                    "取消全选".into(),
+                    i18n::ui().clear.into(),
                     Action::Clear,
                     checked > 0,
                 ))
@@ -148,9 +148,9 @@ impl Desktop {
         let pane = list.pane(side);
         if pane.is_empty() {
             let message = if self.browser.pending {
-                "正在整理文件…"
+                i18n::ui().preparing_files
             } else if self.browser.view.filtered() {
-                "没有匹配的文件"
+                i18n::ui().no_matching_files
             } else {
                 empty_text
             };

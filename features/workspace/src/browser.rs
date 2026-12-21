@@ -27,12 +27,12 @@ impl Filter {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Pending => "待定的文件",
-            Self::Modified => "修改的文件",
-            Self::Untracked => "未跟踪的文件",
-            Self::Conflicted => "冲突的文件",
-            Self::Added => "新增的文件",
-            Self::Deleted => "删除的文件",
+            Self::Pending => i18n::ui().pending,
+            Self::Modified => i18n::ui().modified,
+            Self::Untracked => i18n::ui().untracked,
+            Self::Conflicted => i18n::ui().conflicted,
+            Self::Added => i18n::ui().added,
+            Self::Deleted => i18n::ui().deleted,
         }
     }
     fn includes(self, c: char) -> bool {
@@ -66,11 +66,11 @@ impl Order {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Path => "路径",
-            Self::ReversePath => "路径 (反向)",
-            Self::Name => "文件名",
-            Self::ReverseName => "文件名 (反向)",
-            Self::Status => "文件状态",
+            Self::Path => i18n::ui().path,
+            Self::ReversePath => i18n::ui().path_reverse,
+            Self::Name => i18n::ui().name,
+            Self::ReverseName => i18n::ui().name_reverse,
+            Self::Status => i18n::ui().file_status,
         }
     }
     fn compare(self, a: &Change, b: &Change) -> Ordering {
