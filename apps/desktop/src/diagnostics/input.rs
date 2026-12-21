@@ -3,6 +3,10 @@
 use super::*;
 use gpui_kit::{EntityInputHandler, Keystroke};
 
+fn highlighted(s: &Desktop) -> Option<&'static str> {
+    Some(s.menu.as_ref()?.items.get(s.keys_state.cursor?)?.id)
+}
+
 fn focused_field(s: &Desktop, i: usize, w: &Window, cx: &App) -> bool {
     s.form
         .as_ref()
@@ -15,7 +19,7 @@ impl Desktop {
         if let Some(&expected) = self
             .diagnostics
             .iteration
-            .checked_sub(23)
+            .checked_sub(35)
             .and_then(|i| [125, 150, 175, 200, 100].get(i))
             && (w.scale_factor() * 100.).round() as i32 != expected
         {
@@ -98,16 +102,33 @@ impl Desktop {
                     13 if s.context.is_some() => Some("down"),
                     14 if s.context.is_some() && s.keys_state.cursor.is_some() => Some("escape"),
                     15 if s.context.is_none() => Some("alt-f"),
-                    16 if s.menu == Some(i18n::id::FILE) => Some("right"),
-                    17 if s.menu == Some(i18n::id::EDIT) => Some("escape"),
-                    18 if s.menu.is_none() && s.form.is_none() => {
+                    16 if s.menu_id() == Some(i18n::id::FILE) => Some("right"),
+                    17 if s.menu_id() == Some(i18n::id::REPOSITORY) => Some("alt-a"),
+                    18 if s.menu_id() == Some(i18n::id::ACTIONS) => Some("home"),
+                    19 if highlighted(s) == Some("copy-path") => Some("end"),
+                    20 if highlighted(s) == Some("discard") => Some("alt-t"),
+                    21 if s.menu_id() == Some(i18n::id::TOOLS) => Some("left"),
+                    22 if s.menu_id() == Some(i18n::id::ACTIONS) => Some("alt-r"),
+                    23 if s.menu_id() == Some(i18n::id::REPOSITORY) => Some("left"),
+                    24 if s.menu_id() == Some(i18n::id::FILE) => Some("home"),
+                    25 if highlighted(s) == Some("create") => Some("enter"),
+                    26 if s.form.as_ref().is_some_and(|f| f.id == "create") => Some("escape"),
+                    27 if s.form.is_none() => Some("f1"),
+                    28 if s.form.as_ref().is_some_and(|f| f.id == "about-gitflux") => {
+                        Some("escape")
+                    }
+                    29 if s.form.is_none() && s.menu.is_none() => {
+                        timings::mark("menu_keys_verified");
+                        None
+                    }
+                    30 if s.menu.is_none() && s.form.is_none() => {
                         s.trigger("remote", w, cx);
                         None
                     }
-                    19 if focused_field(s, 0, w, cx) => Some("tab"),
-                    20 if focused_field(s, 1, w, cx) => Some("shift-tab"),
-                    21 if focused_field(s, 0, w, cx) => Some("escape"),
-                    22 if s.form.is_none() && text == "中文提交 🚀" => {
+                    31 if focused_field(s, 0, w, cx) => Some("tab"),
+                    32 if focused_field(s, 1, w, cx) => Some("shift-tab"),
+                    33 if focused_field(s, 0, w, cx) => Some("escape"),
+                    34 if s.form.is_none() && text == "中文提交 🚀" => {
                         timings::mark("keyboard_verified");
                         if std::env::var_os("GITFLUX_DPI_TEST").is_some() {
                             let end = text.encode_utf16().count();
@@ -126,15 +147,15 @@ impl Desktop {
                         }
                         None
                     }
-                    23..=27 if in_draft && preedit && text == "中文提交 🚀ceshi" => {
+                    35..=39 if in_draft && preedit && text == "中文提交 🚀ceshi" => {
                         timings::mark("ime_dpi_preedit_kept");
-                        if step == 27 {
+                        if step == 39 {
                             s.draft
                                 .update(cx, |d, c| d.replace_text_in_range(None, "测试", w, c));
                         }
                         None
                     }
-                    28 if in_draft && !preedit && text == "中文提交 🚀测试" => {
+                    40 if in_draft && !preedit && text == "中文提交 🚀测试" => {
                         timings::mark("ime_dpi_verified");
                         s.diagnostics.done = true;
                         None

@@ -15,7 +15,7 @@ pub fn module() -> Module {
             Command {
                 id: "explorer",
                 label: i18n::id::FILE_EXPLORER,
-                menu: i18n::id::TOOLS,
+                menu: "",
                 shortcut: "ctrl-e",
                 icon: "folder-open",
                 needs_repo: true,
@@ -39,7 +39,7 @@ pub fn module() -> Module {
             Command {
                 id: "merge-external",
                 label: i18n::id::RESOLVE_WITH_EXTERNAL_TOOL,
-                menu: i18n::id::TOOLS,
+                menu: "",
                 shortcut: "",
                 icon: "merge",
                 needs_repo: true,
@@ -47,7 +47,7 @@ pub fn module() -> Module {
             Command {
                 id: "repo-user",
                 label: i18n::id::REPOSITORY_IDENTITY,
-                menu: i18n::id::TOOLS,
+                menu: "",
                 shortcut: "",
                 icon: "user",
                 needs_repo: true,
@@ -71,7 +71,7 @@ pub fn module() -> Module {
             Command {
                 id: "about",
                 label: i18n::id::ABOUT_GITFLUX,
-                menu: i18n::id::HELP,
+                menu: i18n::id::TOOLS,
                 shortcut: "f1",
                 icon: "info",
                 needs_repo: false,

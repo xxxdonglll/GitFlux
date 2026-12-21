@@ -1,5 +1,5 @@
 # Run in a dedicated pwsh process. This script creates a disposable fixture and home.
-param([Parameter(Mandatory)][string]$Executable,[ValidateSet('dark','light','system')][string]$Theme)
+param([Parameter(Mandatory)][string]$Executable,[ValidateSet('dark','light','system')][string]$Theme,[switch]$CompactDpi)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $qa=(New-Item -ItemType Directory -Path (Join-Path $root ("target\layout-"+[guid]::NewGuid()))).FullName
@@ -20,7 +20,7 @@ foreach($case in 'ime','files','history','select-file','search','options','displ
     if($Theme){@{theme=$Theme}|ConvertTo-Json|Set-Content -LiteralPath "$env:GITFLUX_HOME/settings.json"}
     $env:GITFLUX_CASE=$case
     $scale=$case -in 'files','history','ime'
-    $env:GITFLUX_DPI_TEST=if($scale){'1'}else{$null}
+    $env:GITFLUX_DPI_TEST=if(!$scale){$null}elseif($CompactDpi){'compact'}else{'1'}
     $flags=@()
     if($case -ne 'home'){$flags+=$sample}
     if($case -in 'files','select-file','compact','small','ime'){$flags+='--files'}
@@ -58,15 +58,20 @@ foreach($case in 'ime','files','history','select-file','search','options','displ
             if($scale){
                 $bitmap=[Drawing.Bitmap]::FromFile("$qa/$name.png")
                 try{
+                    $width=1200
                     $height=switch($step){'175'{740} '200'{650} default{800}}
+                    if($CompactDpi -and [int]$step -ge 150){
+                        $width=900
+                        $height=500
+                    }
                     $actual=@((Import-Csv $trace).event -like 'viewport_*')[-1]
-                    if($bitmap.Width -ne 12*[int]$step -or $bitmap.Height -ne $height*[int]$step/100 -or
-                       $actual -ne "viewport_1200x${height}_${step}pct"){throw "Wrong DPI at $name"}
+                    if($bitmap.Width -ne $width*[int]$step/100 -or $bitmap.Height -ne $height*[int]$step/100 -or
+                       $actual -ne "viewport_${width}x${height}_${step}pct"){throw "Wrong DPI at $name"}
                 }finally{$bitmap.Dispose()}
             }
         }
         $events=(Import-Csv $trace).event
-        if($case -eq 'ime' -and ('ime_composition_verified' -notin $events -or 'ime_filter_verified' -notin $events -or 'list_check_all_verified' -notin $events -or 'keyboard_verified' -notin $events -or 'ime_dpi_verified' -notin $events -or @($events -eq 'ime_dpi_preedit_kept').Count -ne 5)){
+        if($case -eq 'ime' -and ('ime_composition_verified' -notin $events -or 'ime_filter_verified' -notin $events -or 'list_check_all_verified' -notin $events -or 'menu_keys_verified' -notin $events -or 'keyboard_verified' -notin $events -or 'ime_dpi_verified' -notin $events -or @($events -eq 'ime_dpi_preedit_kept').Count -ne 5)){
             throw "IME or keyboard regression, inspect $trace"
         }
         if($case -eq 'small' -and !($events -like 'viewport_820x480_*')){throw "Wrong compact bounds"}

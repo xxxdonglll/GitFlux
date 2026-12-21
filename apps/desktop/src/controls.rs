@@ -1,6 +1,19 @@
 use super::*;
 use git_model::{Integration, SyncRequest as Request};
 
+pub(super) fn status_allows(status: &Status, id: &str) -> bool {
+    match id {
+        "push-lease" => !status.upstream.is_empty() && status.head.is_some(),
+        "skip" => matches!(
+            status.operation.as_deref(),
+            Some("cherry-pick" | "rebase" | "revert")
+        ),
+        "abort" => status.operation.is_some(),
+        "continue" => status.operation.is_some() && status.conflicts == 0,
+        _ => true,
+    }
+}
+
 impl Desktop {
     pub fn trigger(&mut self, id: &'static str, w: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
@@ -803,7 +816,6 @@ impl Desktop {
             }),
             "diff-external" => self.selected.as_ref().is_some_and(|f| f.code != 'U'),
             "verify-push" => self.sync.last_push.is_some(),
-            "push-lease" => !status.upstream.is_empty() && status.head.is_some(),
             "undo-local" => self.can_undo(),
             "organize" => {
                 status.operation.is_none()
@@ -819,13 +831,7 @@ impl Desktop {
                 .as_ref()
                 .is_some_and(|base| self.timeline.selected().is_some_and(|c| c.id != *base)),
             "untrack" => !status.upstream.is_empty(),
-            "skip" => matches!(
-                status.operation.as_deref(),
-                Some("cherry-pick" | "rebase" | "revert")
-            ),
-            "abort" => status.operation.is_some(),
-            "continue" => status.operation.is_some() && status.conflicts == 0,
-            _ => true,
+            _ => status_allows(status, id),
         }
     }
     // Index writes keep their execution lock, but do not dim unrelated controls.
@@ -944,15 +950,9 @@ impl Desktop {
         if m.alt
             && !m.control
             && !m.shift
-            && let Some(menu) = views::menu_key(&k.key)
+            && let Some(menu) = self.menu_key(&k.key)
         {
-            self.menu = if self.menu == Some(menu) {
-                None
-            } else {
-                Some(menu)
-            };
-            self.context = None;
-            self.keys_state.clear_menu();
+            self.toggle_menu(menu);
             self.focus.focus(w, cx);
             cx.stop_propagation();
             cx.notify();

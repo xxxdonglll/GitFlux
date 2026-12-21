@@ -38,7 +38,7 @@ pub fn module() -> Module {
             Command {
                 id: "open",
                 label: i18n::id::TOOLBAR_ADD_REPOSITORY,
-                menu: i18n::id::FILE,
+                menu: "",
                 shortcut: "ctrl-o",
                 icon: "folder-open",
                 needs_repo: false,
@@ -62,7 +62,7 @@ pub fn module() -> Module {
             Command {
                 id: "close",
                 label: i18n::id::CLOSE_REPOSITORY,
-                menu: i18n::id::FILE,
+                menu: "",
                 shortcut: "ctrl-w",
                 icon: "x",
                 needs_repo: true,

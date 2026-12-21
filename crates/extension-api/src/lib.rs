@@ -18,6 +18,7 @@ pub type PanelFactory = fn() -> Box<dyn ReadPanel>;
 pub struct Command {
     pub id: &'static str,
     pub label: &'static str,
+    /// Top-level menu ID. Empty for commands available only through other UI or shortcuts.
     pub menu: &'static str,
     pub shortcut: &'static str,
     pub icon: &'static str,

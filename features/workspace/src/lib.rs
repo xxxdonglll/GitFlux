@@ -22,7 +22,7 @@ pub fn module() -> Module {
             Command {
                 id: "commit",
                 label: i18n::id::COMMIT,
-                menu: i18n::id::ACTIONS,
+                menu: "",
                 shortcut: "ctrl-1",
                 icon: "square-check",
                 needs_repo: true,
@@ -46,7 +46,7 @@ pub fn module() -> Module {
             Command {
                 id: "stash",
                 label: i18n::id::STASH,
-                menu: i18n::id::ACTIONS,
+                menu: "",
                 shortcut: "ctrl-shift-s",
                 icon: "archive",
                 needs_repo: true,
@@ -54,7 +54,7 @@ pub fn module() -> Module {
             Command {
                 id: "applystash",
                 label: i18n::id::APPLY_LATEST_STASH,
-                menu: i18n::id::ACTIONS,
+                menu: "",
                 shortcut: "",
                 icon: "archive-restore",
                 needs_repo: true,

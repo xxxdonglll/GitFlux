@@ -217,6 +217,8 @@ pub(super) fn dpi_test(w: &Window) {
         return;
     };
     let ptr = raw.hwnd.get();
+    // Keep the 200% probe within a 1080p display when requested by check-layout.
+    let compact = std::env::var("GITFLUX_DPI_TEST").as_deref() == Ok("compact");
     // Only the benchmark's own HWND. The monitor and user settings stay intact.
     std::thread::spawn(move || {
         let hwnd = ptr as *mut std::ffi::c_void;
@@ -238,12 +240,13 @@ pub(super) fn dpi_test(w: &Window) {
                 let y = rect.bottom - rect.top - client.bottom;
                 rect.left = 80;
                 rect.top = 65;
-                rect.right = rect.left + 1200 * dpi as i32 / 96 + x;
-                let height = match dpi {
-                    168 => 740,
-                    192 => 650,
-                    _ => 800,
+                let (width, height) = match dpi {
+                    _ if compact && dpi >= 144 => (900, 500),
+                    168 => (1200, 740),
+                    192 => (1200, 650),
+                    _ => (1200, 800),
                 };
+                rect.right = rect.left + width * dpi as i32 / 96 + x;
                 rect.bottom = rect.top + height * dpi as i32 / 96 + y;
                 SendMessageW(
                     hwnd,

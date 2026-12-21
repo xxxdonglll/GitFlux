@@ -7,7 +7,7 @@ pub fn module() -> Module {
             Command {
                 id: "pull",
                 label: i18n::id::PULL,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "ctrl-shift-l",
                 icon: "arrow-down",
                 needs_repo: true,
@@ -15,7 +15,7 @@ pub fn module() -> Module {
             Command {
                 id: "push",
                 label: i18n::id::PUSH,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "ctrl-shift-p",
                 icon: "arrow-up",
                 needs_repo: true,
@@ -23,7 +23,7 @@ pub fn module() -> Module {
             Command {
                 id: "fetch",
                 label: i18n::id::FETCH,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "ctrl-shift-f",
                 icon: "cloud-download",
                 needs_repo: true,
@@ -31,7 +31,7 @@ pub fn module() -> Module {
             Command {
                 id: "remote",
                 label: i18n::id::ADD_REMOTE,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "",
                 icon: "cloud",
                 needs_repo: true,

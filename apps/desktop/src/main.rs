@@ -22,6 +22,7 @@ mod options;
 mod refresh;
 mod sync;
 mod timings;
+mod top_menu;
 mod undo;
 mod updater;
 mod views;
@@ -141,7 +142,7 @@ struct Desktop {
     hunk_page: usize,
     drafts: HashMap<PathBuf, Entity<TextareaState>>,
     draft: Entity<TextareaState>,
-    menu: Option<&'static str>,
+    menu: Option<Arc<top_menu::OpenMenu>>,
     keys_state: keyboard::KeyState,
     form: Option<Form>,
     organizer: Option<refs::Draft>,
@@ -192,8 +193,8 @@ fn registered_commands() -> Registry {
     let mut commands = Registry::default();
     for m in [
         repositories::module(),
-        workspace::module(),
         history::module(),
+        workspace::module(),
         refs::module(),
         remotes::module(),
         workflows::module(),

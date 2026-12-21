@@ -12,21 +12,6 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
     ))
 });
 
-pub(super) const MENUS: [&str; 7] = [
-    i18n::id::FILE,
-    i18n::id::EDIT,
-    i18n::id::VIEW,
-    i18n::id::REPOSITORY,
-    i18n::id::ACTIONS,
-    i18n::id::TOOLS,
-    i18n::id::HELP,
-];
-const KEYS: [&str; 7] = ["F", "E", "V", "R", "A", "T", "H"];
-pub(super) fn menu_key(key: &str) -> Option<&'static str> {
-    KEYS.iter()
-        .position(|k| k.eq_ignore_ascii_case(key))
-        .map(|i| MENUS[i])
-}
 impl Desktop {
     fn menubar(&self, cx: &mut Context<Self>) -> component::TitleBar {
         let mut line = row()
@@ -48,7 +33,7 @@ impl Desktop {
                     ),
             );
         let blocked = self.form.is_some() || self.organizer.is_some();
-        for (index, menu) in MENUS.into_iter().enumerate() {
+        for (menu, key) in self.top_menus() {
             line = line.child(
                 row()
                     .id(menu)
@@ -61,24 +46,18 @@ impl Desktop {
                     .justify_center()
                     .child(i18n::localize(menu))
                     .tooltip(move |w, cx| {
-                        component::tooltip::Tooltip::new(format!("Alt+{}", KEYS[index]))
-                            .build(w, cx)
+                        component::tooltip::Tooltip::new(format!("Alt+{key}")).build(w, cx)
                     })
                     .when(blocked, |r| r.opacity(0.5))
                     .when(!blocked, |r| {
                         r.cursor_pointer()
-                            .when(self.menu == Some(menu), |r| {
+                            .when(self.menu_id() == Some(menu), |r| {
                                 r.bg(rgb(palette().menu_active))
                             })
                             .hover(|r| r.bg(rgb(palette().menu_hover)))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.focus.focus(w, cx);
-                                s.keys_state.clear_menu();
-                                s.menu = if s.menu == Some(menu) {
-                                    None
-                                } else {
-                                    Some(menu)
-                                };
+                                s.toggle_menu(menu);
                                 cx.notify();
                             }))
                     }),
@@ -91,8 +70,22 @@ impl Desktop {
             .text_color(rgb(palette().text))
             .child(line)
     }
-    fn menu_popup(&self, menu: &'static str, w: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let menu_id = MENUS.iter().position(|m| *m == menu).unwrap_or(0);
+    fn menu_popup(
+        &self,
+        menu: &Arc<top_menu::OpenMenu>,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let menu_id = self
+            .top_menus()
+            .position(|(id, _)| id == menu.id)
+            .expect("visible menu");
+        let bar_end = layout::MENU_START + layout::menu_width() * self.top_menus().count() as f32;
+        let width = if menu.items.iter().any(|c| !c.shortcut.is_empty()) {
+            i18n::ui().context_width + 64.
+        } else {
+            i18n::ui().context_width
+        };
         let mut popup = col()
             .id("menu-panel")
             .track_scroll(&self.keys_state.menu_scroll)
@@ -104,32 +97,26 @@ impl Desktop {
             .left(px(
                 layout::MENU_START + layout::menu_width() * menu_id as f32
             ))
-            .w(px(302.))
+            .w(px(width))
             .rounded(px(9.))
             .p(px(4.))
             .bg(rgb(palette().panel))
             .shadow_lg()
             .border_1()
             .border_color(rgb(palette().border))
-            .on_mouse_down_out(cx.listener(|s, event: &MouseDownEvent, _, cx| {
+            .on_mouse_down_out(cx.listener(move |s, event: &MouseDownEvent, _, cx| {
                 // The bar handles switching and toggling its own menu.
                 if event.position.y < px(layout::TITLE)
                     && event.position.x >= px(layout::MENU_START)
-                    && event.position.x
-                        < px(layout::MENU_START + layout::menu_width() * MENUS.len() as f32)
+                    && event.position.x < px(bar_end)
                 {
                     return;
                 }
                 s.menu = None;
+                s.keys_state.clear_menu();
                 cx.notify()
             }));
-        for (i, command) in self
-            .commands
-            .commands()
-            .iter()
-            .filter(|c| c.menu == menu)
-            .enumerate()
-        {
+        for (i, command) in menu.items.iter().enumerate() {
             let view = row()
                 .id(format!("menu-{}", command.id))
                 .rounded(px(5.))
@@ -142,21 +129,21 @@ impl Desktop {
                 .px(px(9.))
                 .gap(px(10.))
                 .child(icon(command.icon, 15., palette().muted))
-                .child(
-                    ellipsis(if command.id == "stageall" && self.list_mode() {
-                        i18n::ui().select_all_unstaged_files
-                    } else {
-                        i18n::localize(command.label)
-                    })
-                    .flex_1(),
-                )
+                .child(ellipsis(i18n::localize(command.label)).flex_1())
                 .child(
                     div()
                         .text_size(px(11.))
                         .text_color(rgb(palette().muted))
                         .child(command.shortcut.replace('-', "+").to_uppercase()),
                 );
-            popup = popup.child(self.command_link(command.id, view, cx));
+            let menu = menu.clone();
+            popup = popup.child(if self.command_enabled(command.id) {
+                view.cursor_pointer()
+                    .hover(|r| r.bg(rgb(palette().tint)))
+                    .on_click(cx.listener(move |s, _, w, cx| s.activate_menu(&menu, i, w, cx)))
+            } else {
+                view.opacity(0.42)
+            });
         }
         popup
     }
@@ -916,6 +903,7 @@ impl Render for Desktop {
             }
         }
         self.probe_frame(w, cx);
+        self.dismiss_stale_menu();
         if (self.menu.is_some()
             || self.context.is_some()
             || self.form.as_ref().is_some_and(|f| {
@@ -1013,7 +1001,9 @@ impl Render for Desktop {
                 r.child(self.update_notice(cx))
             })
             .child(self.footer(cx))
-            .when_some(self.menu, |r, m| r.child(self.menu_popup(m, w, cx)))
+            .when_some(self.menu.as_ref(), |r, m| {
+                r.child(self.menu_popup(m, w, cx))
+            })
             .when_some(self.context.as_ref(), |r, m| {
                 r.child(self.context_menu(m, w, cx))
             })
@@ -1021,28 +1011,5 @@ impl Render for Desktop {
                 r.child(self.history_editor(cx))
             })
             .when(self.form.is_some(), |r| r.child(self.modal(cx)))
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::menu_key;
-    #[test]
-    fn menu_mnemonics_are_distinct_and_match_the_windows_reference() {
-        for (key, name) in [
-            ("f", "文件"),
-            ("e", "编辑"),
-            ("v", "查看"),
-            ("r", "仓库"),
-            ("a", "操作"),
-            ("t", "工具"),
-            ("h", "帮助"),
-        ] {
-            assert_eq!(menu_key(key).map(i18n::localize), Some(name));
-            assert_eq!(
-                menu_key(&key.to_uppercase()).map(i18n::localize),
-                Some(name)
-            );
-        }
-        assert_eq!(menu_key("enter"), None);
     }
 }

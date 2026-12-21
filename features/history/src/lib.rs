@@ -49,7 +49,7 @@ pub fn module() -> Module {
             Command {
                 id: "criteria",
                 label: i18n::id::ADVANCED_FILTERS_MENU,
-                menu: i18n::id::VIEW,
+                menu: "",
                 shortcut: "ctrl-alt-f",
                 icon: "list-filter",
                 needs_repo: true,
@@ -57,7 +57,7 @@ pub fn module() -> Module {
             Command {
                 id: "jump",
                 label: i18n::id::GO_TO_COMMIT,
-                menu: i18n::id::VIEW,
+                menu: "",
                 shortcut: "ctrl-g",
                 icon: "locate",
                 needs_repo: true,
@@ -65,7 +65,7 @@ pub fn module() -> Module {
             Command {
                 id: "copy-path",
                 label: i18n::id::COPY_FILE_PATH,
-                menu: i18n::id::EDIT,
+                menu: i18n::id::ACTIONS,
                 shortcut: "",
                 icon: "copy",
                 needs_repo: true,
@@ -73,7 +73,7 @@ pub fn module() -> Module {
             Command {
                 id: "blame",
                 label: i18n::id::BLAME_SELECTED_FILE,
-                menu: i18n::id::VIEW,
+                menu: i18n::id::ACTIONS,
                 shortcut: "",
                 icon: "list-ordered",
                 needs_repo: true,
@@ -81,7 +81,7 @@ pub fn module() -> Module {
             Command {
                 id: "history",
                 label: i18n::id::HISTORY,
-                menu: i18n::id::VIEW,
+                menu: "",
                 shortcut: "ctrl-2",
                 icon: "git-graph",
                 needs_repo: true,
@@ -89,7 +89,7 @@ pub fn module() -> Module {
             Command {
                 id: "search",
                 label: i18n::id::SEARCH,
-                menu: i18n::id::VIEW,
+                menu: "",
                 shortcut: "ctrl-f",
                 icon: "search",
                 needs_repo: true,
@@ -97,7 +97,7 @@ pub fn module() -> Module {
             Command {
                 id: "all",
                 label: i18n::id::ALL_BRANCHES,
-                menu: i18n::id::VIEW,
+                menu: "",
                 shortcut: "",
                 icon: "git-fork",
                 needs_repo: true,
@@ -105,7 +105,7 @@ pub fn module() -> Module {
             Command {
                 id: "current",
                 label: i18n::id::CURRENT_BRANCH,
-                menu: i18n::id::VIEW,
+                menu: "",
                 shortcut: "",
                 icon: "git-branch",
                 needs_repo: true,
@@ -113,7 +113,7 @@ pub fn module() -> Module {
             Command {
                 id: "refresh",
                 label: i18n::id::REFRESH,
-                menu: i18n::id::VIEW,
+                menu: i18n::id::REPOSITORY,
                 shortcut: "f5",
                 icon: "refresh-cw",
                 needs_repo: true,
@@ -121,7 +121,7 @@ pub fn module() -> Module {
             Command {
                 id: "copy",
                 label: i18n::id::COPY_SHA,
-                menu: i18n::id::EDIT,
+                menu: i18n::id::ACTIONS,
                 shortcut: "",
                 icon: "copy",
                 needs_repo: true,

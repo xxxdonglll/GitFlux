@@ -12,7 +12,7 @@ pub fn module() -> Module {
             Command {
                 id: "undo-local",
                 label: i18n::id::UNDO_LAST_UNPUSHED_COMMIT,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "",
                 icon: "undo-2",
                 needs_repo: true,
@@ -20,7 +20,7 @@ pub fn module() -> Module {
             Command {
                 id: "organize",
                 label: i18n::id::ORGANIZE_COMMITS_SQUASH_REORDER,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "",
                 icon: "git-commit-horizontal",
                 needs_repo: true,
@@ -36,7 +36,7 @@ pub fn module() -> Module {
             Command {
                 id: "rename",
                 label: i18n::id::RENAME_BRANCH_MENU,
-                menu: i18n::id::EDIT,
+                menu: "",
                 shortcut: "",
                 icon: "pencil",
                 needs_repo: true,
@@ -44,7 +44,7 @@ pub fn module() -> Module {
             Command {
                 id: "branch",
                 label: i18n::id::BRANCH,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "ctrl-b",
                 icon: "git-branch",
                 needs_repo: true,
@@ -60,7 +60,7 @@ pub fn module() -> Module {
             Command {
                 id: "merge",
                 label: i18n::id::MERGE,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "ctrl-m",
                 icon: "git-merge",
                 needs_repo: true,
@@ -76,7 +76,7 @@ pub fn module() -> Module {
             Command {
                 id: "tag",
                 label: i18n::id::TAG_DIALOG,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "ctrl-t",
                 icon: "tag",
                 needs_repo: true,
@@ -84,7 +84,7 @@ pub fn module() -> Module {
             Command {
                 id: "pick",
                 label: i18n::id::CHERRY_PICK,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "",
                 icon: "git-commit-horizontal",
                 needs_repo: true,
@@ -92,7 +92,7 @@ pub fn module() -> Module {
             Command {
                 id: "revert",
                 label: i18n::id::REVERT_COMMIT,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "",
                 icon: "undo-2",
                 needs_repo: true,
@@ -100,7 +100,7 @@ pub fn module() -> Module {
             Command {
                 id: "deletebranch",
                 label: i18n::id::DELETE_MERGED_BRANCH_MENU,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "",
                 icon: "git-branch-minus",
                 needs_repo: true,

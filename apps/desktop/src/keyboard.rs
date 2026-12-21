@@ -314,16 +314,21 @@ impl Desktop {
             cx.notify();
             return true;
         }
-        if k.modifiers.alt && views::menu_key(key).is_some() {
+        if self.dismiss_stale_menu() {
+            cx.notify();
+            return true;
+        }
+        if k.modifiers.alt && self.menu_key(key).is_some() {
             return false;
         }
-        if let Some(menu) = self.menu
+        if let Some(menu) = self.menu_id()
             && matches!(key, "left" | "right")
         {
-            let menus = views::MENUS;
+            let menus: Vec<_> = self.top_menus().map(|(id, _)| id).collect();
             let at = menus.iter().position(|m| *m == menu);
-            self.menu = cycle(menus.len(), at, key == "left").map(|i| menus[i]);
-            self.keys_state.clear_menu();
+            if let Some(i) = cycle(menus.len(), at, key == "left") {
+                self.toggle_menu(menus[i]);
+            }
         }
         if matches!(key, "up" | "down" | "home" | "end" | "left" | "right") {
             if let Some(context_menu::Target::Picker(picker)) =
@@ -347,10 +352,9 @@ impl Desktop {
                     .map(|(cmd, _)| self.context_available(&p.target, cmd))
                     .collect()
             } else {
-                self.commands
-                    .commands()
+                self.menu
                     .iter()
-                    .filter(|c| Some(c.menu) == self.menu)
+                    .flat_map(|menu| &menu.items)
                     .map(|c| self.command_enabled(c.id))
                     .collect()
             };
@@ -365,15 +369,8 @@ impl Desktop {
         {
             if self.context.is_some() {
                 self.activate_context(i, w, cx);
-            } else if let Some(cmd) = self
-                .commands
-                .commands()
-                .iter()
-                .filter(|c| Some(c.menu) == self.menu)
-                .nth(i)
-                && self.command_enabled(cmd.id)
-            {
-                self.trigger(cmd.id, w, cx);
+            } else if let Some(menu) = self.menu.clone() {
+                self.activate_menu(&menu, i, w, cx);
             }
         }
         true
