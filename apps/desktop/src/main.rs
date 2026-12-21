@@ -66,12 +66,16 @@ struct Epoch {
     diff: u64,
     refs: u64,
 }
+enum FormAction {
+    Git(Op),
+    Worktree(repo_session::WorktreePlan),
+}
 struct Form {
     id: &'static str,
     title: String,
     prompt: String,
     fields: Vec<Entity<InputState>>,
-    action: Option<Op>,
+    action: Option<FormAction>,
 }
 struct Desktop {
     start_in_files: bool,

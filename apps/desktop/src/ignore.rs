@@ -15,7 +15,7 @@ impl Desktop {
             title: "按文件名通配符忽略".into(),
             prompt: format!("当前文件 {path}\n匹配仓库各层的文件名。支持 * 和 ?，下一步核对规则。"),
             fields: vec![field],
-            action: Some(Op::IgnoreFile(path.into())),
+            action: Some(FormAction::Git(Op::IgnoreFile(path.into()))),
         });
     }
     pub(super) fn review_ignore(&mut self, path: &str, rule: IgnoreRule) {

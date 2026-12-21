@@ -128,6 +128,32 @@ impl Git {
                 .unwrap_or_else(|_| "非 UTF-8 文件，请使用外部工具查看。".into()),
         )
     }
+    /// Restore just the named paths from the index. As for staging, run() sets
+    /// GIT_LITERAL_PATHSPECS and the NUL-separated input bypasses argv limits.
+    pub fn restore_worktree(&self, files: &[Change]) -> Result<String> {
+        ensure!(
+            !files.is_empty()
+                && files
+                    .iter()
+                    .all(|f| git_model::WorktreeAction::Discard.accepts(f)
+                        && !f.path.is_empty()
+                        && !f.path.contains('\0')),
+            "请选择已跟踪文件的未暂存改动"
+        );
+        let paths: Vec<_> = files
+            .iter()
+            .flat_map(|f| f.path.bytes().chain([0]))
+            .collect();
+        self.write(
+            &[
+                "restore",
+                "--worktree",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            Some(&paths),
+        )
+    }
     fn paths(&self, files: &[Change], stage: bool) -> Result<String> {
         ensure!(!files.is_empty(), "未选择文件");
         let mut input = Vec::new();

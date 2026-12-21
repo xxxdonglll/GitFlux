@@ -353,16 +353,15 @@ impl Desktop {
             .cloned()
             .collect();
         if side == Side::Worktree && self.list_mode() {
-            let uncheck = files.iter().all(|f| self.browser.checked.contains(f));
-            for f in files {
-                if self.browser.checked.contains(&f) == uncheck {
-                    self.browser.checked.toggle(&f);
-                }
-            }
-            self.checks_changed(uncheck, cx);
+            self.toggle_list_batch(&files, cx);
         } else {
             self.update_index(side, files, cx)
         }
+    }
+
+    pub(super) fn toggle_list_batch(&mut self, files: &[Change], cx: &mut Context<Self>) {
+        let removed = self.browser.checked.toggle_batch(files);
+        self.checks_changed(removed, cx);
     }
     pub fn select_file(&mut self, row: usize, ctrl: bool, shift: bool, cx: &mut Context<Self>) {
         let list = &self.browser.list;

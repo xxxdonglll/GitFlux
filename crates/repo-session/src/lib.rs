@@ -6,6 +6,8 @@ pub use git_history::Graph;
 use git_model::{Action, Change, Details, HistoryPage, Query, Refs, Status};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 mod operations;
+mod worktree;
+pub use worktree::WorktreePlan;
 mod tools;
 pub use git_cli::{Identity, Scope};
 pub use tools::ToolInputs;

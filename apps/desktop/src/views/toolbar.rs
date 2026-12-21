@@ -262,10 +262,8 @@ impl Desktop {
                             }),
                     )
                 });
-            bar = bar.child(
-                self.command_link(id, view, cx)
-                    .when(main, |r| r.hover(|r| r.bg(rgb(p.primary_hover)))),
-            );
+            let hover = if main { p.primary_hover } else { p.tint };
+            bar = bar.child(self.command_link_with_hover(id, view, hover, cx));
         }
         bar
     }

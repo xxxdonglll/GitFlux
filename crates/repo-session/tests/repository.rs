@@ -5,6 +5,8 @@ use tempfile::TempDir;
 
 #[path = "repository/undo.rs"]
 mod undo;
+#[path = "repository/worktree.rs"]
+mod worktree;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")

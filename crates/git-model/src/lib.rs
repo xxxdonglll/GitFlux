@@ -44,6 +44,24 @@ pub struct Change {
     pub code: char,
     pub side: Side,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorktreeAction {
+    Discard,
+    DeleteUntracked,
+}
+
+impl WorktreeAction {
+    pub fn accepts(self, file: &Change) -> bool {
+        file.side == Side::Worktree
+            && file.old_path.is_none()
+            && match self {
+                Self::Discard => matches!(file.code, 'M' | 'D'),
+                Self::DeleteUntracked => file.code == '?' && !file.path.ends_with('/'),
+            }
+    }
+}
+
 /// A content patch may keep an executable-bit change or staged rename in place.
 /// Special entries and changes spanning multiple files require whole-file operations.
 pub fn regular_patch_header(header: &str) -> bool {

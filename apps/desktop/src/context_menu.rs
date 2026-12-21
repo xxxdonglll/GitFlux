@@ -1,4 +1,6 @@
 use super::*;
+mod files;
+use files::FileMenu;
 
 #[derive(Clone)]
 pub enum Target {
@@ -16,6 +18,7 @@ pub enum Target {
 pub struct Popup {
     pub pos: Point<Pixels>,
     pub target: Target,
+    files: Option<FileMenu>,
 }
 impl Desktop {
     pub fn popup(&mut self, target: Target, pos: Point<Pixels>, cx: &mut Context<Self>) {
@@ -24,11 +27,26 @@ impl Desktop {
         }
         self.menu = None;
         self.keys_state.clear_menu();
-        self.context = Some(Popup { pos, target });
+        let files = if self.page == Page::Files && !self.browser.pending {
+            FileMenu::new(
+                &target,
+                &self.status,
+                &self.browser.list,
+                &self.files_selected,
+                &self.browser.checked,
+                self.browser.generation,
+            )
+        } else {
+            None
+        };
+        self.context = Some(Popup { pos, target, files });
         cx.stop_propagation();
         cx.notify()
     }
     pub fn ask(&mut self, title: &str, prompt: String, action: Op) {
+        self.confirm_action(title, prompt, FormAction::Git(action));
+    }
+    fn confirm_action(&mut self, title: &str, prompt: String, action: FormAction) {
         self.keys_state.confirm = false;
         self.form = Some(Form {
             id: "confirm",
@@ -57,7 +75,7 @@ impl Desktop {
             id: "name",
             title: title.to_owned(),
             prompt,
-            action: Some(action),
+            action: Some(FormAction::Git(action)),
             fields: vec![input],
         });
     }
@@ -97,7 +115,7 @@ impl Desktop {
             .unwrap_or_else(|| "全部未暂存修改".to_owned());
         self.ask("丢弃更改",format!("确认丢弃 {} 的{part}？\n保留已暂存内容。此操作会改写工作区文件，无法通过 GitFlux 撤销。",file.path),Op::Discard{file,original,hunk});
     }
-    pub(super) fn context_entries(&self, p: &Popup) -> Vec<(&'static str, &'static str)> {
+    pub(super) fn context_entries(&self, p: &Popup) -> Vec<(&'static str, SharedString)> {
         let actions: &[(&'static str, &'static str)] = match &p.target {
             Target::Tab(path) => &[
                 ("home", "本地仓库与书签"),
@@ -198,11 +216,12 @@ impl Desktop {
             ],
             Target::Hunk(..) => &[("discard", "丢弃区块…")],
         };
-        let mut actions = actions.to_vec();
-        if let Target::File(f) = &p.target
-            && let Some(("stage", label)) = actions.first_mut()
-        {
-            *label = self.file_action_label(f);
+        let mut actions = actions
+            .iter()
+            .map(|&(cmd, label)| (cmd, label.into()))
+            .collect::<Vec<_>>();
+        if let Some(files) = &p.files {
+            files.add_entries(&mut actions);
         }
         actions
     }
@@ -246,9 +265,9 @@ impl Desktop {
                 s.context = None;
                 cx.notify()
             }));
-        for (i, &(cmd, label)) in actions.iter().enumerate() {
-            let checked =
-                matches!(p.target, Target::Filter) && self.browser.view.filter.label() == label;
+        for (i, (cmd, label)) in actions.into_iter().enumerate() {
+            let checked = matches!(p.target, Target::Filter)
+                && self.browser.view.filter.label() == label.as_ref();
             if !self.context_available(&p.target, cmd) {
                 menu = menu.child(
                     row()
@@ -292,13 +311,29 @@ impl Desktop {
         if !self.context_available(&p.target, cmd) {
             return;
         }
-        let t = p.target.clone();
+        let Some(Popup {
+            target: t, files, ..
+        }) = self.context.take()
+        else {
+            return;
+        };
         let s = self;
         s.keys_state.clear_menu();
-        s.context = None;
         cx.notify();
         if s.busy {
             return;
+        }
+        if let Some(files) = files {
+            if s.page != Page::Files
+                || s.browser.pending
+                || s.browser.generation != files.generation
+            {
+                s.fail("文件列表已变化，请重新选择");
+                return;
+            }
+            if files.activate(cmd, s, cx) {
+                return;
+            }
         }
         match (&t, cmd) {
             (Target::Tab(_), "home") => s.home(cx),

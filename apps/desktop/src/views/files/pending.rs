@@ -53,6 +53,7 @@ impl Desktop {
     fn pending_row(&self, i: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let list = &self.browser.list;
         let item = list.rows.get(i)?;
+        let generation = self.browser.generation;
         let depth = match item {
             FileRow::Folder { depth, .. } | FileRow::File { depth, .. } => *depth,
         };
@@ -114,7 +115,9 @@ impl Desktop {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                            s.popup(context_menu::Target::Folder(menu.clone()), e.position, cx)
+                            if s.browser.generation == generation {
+                                s.popup(context_menu::Target::Folder(menu.clone()), e.position, cx)
+                            }
                         }),
                     )
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -171,12 +174,13 @@ impl Desktop {
             .filter(|_| active)
             .unwrap_or(f)
             .clone();
-        let generation = self.browser.generation;
         Some(
             line.on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                    s.popup(context_menu::Target::File(menu.clone()), e.position, cx)
+                    if s.browser.generation == generation {
+                        s.popup(context_menu::Target::File(menu.clone()), e.position, cx)
+                    }
                 }),
             )
             .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {

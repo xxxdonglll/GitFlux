@@ -741,7 +741,7 @@ impl Desktop {
                                         title: "检出分支".into(),
                                         prompt: format!("切换到本地分支 {target}？"),
                                         fields: vec![],
-                                        action: Some(Op::Switch(target.clone())),
+                                        action: Some(FormAction::Git(Op::Switch(target.clone()))),
                                     });
                                     cx.notify();
                                 }

@@ -47,6 +47,18 @@ pub fn button(
     title: impl Into<SharedString>,
     primary: bool,
 ) -> Stateful<Div> {
+    let hover = if primary {
+        palette().primary_hover
+    } else {
+        palette().hover
+    };
+    button_base(id, title, primary).hover(move |v| v.bg(rgb(hover)))
+}
+fn button_base(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    primary: bool,
+) -> Stateful<Div> {
     row()
         .id(id)
         .gap(px(5.))
@@ -74,13 +86,6 @@ pub fn button(
             palette().text
         }))
         .cursor_pointer()
-        .hover(move |d| {
-            d.bg(rgb(if primary {
-                palette().primary_hover
-            } else {
-                palette().hover
-            }))
-        })
         .child(title.into())
 }
 /// Options within a group use a tinted background so the primary action stays distinct.
@@ -90,7 +95,7 @@ pub fn choice(
     selected: bool,
 ) -> Stateful<Div> {
     let p = palette();
-    button(id, title, false)
+    button_base(id, title, false)
         .border_color(rgb(if selected { p.nav_active } else { p.panel }))
         .bg(rgb(if selected { p.nav_active } else { p.panel }))
         .text_color(rgb(if selected { p.link } else { p.text }))

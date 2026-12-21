@@ -25,6 +25,22 @@ impl CheckedFiles {
         }
     }
 
+    pub fn all_checked(&self, files: &[Change]) -> bool {
+        !files.is_empty() && files.iter().all(|file| self.contains(file))
+    }
+
+    /// Fill a partial selection, or clear a fully checked one. Return whether
+    /// removing pinned rows may require the filtered list to be rebuilt.
+    pub fn toggle_batch(&mut self, files: &[Change]) -> bool {
+        let uncheck = self.all_checked(files);
+        for file in files {
+            if self.contains(file) == uncheck {
+                self.toggle(file);
+            }
+        }
+        uncheck
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

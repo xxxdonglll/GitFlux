@@ -371,7 +371,7 @@ impl Desktop {
             title: title.into(),
             prompt,
             fields: inputs,
-            action,
+            action: action.map(FormAction::Git),
         });
     }
     fn pick(&mut self, input: Option<Entity<InputState>>, w: &mut Window, cx: &mut Context<Self>) {
@@ -515,7 +515,7 @@ impl Desktop {
             return;
         }
         if f.id == "ignore-pattern" {
-            if let Some(Op::IgnoreFile(path)) = &f.action {
+            if let Some(FormAction::Git(Op::IgnoreFile(path))) = &f.action {
                 let rule = git_model::IgnoreRule::Pattern(v);
                 if let Err(err) = rule.line(path) {
                     self.form = Some(Form {
@@ -533,11 +533,14 @@ impl Desktop {
                 self.fail("请输入名称");
                 return;
             }
-            let op = match f.action {
-                Some(Op::BranchAt { revision, .. }) => Op::BranchAt { name: v, revision },
-                Some(Op::TagAt { revision, .. }) => Op::TagAt { name: v, revision },
-                Some(Op::RenameBranch { from, .. }) => Op::RenameBranch { from, to: v },
-                Some(Op::Track { remote_ref, .. }) => Op::Track {
+            let Some(FormAction::Git(action)) = f.action else {
+                return;
+            };
+            let op = match action {
+                Op::BranchAt { revision, .. } => Op::BranchAt { name: v, revision },
+                Op::TagAt { revision, .. } => Op::TagAt { name: v, revision },
+                Op::RenameBranch { from, .. } => Op::RenameBranch { from, to: v },
+                Op::Track { remote_ref, .. } => Op::Track {
                     remote_ref,
                     local: v,
                 },
@@ -546,7 +549,10 @@ impl Desktop {
             self.run(op, cx);
             return;
         }
-        if let Some(op) = f.action {
+        if let Some(FormAction::Worktree(plan)) = f.action {
+            return self.execute_worktree(plan, cx);
+        }
+        if let Some(FormAction::Git(op)) = f.action {
             if matches!(op, Op::Rewrite { .. }) {
                 self.organizer = None;
             }
@@ -684,7 +690,14 @@ impl Desktop {
             })
             .when(form.id != "sync-diverged", |r| {
                 let label = match form.id {
-                    "confirm" if matches!(form.action, Some(Op::Undo(_))) => "确认撤销",
+                    "confirm" => match &form.action {
+                        Some(FormAction::Git(Op::Undo(_))) => "确认撤销",
+                        Some(FormAction::Worktree(plan)) => match plan.action() {
+                            git_model::WorktreeAction::DeleteUntracked => "确认删除",
+                            git_model::WorktreeAction::Discard => "确认丢弃",
+                        },
+                        _ => "确定",
+                    },
                     "workflow" => "确认更新",
                     "ai-candidate" => "使用这份说明",
                     "pull-keep" => "保留为贮藏",
@@ -774,11 +787,20 @@ impl Desktop {
         view: Stateful<Div>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.command_link_with_hover(id, view, palette().tint, cx)
+    }
+    pub(super) fn command_link_with_hover(
+        &self,
+        id: &'static str,
+        view: Stateful<Div>,
+        hover: u32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         if !self.command_enabled(id) {
             return view.opacity(0.42);
         }
         view.cursor_pointer()
-            .hover(|v| v.bg(rgb(palette().tint)))
+            .hover(move |v| v.bg(rgb(hover)))
             .on_click(cx.listener(move |s, _, w, cx| s.trigger(id, w, cx)))
     }
     pub fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
