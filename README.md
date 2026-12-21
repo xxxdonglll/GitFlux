@@ -1,12 +1,12 @@
 <div align="center">
 
-**简体中文**　·　[English](README.en.md)
-
 <img src="apps/desktop/assets/gitflux-128.png" width="64" height="64" alt="GitFlux">
 
 # GitFlux
 
 **面向大型仓库的 Windows Git 客户端**
+
+**简体中文**　·　[English](README.en.md)
 
 按行拆分提交，让 **ChatGPT 或 DeepSeek** 起草提交说明、协助解决冲突，并记下每个文件的处理方式。
 

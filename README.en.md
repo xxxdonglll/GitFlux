@@ -1,12 +1,12 @@
 <div align="center">
 
-[简体中文](README.md)　·　**English**
-
 <img src="apps/desktop/assets/gitflux-128.png" width="64" height="64" alt="GitFlux">
 
 # GitFlux
 
 **A Windows Git client for large repositories**
+
+[简体中文](README.md)　·　**English**
 
 Stage by line. **ChatGPT or DeepSeek** can draft commit messages, resolve conflicts and document the result.
 
