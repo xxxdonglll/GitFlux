@@ -5,7 +5,8 @@ use context_menu::PickerKind;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
-    repository: bool,
+    // Even repositories with identical badges and actions have different tooltips.
+    repository: Option<u64>,
     badges: [usize; 2],
     enabled: u32,
     scale: f32,
@@ -24,17 +25,38 @@ impl Render for Toolbar {
     }
 }
 
-impl Desktop {
-    fn toolbar_ids(&self) -> &'static [&'static str] {
-        if self.repo.is_none() {
-            &["clone", "open", "create"]
-        } else {
-            &[
-                "pull", "push", "fetch", "|", "branch", "merge", "stash", "tag", "~", "remote",
-                "explorer",
-            ]
-        }
+fn toolbar_ids(repository: bool) -> &'static [&'static str] {
+    if repository {
+        &[
+            "pull",
+            "push",
+            "fetch",
+            "|",
+            "branch",
+            "merge",
+            "stash",
+            "tag",
+            "~",
+            "git-credentials",
+            "remote",
+            "explorer",
+        ]
+    } else {
+        &["clone", "open", "create"]
     }
+}
+
+fn show_label(id: &str, available: f32) -> bool {
+    match id {
+        "git-credentials" | "remote" | "explorer" => false,
+        "tag" | "stash" | "merge" | "branch" => available >= 902.,
+        "fetch" => available >= 782.,
+        "pull" | "push" => available >= 630.,
+        _ => true,
+    }
+}
+
+impl Desktop {
     fn repository_picker(&self, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let path = self
@@ -103,13 +125,13 @@ impl Desktop {
     pub(super) fn toolbar_element(&mut self, w: &Window, cx: &mut Context<Self>) -> Div {
         let scale = w.scale_factor();
         let width = f32::from(w.viewport_size().width) - self.sidebar;
-        let ids = self.toolbar_ids();
+        let ids = toolbar_ids(self.repo.is_some());
         assert!(ids.len() <= u32::BITS as usize);
         let enabled = ids.iter().enumerate().fold(0u32, |mask, (i, &id)| {
             mask | (u32::from(!matches!(id, "|" | "~") && self.command_enabled(id)) << i)
         });
         let key = Key {
-            repository: self.repo.is_some(),
+            repository: self.repo.as_ref().map(|_| self.epoch.repo),
             badges: ["pull", "push"].map(|id| self.toolbar_badge(id)),
             enabled,
             scale,
@@ -173,8 +195,10 @@ impl Desktop {
     fn toolbar(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let mut bar = row().h_full().w_full().gap(px(2.));
-        let available = f32::from(width) - self.sidebar;
-        for &id in self.toolbar_ids() {
+        // Reserve space for both sync counts, including the four-character "999+".
+        let badges = usize::from(self.status.ahead > 0) + usize::from(self.status.behind > 0);
+        let available = f32::from(width) - self.sidebar - badges as f32 * 36.;
+        for &id in toolbar_ids(self.repo.is_some()) {
             match id {
                 "~" => {
                     bar = bar.child(flex());
@@ -195,12 +219,7 @@ impl Desktop {
                 _ => i18n::localize(c.label),
             };
             let num = self.toolbar_badge(id);
-            let show_label = match id {
-                "remote" | "explorer" => false,
-                "tag" | "stash" | "merge" | "branch" => available >= 870.,
-                "fetch" => available >= 750.,
-                _ => true,
-            };
+            let show_label = show_label(id, available);
             let view =
                 row()
                     .id(("tool", id_index(&self.commands, id)))
@@ -215,7 +234,16 @@ impl Desktop {
                     .child(icon(c.icon, 16., p.muted))
                     .when(show_label, |r| r.child(label))
                     .when(!show_label, |r| {
-                        r.tooltip(move |w, cx| component::tooltip::Tooltip::new(label).build(w, cx))
+                        let hint: SharedString = match (id, self.repo.as_ref()) {
+                            ("git-credentials", Some(repo)) => {
+                                let name = repositories::tab_label(repo.path(), &self.prefs.tabs);
+                                i18n::fmt!(toolbar_git_credentials, name).into()
+                            }
+                            _ => label.into(),
+                        };
+                        r.tooltip(move |w, cx| {
+                            component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                        })
                     })
                     .when(num > 0, |r| {
                         r.child(div().text_size(px(11.)).text_color(rgb(p.link)).child(
@@ -229,5 +257,33 @@ impl Desktop {
             bar = bar.child(self.command_link(id, view, cx));
         }
         bar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{registered_commands, show_label, toolbar_ids};
+
+    #[test]
+    fn credentials_are_a_repository_only_icon_before_add_remote() {
+        assert!(!toolbar_ids(false).contains(&"git-credentials"));
+        assert!(toolbar_ids(true).ends_with(&["~", "git-credentials", "remote", "explorer"]));
+        let command = registered_commands().get("git-credentials").unwrap();
+        assert!(command.needs_repo && command.menu.is_empty());
+        assert_eq!(command.icon, "key-round");
+        for width in [594., 666., 870., 1440.] {
+            assert!(!show_label(command.id, width));
+        }
+    }
+
+    #[test]
+    fn narrow_toolbar_collapses_sync_labels_before_crowding_icons() {
+        for id in ["pull", "push"] {
+            assert!(show_label(id, 666.));
+            assert!(!show_label(id, 666. - 2. * 36.));
+        }
+        assert!(!show_label("fetch", 666.));
+        assert!(show_label("fetch", 820.));
+        assert!(show_label("branch", 1024.));
     }
 }

@@ -71,9 +71,9 @@ pub fn module() -> Module {
             Command {
                 id: "git-credentials",
                 label: i18n::id::SAVE_GIT_CREDENTIALS,
-                menu: i18n::id::REPOSITORY,
+                menu: "",
                 shortcut: "",
-                icon: "user",
+                icon: "key-round",
                 needs_repo: true,
             },
             Command {

@@ -18,7 +18,7 @@ impl Files {
                 && !t.read(cx).is_composing()
                 && matches!(s.page, Page::History | Page::Search)
             {
-                s.refresh_detail_files(s.selected.as_ref().map(|f| f.path.clone()), cx)
+                s.refresh_detail_files(s.selected.as_ref().map(|f| f.path.clone()), true, cx)
             }
         })
         .detach();
@@ -42,6 +42,7 @@ impl Desktop {
     pub(super) fn refresh_detail_files(
         &mut self,
         selected: Option<String>,
+        filtering: bool,
         cx: &mut Context<Self>,
     ) {
         // Several changes may coalesce while the old preview is already cleared.
@@ -73,7 +74,9 @@ impl Desktop {
             self.preview(None, cx);
             let exec = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
-                exec.timer(Duration::from_millis(25)).await;
+                if filtering {
+                    exec.timer(Duration::from_millis(25)).await;
+                }
                 if !this
                     .read_with(cx, |s, _| s.detail_files.generation == generation)
                     .unwrap_or(false)
@@ -129,7 +132,11 @@ impl Desktop {
                             .position(|&o| o == order)
                             .unwrap_or_default();
                         s.detail_files.order = Order::ALL[(i + 1) % Order::ALL.len()];
-                        s.refresh_detail_files(s.selected.as_ref().map(|f| f.path.clone()), cx);
+                        s.refresh_detail_files(
+                            s.selected.as_ref().map(|f| f.path.clone()),
+                            false,
+                            cx,
+                        );
                     })),
             )
             .child(

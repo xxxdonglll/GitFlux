@@ -1,6 +1,7 @@
 # pwsh 7 x64, one instance per script, generated fixtures only.
 param(
     [Parameter(Mandatory)][string]$Executable,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSHA256,
     [ValidateRange(1,120)][int]$Rounds=30,
     [string]$PresentMon,
     [ValidateSet('dark','light','system')][string]$Theme,
@@ -13,7 +14,8 @@ $qa=(New-Item -ItemType Directory -Path (Join-Path $root ("target\accept-"+[guid
 $qa
 $exe=Join-Path $qa 'GitFlux.exe'
 Copy-Item -LiteralPath $Executable -Destination $exe
-if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $root 'target\release\gitflux.exe')).Hash){throw 'Unexpected build'}
+if (!$ExpectedSHA256) { $ExpectedSHA256=(Get-FileHash (Join-Path $root 'target\release\gitflux.exe')).Hash }
+if ((Get-FileHash $exe).Hash -ne $ExpectedSHA256){throw 'Unexpected build'}
 if(![Environment]::Is64BitProcess){throw 'Use 64-bit pwsh'}
 if(-not ('FluxMetrics' -as [type])){Add-Type -Path "$PSScriptRoot/window-metrics.cs"}
 $fixtures=@{
@@ -30,7 +32,8 @@ foreach($name in $fixtures.Keys){
 . "$PSScriptRoot/probe-input.ps1"
 function Add-MemorySample {
     $totals=[FluxMetrics]::Tree($process.Id)
-    $memory.Add([pscustomobject]@{ms=[math]::Round($timer.Elapsed.TotalMilliseconds,1);processes=$totals[0];private_ws=$totals[1];total_ws=$totals[2]})
+    $process.Refresh()
+    $memory.Add([pscustomobject]@{ms=[math]::Round($timer.Elapsed.TotalMilliseconds,1);processes=$totals[0];private_ws=$totals[1];total_ws=$totals[2];desktop_cpu_ms=$process.TotalProcessorTime.TotalMilliseconds;desktop_threads=$process.Threads.Count})
 }
 function Measure-ViewSwitches {
     if('viewport_1200x800_100pct' -notin $events.event){throw 'View switching requires 100% DPI'}
@@ -38,7 +41,7 @@ function Measure-ViewSwitches {
     $switches=foreach($i in 1..$Rounds){
         foreach($page in 'history','files'){
             $marker=if($page -eq 'history'){'history_rows_next_frame'}else{'file_rows_next_frame'}
-            $y=if($page -eq 'history'){187}else{162}
+            $y=if($page -eq 'history'){151}else{117}
             $start=$timer.Elapsed.TotalMilliseconds
             $before=@(Import-Csv $trace).Count
             Invoke-ProbeClick 70 $y
@@ -133,7 +136,11 @@ function Invoke-DesktopProbe([string]$Scenario,[int]$Run){
             $rows|Export-Csv "$qa/diff.csv"
         }elseif($Scenario -eq 'memory'){
             if('memory_history' -notin $events.event){throw 'History not exercised'}
-            if($RepeatViews){Measure-ViewSwitches}
+            if($RepeatViews){
+                Measure-ViewSwitches
+                $idleStart=$timer.Elapsed.TotalSeconds
+                do { Add-MemorySample; Start-Sleep -Milliseconds 100 } while ($timer.Elapsed.TotalSeconds-$idleStart -lt 8)
+            }
             $memory|Export-Csv "$qa/memory.csv"
             try{
                 $c=Get-Counter '\GPU Process Memory(*)\Dedicated Usage','\GPU Process Memory(*)\Shared Usage' -ErrorAction SilentlyContinue

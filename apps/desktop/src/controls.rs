@@ -841,6 +841,7 @@ impl Desktop {
                         .any(|c| c.path == f.path && c.mergeable())
             }),
             "diff-external" => self.selected.as_ref().is_some_and(|f| f.code != 'U'),
+            "git-credentials" => !self.refs.remote_names.is_empty(),
             "verify-push" => self.sync.last_push.is_some(),
             "undo-local" => self.can_undo(),
             "organize" => {

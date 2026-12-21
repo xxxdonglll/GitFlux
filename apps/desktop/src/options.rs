@@ -363,6 +363,9 @@ impl Desktop {
                             error
                         }
                     })?;
+                    if s.prefs.git != current.git {
+                        s.tab_history.retain(&[]);
+                    }
                     s.prefs = current;
                     Ok(report)
                 });

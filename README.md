@@ -12,13 +12,30 @@
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.19.2][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
 ![GitFlux 中文界面。search.rs 同时出现在已暂存和未暂存列表中，右侧显示已暂存的分页调整，下方可用 DeepSeek 生成提交说明。](docs/showcase/files.png)
 
-## 大仓库实测
+## 大仓库性能
+
+在有 100 万次提交的仓库中，刷新已加载的 2 万条历史记录，中位耗时从 **847 ms** 降到 **377 ms**。在跟踪 20 万个文件的仓库中，暂存一个文件并更新状态约需 **302 ms**。
+
+| 操作 | 优化前 | 优化后 | 耗时减少 |
+| --- | ---: | ---: | ---: |
+| 刷新已加载的 2 万条历史 | 847.44 ms | 376.84 ms | **55.5%** |
+| 暂存一个文件并更新状态 | 370.68 ms | 302.16 ms | **18.5%** |
+| 取消暂存并更新状态 | 367.87 ms | 309.35 ms | **15.9%** |
+| 切换分支并更新状态 | 450.73 ms | 366.20 ms | **18.8%** |
+| 启动至显示 10,100 项变更 | 464.54 ms | 432.52 ms | **6.9%** |
+
+<sub>v0.19.2 所含优化的预览版对比 · Windows 11 · Ryzen 5 5600X · 32 GB。两版均基于 v0.19.1，按同机中位耗时计算降幅。前四项为仓库引擎耗时，最后一项计至桌面文件列表首帧。每版各测 6、6、6、12、10 次。</sub>
+
+[完整对照报告](docs/performance/preview-0191/README.md) · [中位数和 P95](docs/performance/preview-0191/distribution.csv)
+
+<details>
+<summary>v0.19.0 实测 · Unitystation、启动、资源占用和更多操作</summary>
 
 [Unitystation](https://github.com/unitystation/unitystation) 有 **155,492 个跟踪文件**。GitFlux 在后台扫描工作区时就能显示提交记录。启动后，历史首屏和完整文件状态的就绪时间中位数分别为 **294 ms** 和 **756 ms**。
 
@@ -40,8 +57,7 @@ Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 <sub>v0.19.0 · Windows 10 · i5-12400F · 32 GB · NVMe。耗时各测 30 次。资源另测 3 次，统计进程树私有工作集与整机 CPU 占比。峰值为采样最大值，启动 CPU 取前 2 秒均值。¹ 百万提交样本启用 Git commit-graph，仅含 4 个文件。</sub>
 
-<details>
-<summary>暂存、分支切换、搜索和跳转的实测数据</summary>
+**暂存、分支切换、搜索和跳转的实测数据**
 
 | 已打开仓库中的操作 | 中位数 | P95 |
 | --- | ---: | ---: |
@@ -51,9 +67,9 @@ Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 | 100 万次提交 · 搜索近期高频文本 `#999` | 75 ms | 90 ms |
 | 100 万次提交 · 跳转到第 50 万次提交 | 133 ms | 168 ms |
 
-</details>
-
 [完整性能报告与原始数据](docs/performance/v0190/README.md)
+
+</details>
 
 ## 让 AI 写清这次提交改了什么
 
@@ -81,7 +97,7 @@ Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 **撤销未推送的提交**　改动回到暂存区，未暂存的工作仍保留。原提交有历史备份，可恢复到新分支。
 
-**[保存 Git 凭据](docs/guide.md#为当前仓库保存-git-凭据)**　手动拉取、获取或推送时遇到登录问题，保存凭据后即可继续。若推送可能已生效，GitFlux 会核对远端结果，避免重复推送。
+**[保存 Git 凭据](docs/guide.md#为当前仓库保存-git-凭据)**　点击仓库工具栏右侧的钥匙即可为当前仓库保存凭据。手动拉取、获取或推送时遇到登录问题，保存凭据后即可继续。若推送可能已生效，GitFlux 会核对远端结果，避免重复推送。
 
 ## 技术栈与核心优势
 
@@ -106,7 +122,7 @@ Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.1
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.2
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/SHA256SUMS.txt

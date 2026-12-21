@@ -43,7 +43,7 @@ impl<'s> Scope<'s> {
             "rebase" => {
                 idle && status.head.is_some() && self.refs.branch_info.contains_key(&status.branch)
             }
-            "fetch-tags" | "git-credentials" | "remote-edit" | "remote-remove" => remote,
+            "fetch-tags" | "remote-edit" | "remote-remove" => remote,
             "push-tag" => remote && !self.refs.tags.is_empty(),
             "push-lease" => idle && controls::status_allows(status, command.id),
             "verify-push" => self.last_push,

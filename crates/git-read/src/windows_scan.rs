@@ -33,6 +33,7 @@ struct Index {
     dirs: Vec<(String, Dir)>,
 }
 struct Snapshot {
+    stamp: (u64, u64, u64),
     head: String,
     index: Index,
     hint: Mutex<Vec<String>>,
@@ -284,7 +285,7 @@ fn eligible(s: &Status) -> bool {
 }
 
 impl Snapshot {
-    fn new(index: Index, status: &Status) -> Option<Arc<Self>> {
+    fn new(index: Index, status: &Status, stamp: (u64, u64, u64)) -> Option<Arc<Self>> {
         let mut paths = BTreeSet::new();
         for file in &status.unstaged {
             let path = file
@@ -303,6 +304,7 @@ impl Snapshot {
                 Vec::new()
             };
         Some(Arc::new(Self {
+            stamp,
             head: status.head.clone()?,
             index,
             hint: Mutex::new(hint),
@@ -317,7 +319,16 @@ impl FullScan {
         let Some(before) = stamp(&path) else {
             return super::status(g, c);
         };
-        let cached = self.0.lock().unwrap().clone();
+        // A replaced index cannot use the speculative path query. Drop its
+        // snapshot before allocating another large index. Matching metadata
+        // never proves equality: the warm path still verifies every byte.
+        let cached = {
+            let mut slot = self.0.lock().unwrap();
+            if slot.as_ref().is_some_and(|s| s.stamp != before) {
+                *slot = None;
+            }
+            slot.clone()
+        };
         let Some(snapshot) = cached else {
             // On first open, overlap parsing with Git's authoritative full read.
             // Never use the parsed entries to answer this first request.
@@ -332,7 +343,7 @@ impl FullScan {
                 && stamp(&path) == Some(before)
                 && !c.cancelled()
             {
-                let fresh = Snapshot::new(index, &status);
+                let fresh = Snapshot::new(index, &status, before);
                 *self.0.lock().unwrap() = fresh;
             }
             return Ok(status);
@@ -399,7 +410,7 @@ impl FullScan {
                     .ok()
                     .filter(|_| stamp(&path) == Some(before))
                     .and_then(Index::parse)
-                    .and_then(|index| Snapshot::new(index, &status));
+                    .and_then(|index| Snapshot::new(index, &status, before));
                 *self.0.lock().unwrap() = fresh;
             }
         } else {

@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.19.2 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.2) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/SHA256SUMS.txt) · [性能优化预览版对照](../performance/preview-0191/README.md)
+
+1. 运行工作区检查，验证大仓库状态刷新、深层历史、切回仓库时的缓存失效和仓库工具栏的凭据入口。核对中英文首页与同机预览版对照数据，保留旧版实测环境。
+2. 核对 main 上的提交与 v0.19.2 标签。由正式发布工作流演练安装版和便携版升级、回滚与卸载，验证更新签名和两个发行包。
+3. 核对 Latest、五项附件、中英文下载链接、SHA-256 摘要及公开更新通道。
+
 ## 0.19.1 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/SHA256SUMS.txt) · [保存 Git 凭据](../guide.md#为当前仓库保存-git-凭据)

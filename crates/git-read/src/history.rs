@@ -31,6 +31,25 @@ pub fn resolve_commit(g: &Git, key: &str, c: &Cancel) -> Result<String> {
 
 pub fn history(git: &Git, q: &Query, c: &Cancel) -> Result<HistoryPage> {
     let count = q.limit.clamp(1, git_model::limits::HISTORY_PAGE);
+    read_log(git, q, c, count)
+}
+
+/// Refresh already loaded pages in one bounded walk instead of restarting
+/// git log and walking the same prefix for each page. Keep the byte limit.
+pub fn history_batch(git: &Git, q: &Query, count: usize, c: &Cancel) -> Result<HistoryPage> {
+    let size = git_model::limits::HISTORY_PAGE;
+    if q.follow || count <= size {
+        return history(git, q, c);
+    }
+    let count = count.div_ceil(size).min(10) * size;
+    match read_log(git, q, c, count) {
+        // Long subjects may fill the output buffer before the batch ends.
+        Err(e) if !c.cancelled() && e.is::<git_cli::OutputTooLarge>() => history(git, q, c),
+        other => other,
+    }
+}
+
+fn read_log(git: &Git, q: &Query, c: &Cancel, count: usize) -> Result<HistoryPage> {
     // With --follow Git must see renames in skipped commits as well.
     let drop = if q.follow { q.skip } else { 0 };
     let skip = format!("--skip={}", q.skip - drop);
@@ -117,8 +136,11 @@ pub fn history(git: &Git, q: &Query, c: &Cancel) -> Result<HistoryPage> {
         .split(|ch| *ch == 0)
         .peekable();
     let mut commits = Vec::with_capacity(count + 1);
-    let mut n = 0;
+    let mut n = 0usize;
     while let Some(marker) = fields.next() {
+        if n.is_multiple_of(128) {
+            ensure!(!c.cancelled(), i18n::ui().read_canceled);
+        }
         ensure!(marker.is_empty(), i18n::ui().unknown_history_delimiter);
         let mut next = || fields.next().context(i18n::ui().incomplete_commit_record);
         let oid = std::str::from_utf8(next()?)?;

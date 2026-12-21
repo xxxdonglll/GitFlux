@@ -162,17 +162,34 @@ impl Git {
                 input.push(0);
             }
         }
-        let args = if stage {
-            ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]
+        let paths = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+        if stage {
+            self.write(&["add", "-A", paths[0], paths[1]], Some(&input))
         } else {
-            [
-                "reset",
-                "-q",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-            ]
-        };
-        self.write(&args, Some(&input))
+            self.unstage_paths(&paths, Some(&input))
+        }
+    }
+    fn unstage_paths(&self, paths: &[&str], input: Option<&[u8]>) -> Result<String> {
+        // The post-write status already checks the worktree. Probe help once
+        // per executable/session, before writing, so older Git needs no retry.
+        let supported = self.reset_no_refresh.get_or_init(|| {
+            self.command(true, "reset")
+                .args(["reset", "-h"])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .is_ok_and(|help| {
+                    [&help.stdout, &help.stderr].iter().any(|out| {
+                        let text = String::from_utf8_lossy(out);
+                        text.contains("--no-refresh") || text.contains("--[no-]refresh")
+                    })
+                })
+        });
+        let mut args = vec!["reset", "-q"];
+        if *supported {
+            args.push("--no-refresh");
+        }
+        args.extend_from_slice(paths);
+        self.write(&args, input)
     }
     pub fn apply(&self, action: &Action) -> Result<String> {
         use Action::*;
@@ -245,7 +262,7 @@ impl Git {
             Ignore { path, rule } => self.ignore_file(path, rule),
             Unstage(f) => self.paths(f, false),
             StageAll => self.write(&["add", "-A", "--", "."], None),
-            UnstageAll => self.write(&["reset", "-q", "--", "."], None),
+            UnstageAll => self.unstage_paths(&["--", "."], None),
             Patch { file, original, .. } | Lines { file, original, .. } => {
                 ensure!(
                     file.supports_content(),

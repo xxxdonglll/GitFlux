@@ -45,6 +45,7 @@ fn removed_entries_stay_registered_and_keep_their_shortcuts() {
             "deletebranch",
             "explorer",
             "fetch",
+            "git-credentials",
             "history",
             "jump",
             "merge",
@@ -83,7 +84,7 @@ fn removed_entries_stay_registered_and_keep_their_shortcuts() {
     ] {
         assert_eq!(registry.for_key(key), Some(command));
     }
-    for ((group, _), expected) in GROUPS.iter().zip([3, 10, 9, 8]) {
+    for ((group, _), expected) in GROUPS.iter().zip([3, 9, 9, 8]) {
         assert_eq!(
             registry
                 .commands()
@@ -189,13 +190,7 @@ fn advanced_sync_requires_the_corresponding_remote_tag_or_push() {
     let status = Status::default();
     assert_eq!(
         rows(&scope(Page::History, &status, &refs), id::REPOSITORY),
-        [
-            "refresh",
-            "fetch-tags",
-            "git-credentials",
-            "remote-edit",
-            "remote-remove"
-        ]
+        ["refresh", "fetch-tags", "remote-edit", "remote-remove"]
     );
     let refs = Refs {
         tags: vec!["v1".into()],

@@ -855,11 +855,16 @@ impl Render for Desktop {
             self.focus.focus(w, cx);
         }
         if let Some(g) = &self.repo {
-            self.draft = self
-                .drafts
-                .entry(g.path().to_owned())
-                .or_insert_with(|| new_draft(w, cx))
-                .clone();
+            // Rendering a scroll frame should not allocate a new path or
+            // churn entity handles when the current draft is already bound.
+            if let Some(draft) = self.drafts.get(g.path()) {
+                if draft.entity_id() != self.draft.entity_id() {
+                    self.draft = draft.clone();
+                }
+            } else {
+                self.draft = new_draft(w, cx);
+                self.drafts.insert(g.path().to_owned(), self.draft.clone());
+            }
         }
         self.restore_undo_draft(w, cx);
         self.receive_message(w, cx);

@@ -8,7 +8,7 @@ pub use blame::blame;
 
 mod history;
 mod packed_page;
-pub use history::{history, resolve_commit};
+pub use history::{history, history_batch, resolve_commit};
 pub use packed_page::packed_first_page;
 pub fn details(g: &Git, id: &str, c: &Cancel) -> Result<Details> {
     ensure!(

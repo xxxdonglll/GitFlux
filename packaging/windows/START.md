@@ -1,4 +1,4 @@
-# GitFlux 0.19.1 · Windows x64
+# GitFlux 0.19.2 · Windows x64
 
 ## Language and installation
 
@@ -6,7 +6,7 @@ To switch to English, open 设置 → 外观与差异, select English and save. 
 
 The installer is per user. For a portable installation, extract the entire ZIP to a writable folder and run the top-level GitFlux.exe. Updates are available in Settings → Updates. The uninstaller offers to remove settings and AI credentials by default. Clear that option to keep them. Your repositories and Git credentials are preserved.
 
-For HTTP or HTTPS remotes, select Repository → Save Git credentials. Manual pulls, fetches and pushes also open this dialog for embedded, missing or rejected credentials. Check the address, especially if you push and fetch through different URLs. Saving returns you to confirmation or retries a confirmed operation once. If a push may have reached the server, GitFlux checks the remote ref without repeating the push. Use HTTPS to protect your password or token in transit.
+For HTTP or HTTPS remotes, click the key icon to the left of the cloud on the repository toolbar. Hover over the key to check the repository name. If the repository has no remotes, click the cloud to add one first. Manual pulls, fetches and pushes also open this dialog for embedded, missing or rejected credentials. Check the address, especially if you push and fetch through different URLs. Saving returns you to confirmation or retries a confirmed operation once. If a push may have reached the server, GitFlux checks the remote ref without repeating the push. Use HTTPS to protect your password or token in transit.
 
 AI is optional. Commit messages use the proposed diff. Conflict resolution may send full files, base and branch versions, and related code to the selected provider, including uncommitted work. Only use it where your project allows this.
 
@@ -24,7 +24,7 @@ AI is optional. Commit messages use the proposed diff. Conflict resolution may s
 
 ## 保存 Git 凭据
 
-打开已有的 HTTPS 仓库，选择「仓库 → 保存 Git 凭据」，核对远端地址，输入账号和密码或访问令牌。点击「保存」后先用「获取」验证权限。账号写入本仓库配置，密码或令牌由 Git for Windows 的 `wincred` 存入 Windows 凭据管理器。地址里原有的登录信息会在保存时移除。SSH 仓库继续使用 SSH 密钥。
+打开已有的 HTTPS 仓库，点击工具栏右侧、云朵左边的钥匙图标。悬停可核对仓库名。仓库还没有远端时，先点击云朵添加远端。核对远端地址，输入账号和密码或访问令牌。点击「保存」后先用「获取」验证权限。账号写入本仓库配置，密码或令牌由 Git for Windows 的 `wincred` 存入 Windows 凭据管理器。地址里原有的登录信息会在保存时移除。SSH 仓库继续使用 SSH 密钥。
 
 手动拉取、获取或推送时，若 HTTP 或 HTTPS 地址含登录信息、Git 取不到凭据或登录认证失败，会自动打开「保存 Git 凭据」。推送和获取地址不同的仓库，凭据按实际地址分别保存。建议使用 HTTPS，HTTP 会明文传输凭据。
 

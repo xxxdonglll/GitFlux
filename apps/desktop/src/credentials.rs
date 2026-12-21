@@ -3,7 +3,7 @@ use repo_session::{CredentialTarget, LoginReason, ResumeSync, SyncLogin};
 use zeroize::Zeroizing;
 
 enum Origin {
-    Menu(CredentialTarget),
+    Manual(CredentialTarget),
     Sync(SyncLogin),
 }
 
@@ -20,7 +20,7 @@ impl Form {
             return None;
         };
         match &dialog.origin {
-            Origin::Menu(_) => None,
+            Origin::Manual(_) => None,
             Origin::Sync(login) => Some(login),
         }
     }
@@ -48,7 +48,7 @@ impl Form {
 impl Dialog {
     fn target(&self) -> &CredentialTarget {
         match &self.origin {
-            Origin::Menu(target) => target,
+            Origin::Manual(target) => target,
             Origin::Sync(login) => login.credentials(),
         }
     }
@@ -106,7 +106,7 @@ impl Desktop {
                 s.busy = false;
                 match result {
                     Err(e) => s.fail(e),
-                    Ok(target) => s.credential_form(Origin::Menu(target), w, cx),
+                    Ok(target) => s.credential_form(Origin::Manual(target), w, cx),
                 }
             },
         );
@@ -194,7 +194,7 @@ impl Desktop {
             w,
             cx,
             move || match dialog.origin {
-                Origin::Menu(target) => {
+                Origin::Manual(target) => {
                     repo.save_credentials(&target, &account, &password)?;
                     Ok(None)
                 }

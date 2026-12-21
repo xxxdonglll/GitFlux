@@ -12,13 +12,30 @@ Stage by line. **ChatGPT or DeepSeek** can draft commit messages, resolve confli
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.1][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.19.2][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
 ![GitFlux shows search.rs in both panes. The diff shows the staged pagination changes, with DeepSeek available to draft a commit message.](docs/showcase/en/files.png)
 
 ## Performance on large repositories
+
+Refreshing 20,000 loaded commits in a repository with 1 million commits took **377 ms** at the median, down from **847 ms**. In a repository with 200,000 tracked files, staging one file and refreshing status took **302 ms**.
+
+| Operation | Before | After | Time saved |
+| --- | ---: | ---: | ---: |
+| Refresh 20,000 loaded commits | 847.44 ms | 376.84 ms | **55.5%** |
+| Stage one file and refresh status | 370.68 ms | 302.16 ms | **18.5%** |
+| Unstage one file and refresh status | 367.87 ms | 309.35 ms | **15.9%** |
+| Switch branches and refresh status | 450.73 ms | 366.20 ms | **18.8%** |
+| Launch to first frame showing 10,100 changes | 464.54 ms | 432.52 ms | **6.9%** |
+
+<sub>Preview of the changes shipped in v0.19.2 · Windows 11 · Ryzen 5 5600X · 32 GB. Percentages compare median times for two builds based on v0.19.1 on the same machine. The first four rows measure the repository engine. The last includes desktop rendering. Sample counts per build were 6, 6, 6, 12 and 10, respectively.</sub>
+
+[Full comparison (Chinese)](docs/performance/preview-0191/README.md) · [Medians and P95](docs/performance/preview-0191/distribution.csv)
+
+<details>
+<summary>v0.19.0 benchmarks · Unitystation, startup, resource use and other operations</summary>
 
 With **155,492 tracked files** in [Unitystation](https://github.com/unitystation/unitystation), the first page of history appeared in **294 ms** and the full working tree status was ready in **756 ms** (medians). You can browse commits while the scan continues in the background.
 
@@ -40,8 +57,7 @@ A diff with 1,000 added lines appeared in **67 ms** in the 10k-file repo. After 
 
 <sub>v0.19.0 · Windows 10 · i5-12400F · 32 GB · NVMe. Each latency has 30 samples. Three separate runs measured the process tree’s private working set and share of total CPU capacity. Peak memory is the highest sample. Startup CPU covers the first 2 seconds. ¹ The 1M-commit fixture has 4 files and a Git commit-graph.</sub>
 
-<details>
-<summary>Staging, branch switching, search and commit jumps</summary>
+**Staging, branch switching, search and commit jumps**
 
 | Action in an open repository | Median | P95 |
 | --- | ---: | ---: |
@@ -51,9 +67,9 @@ A diff with 1,000 added lines appeared in **67 ms** in the 10k-file repo. After 
 | Search for `#999` with many recent matches · 1M commits | 75 ms | 90 ms |
 | Jump to commit 500,000 · 1M commits | 133 ms | 168 ms |
 
-</details>
-
 [Full benchmark report and raw data](docs/performance/v0190/README.en.md)
+
+</details>
 
 ## A message that matches the commit
 
@@ -81,7 +97,7 @@ Trace a line to its original commit, inspect a commit on another branch and retu
 
 **Undo unpushed commits.** Changes return to the staging area, your unstaged edits stay intact, and a backup lets you recover the original commit on a new branch.
 
-**Save Git credentials.** If a manual pull, fetch or push needs a sign-in, save your credentials to continue. If the push may already have succeeded, GitFlux checks the remote to avoid sending it twice.
+**Save Git credentials.** Use the key on the repository toolbar to save credentials for the current repository. If a manual pull, fetch or push needs a sign-in, save your credentials to continue. If the push may already have succeeded, GitFlux checks the remote to avoid sending it twice.
 
 ## Technology and design
 
@@ -106,7 +122,7 @@ Repository operations require [Git for Windows](https://git-scm.com/download/win
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/GitFlux-0.19.1-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.1
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.1/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.2
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/SHA256SUMS.txt

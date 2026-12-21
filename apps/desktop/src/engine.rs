@@ -144,6 +144,7 @@ impl Desktop {
         if self.busy {
             return;
         }
+        self.tab_history.retain(&self.prefs.tabs);
         self.stop();
         self.repo = None;
         self.preview_latest_stash = false;
@@ -161,6 +162,7 @@ impl Desktop {
             return;
         }
         let next = self.prefs.close(path);
+        self.tab_history.retain(&self.prefs.tabs);
         if self.repo.as_ref().is_some_and(|g| g.path() == path) {
             self.home(cx);
             if let Some(next) = next {
@@ -189,6 +191,7 @@ impl Desktop {
     pub fn only_tab(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.repo.as_ref().is_some_and(|g| g.path() == path) {
             self.prefs.tabs.retain(|p| p == path);
+            self.tab_history.retain(&[]);
             self.save_session();
         } else {
             self.open_tab(path.to_owned(), None, OpenMode::Only, cx)
@@ -253,15 +256,27 @@ impl Desktop {
                         return;
                     }
                 };
+                if mode != OpenMode::Only
+                    && let Some(old) = &s.repo
+                    && old.path() != repo.path()
+                {
+                    s.tab_history.remember(old);
+                }
                 s.stop();
                 timings::mark("repository_open");
                 let root = repo.path().to_owned();
                 if mode == OpenMode::Only {
                     s.prefs.tabs.clear();
+                    s.tab_history.retain(&[]);
                 }
+                let unchanged = mode == OpenMode::Restore
+                    && s.prefs.last.as_ref() == Some(&root)
+                    && s.prefs.recent.first() == Some(&root)
+                    && s.prefs.tabs.contains(&root);
                 s.prefs.remember(&root);
+                s.tab_history.retain(&s.prefs.tabs);
                 s.info(i18n::ui().ready);
-                if let Err(e) = s.prefs.save() {
+                if !unchanged && let Err(e) = s.prefs.save() {
                     s.fail(e)
                 }
                 s.amend = None;
@@ -391,9 +406,11 @@ impl Desktop {
                     let message = g.resolution_message(&status);
                     let rows = prepared
                         .filter(|_| status.changed_paths >= refresh::ASYNC_ROWS)
-                        .map(|(generation, view, mut checks)| {
+                        .map(|(generation, view, original)| {
+                            let mut checks = original.clone();
                             checks.reconcile(&status);
-                            (generation, view.build_with_checks(&status, &checks))
+                            let list = view.build_with_checks(&status, &checks);
+                            (generation, original, checks, list)
                         });
                     (status, partial, g.active_pull(), message, rows)
                 };
@@ -452,7 +469,19 @@ impl Desktop {
                         if check_undo {
                             s.check_undo(cx);
                         }
-                        s.browser.checked.reconcile(&s.status);
+                        // A checkbox click can change the selection without
+                        // changing the list generation while the worker runs.
+                        let prepared = rows.filter(|(generation, original, _, _)| {
+                            *generation == s.browser.generation
+                                && s.browser.checked.same_snapshot(original)
+                        });
+                        let ready = if let Some((_, _, checks, list)) = prepared {
+                            s.browser.checked = checks;
+                            Some(list)
+                        } else {
+                            s.browser.checked.reconcile(&s.status);
+                            None
+                        };
                         if recover && s.page == Page::History {
                             s.cancel_history();
                             s.page = Page::Files;
@@ -467,8 +496,7 @@ impl Desktop {
                         timings::status(s.status.staged.len(), s.status.unstaged.len());
                         if s.page == Page::Files {
                             s.load_author(cx);
-                            if let Some((generation, list)) = rows
-                                && generation == s.browser.generation
+                            if let Some(list) = ready
                                 && !reset_filter
                                 && !reset_checks
                             {
@@ -488,6 +516,9 @@ impl Desktop {
             self.epoch.refs += 1;
             let g = self.repo.clone().unwrap();
             g.clear_previews();
+            // This consumes the inactive tab's entry exactly once. Subsequent
+            // refreshes, including F5 and post-write reads, have no fallback.
+            self.tab_history.restore(&g);
             if matches!(self.page, Page::History | Page::Search)
                 && let Some(i) = self.timeline.selected
                 && self
@@ -835,7 +866,7 @@ impl Desktop {
                             "commit_details_ready"
                         });
                         s.details = details;
-                        s.refresh_detail_files(selected, cx)
+                        s.refresh_detail_files(selected, false, cx)
                     }
                     Err(e) if trigger.silent(&e) => {}
                     Err(e) => s.fail(e),
@@ -914,7 +945,7 @@ impl Desktop {
                 } else {
                     g.diff(&f, &id, &token)?
                 };
-                if previous.as_deref() == Some(raw.as_str()) {
+                if token.cancelled() || previous.as_deref() == Some(raw.as_str()) {
                     return Ok(None);
                 }
                 let mut info = workspace::PatchInfo::inspect(&raw);
@@ -926,6 +957,9 @@ impl Desktop {
                     .old_path
                     .as_ref()
                     .map(|old| i18n::fmt!(renamed_file, old, f.path));
+                if token.cancelled() {
+                    return Ok(None);
+                }
                 let parsed = if !info.too_long && !info.binary {
                     DiffFile::parse(&raw).unwrap_or_default()
                 } else {

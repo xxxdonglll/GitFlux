@@ -20,6 +20,7 @@ pub use assistant::{
 mod preview;
 mod pull;
 mod recent_history;
+pub use recent_history::TabHistory;
 mod scope;
 mod sync;
 pub use git_cli::{Divergence, Progress, SyncOutcome, SyncPlan, Transfer};
@@ -230,7 +231,15 @@ impl Repository {
         anchor: Option<&str>,
         c: &Cancel,
     ) -> Result<HistoryPage> {
-        let mut page = self.history(q, c)?;
+        let size = git_model::limits::HISTORY_PAGE;
+        let read = |query: &Query, remaining: usize| {
+            if remaining > size && query.limit == size && !query.follow {
+                git_read::history_batch(&self.git, query, remaining, c)
+            } else {
+                self.history(query, c)
+            }
+        };
+        let mut page = read(q, previous)?;
         let mut depth = page.commits.len();
         let mut found = anchor.is_none_or(|id| page.commits.iter().any(|commit| commit.id == id));
         while page.more && (depth < previous || (!found && depth < previous.saturating_add(4000))) {
@@ -239,7 +248,7 @@ impl Repository {
                 limit: git_model::limits::HISTORY_PAGE,
                 ..q.clone()
             };
-            let batch = self.history(&next, c)?;
+            let batch = read(&next, previous.saturating_sub(depth))?;
             if batch.commits.is_empty() {
                 page.more = false;
                 break;

@@ -244,3 +244,80 @@ fn first_page_observes_external_changes_and_cancel() {
     token.cancel();
     assert!(repo.history(&q, &token).is_err());
 }
+
+#[test]
+fn unstage_refresh_keeps_external_changes_and_untracked_files() {
+    use git_model::Action;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("unstage");
+    let repo = init(&dir);
+    commit(&dir, "a", "base a");
+    commit(&dir, "b", "base b");
+    let token = Cancel::default();
+    let direct = git_cli::Git::open(&dir, Path::new("git")).unwrap();
+    fs::write(dir.join("a"), "first version").unwrap();
+    fs::write(dir.join("b"), "another staged file").unwrap();
+    repo.execute(&Action::StageAll).unwrap();
+    let files = repo.status(&token).unwrap().staged;
+    assert_eq!(files.len(), 2);
+    fs::write(dir.join("a"), "latest version").unwrap();
+    fs::write(dir.join("extra"), "external").unwrap();
+    repo.execute(&Action::Unstage(vec![files[0].clone()]))
+        .unwrap();
+    let status = repo.status(&token).unwrap();
+    assert_eq!(status, git_read::status(&direct, &token).unwrap());
+    assert_eq!(status.staged, [files[1].clone()]);
+    repo.execute(&Action::UnstageAll).unwrap();
+    let status = repo.status(&token).unwrap();
+    assert_eq!(status, git_read::status(&direct, &token).unwrap());
+    assert_eq!(status.unstaged.len(), 3);
+    assert!(status.staged.is_empty());
+    assert_eq!(fs::read_to_string(dir.join("a")).unwrap(), "latest version");
+}
+
+#[test]
+fn switched_tabs_observe_external_edits_without_mixing_worktrees() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("one").join("repo");
+    let b = tmp.path().join("two").join("repo");
+    for dir in [&a, &b] {
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        init(dir);
+        commit(dir, "file", if dir == &a { "one" } else { "two" });
+        // Only repositories with a pack are eligible for tab reuse.
+        git(dir, &["repack", "-ad"]);
+    }
+    let q = git_model::Query {
+        limit: 200,
+        ..Default::default()
+    };
+    let token = Cancel::default();
+    let mut tabs = repo_session::TabHistory::default();
+    let mut visit = |dir: &Path| {
+        let repo = Repository::open(dir, Path::new("git")).unwrap();
+        repo.clear_previews();
+        tabs.restore(&repo);
+        let page = repo.history(&q, &token).unwrap();
+        let direct = git_cli::Git::open(dir, Path::new("git")).unwrap();
+        assert_eq!(page, git_read::history(&direct, &q, &token).unwrap());
+        assert_eq!(
+            repo.status(&token).unwrap(),
+            git_read::status(&direct, &token).unwrap()
+        );
+        tabs.remember(&repo);
+        page
+    };
+    let first = visit(&a);
+    assert_ne!(first, visit(&b));
+    fs::write(a.join("file"), "edited").unwrap();
+    assert_eq!(first, visit(&a));
+    git(&a, &["tag", "new-label"]);
+    let tagged = visit(&a);
+    assert_ne!(first, tagged);
+    git(&a, &["config", "--local", "log.showSignature", "false"]);
+    assert_eq!(tagged, visit(&a));
+    git(&a, &["switch", "-c", "other"]);
+    let id = commit(&a, "file", "updated");
+    visit(&b);
+    assert_eq!(visit(&a).commits[0].id, id);
+}

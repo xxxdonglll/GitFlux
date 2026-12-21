@@ -8,6 +8,11 @@ use std::{collections::HashSet, sync::Arc};
 pub struct CheckedFiles(Arc<HashSet<String>>);
 
 impl CheckedFiles {
+    /// True only while neither copy of a shared selection has been edited.
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn count(&self) -> usize {
         self.0.len()
     }
@@ -68,18 +73,30 @@ impl CheckedFiles {
             return;
         }
         let mut keep = HashSet::with_capacity(self.count().min(status.unstaged.len()));
-        let paths = Arc::make_mut(&mut self.0);
-        for f in &status.unstaged {
-            if f.code != 'U'
-                && let Some(path) = paths.take(&f.path)
-            {
-                keep.insert(path);
-                if paths.is_empty() {
-                    break;
+        // The UI may still own the original set. Avoid cloning it in full
+        // just to throw the newly staged paths away.
+        if let Some(paths) = Arc::get_mut(&mut self.0) {
+            for f in &status.unstaged {
+                if f.code != 'U'
+                    && let Some(path) = paths.take(&f.path)
+                {
+                    keep.insert(path);
+                    if paths.is_empty() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for f in &status.unstaged {
+                if f.code != 'U' && self.0.contains(&f.path) {
+                    keep.insert(f.path.clone());
+                    if keep.len() == self.count() {
+                        return;
+                    }
                 }
             }
         }
-        *paths = keep;
+        self.0 = Arc::new(keep);
     }
 
     pub fn batch(&self, status: &Status) -> Vec<Change> {
@@ -87,4 +104,27 @@ impl CheckedFiles {
         batch.extend(status.unstaged.iter().filter(|f| self.contains(f)).cloned());
         batch
     }
+}
+
+#[test]
+fn background_checks_never_replace_a_newer_click() {
+    let file = |p: &str, code| Change::from_path(p.into(), code, Side::Worktree);
+    let mut ui = CheckedFiles::default();
+    for p in ["keep", "gone", "conflict"] {
+        ui.toggle(&file(p, 'M'));
+    }
+    let original = ui.clone();
+    let mut pending = original.clone();
+    let status = Status {
+        unstaged: vec![file("keep", 'M'), file("conflict", 'U'), file("new", '?')],
+        ..Default::default()
+    };
+    pending.reconcile(&status);
+    assert!(original.same_snapshot(&ui));
+    assert_eq!(pending.batch(&status), [file("keep", 'M')]);
+    assert_eq!(pending.count(), 1);
+    ui.toggle(&file("new", '?'));
+    assert!(!original.same_snapshot(&ui));
+    ui.reconcile(&status);
+    assert_eq!(ui.batch(&status), [file("keep", 'M'), file("new", '?')]);
 }

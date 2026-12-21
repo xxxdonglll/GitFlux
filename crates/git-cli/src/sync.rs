@@ -152,15 +152,24 @@ impl Git {
     }
     pub(super) fn single_remote_url(&self, name: &str, push: bool) -> Result<String> {
         validate_ref(name)?;
-        ensure!(
-            self.text(&["remote"])?.lines().any(|r| r == name),
-            i18n::ui().choose_a_configured_remote
-        );
-        let result = if push {
-            self.text(&["remote", "get-url", "--push", "--all", name])?
-        } else {
-            self.text(&["remote", "get-url", "--all", name])?
-        };
+        // Both are local reads. Keep the exact-name check even when Git
+        // resolves a URL, and never reuse it across confirmation boundaries.
+        let result = std::thread::scope(|scope| -> Result<String> {
+            let names = scope.spawn(|| self.text(&["remote"]));
+            let url = if push {
+                self.text(&["remote", "get-url", "--push", "--all", name])
+            } else {
+                self.text(&["remote", "get-url", "--all", name])
+            };
+            let names = names
+                .join()
+                .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_git_output))??;
+            ensure!(
+                names.lines().any(|r| r == name),
+                i18n::ui().choose_a_configured_remote
+            );
+            url
+        })?;
         let mut lines = result.lines();
         let url = lines.next().context(i18n::ui().set_remote_url_first)?;
         ensure!(lines.next().is_none(), i18n::ui().multiple_remote_urls);
@@ -187,8 +196,14 @@ impl Git {
             );
             Ok(out.trim_end().into())
         };
-        let remote = field("remote")?;
-        let target = field("merge")?;
+        let (remote, target) = std::thread::scope(|scope| -> Result<_> {
+            let remote = scope.spawn(|| field("remote"));
+            let target = field("merge");
+            let remote = remote
+                .join()
+                .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_git_output))??;
+            Ok((remote, target?))
+        })?;
         let name = target
             .strip_prefix("refs/heads/")
             .context(i18n::ui().upstream_is_not_a_remote_branch)?;

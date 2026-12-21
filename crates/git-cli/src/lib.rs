@@ -53,7 +53,18 @@ pub struct Git {
     reader: PathBuf,
     git_dir: PathBuf,
     common_dir: PathBuf,
+    reset_no_refresh: Arc<std::sync::OnceLock<bool>>,
 }
+
+#[derive(Debug)]
+pub struct OutputTooLarge;
+
+impl std::fmt::Display for OutputTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(i18n::ui().result_too_large)
+    }
+}
+impl std::error::Error for OutputTooLarge {}
 
 fn read_capped(reader: impl Read, cap: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -139,6 +150,7 @@ impl Git {
         let git_dir = path.join(".git");
         Self {
             common_dir: git_dir.clone(),
+            reset_no_refresh: Arc::default(),
             reader: read_executable(&executable),
             git_dir,
             config: RepoConfig { path, executable },
@@ -403,7 +415,7 @@ impl Git {
         let diag = err
             .join()
             .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_git_errors))??;
-        ensure!(out.len() <= cap, i18n::ui().result_too_large);
+        ensure!(out.len() <= cap, OutputTooLarge);
         let conflict = (args.contains(&"--no-index") || matches!(args[0], "merge-tree" | "grep"))
             && status.code() == Some(1);
         if !status.success() && !conflict {
