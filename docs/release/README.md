@@ -9,6 +9,14 @@
 3. 确认标签指向主分支的发布提交，下载五项附件并校验摘要。运行 `verify-release` 检查公开更新通道、两个发行包和同版本跳过逻辑。
 4. 核对中文与英文首页的互链、下载按钮和实机界面。确认更新页显示 0.19.0。
 
+### 0.19.0 公开通道复核
+
+[发布任务](https://github.com/xxxdonglll/GitFlux/actions/runs/50757983433)已完成签名、双包校验和正式发布。发布后的最后一项检查在五次请求中均读到 0.18.1，导致该次运行显示失败。
+
+随后从公开下载地址重新获取五项附件，逐项比对 GitHub 提供的 SHA-256 值，并用 `SHA256SUMS.txt` 核对另外四个文件。使用同一版本的 `verify-release` 对下载目录和匿名更新通道各验证一次，均返回 0.19.0，通过签名、包内容和同版本跳过检查。中英文软件更新页截图取自公开便携版。
+
+复核已发布版本时，在对应标签的源码目录中运行 `cargo run --locked --release -p updates --example verify-release`。该命令会检查当时的最新稳定版，下一次正式发布后应切换到新标签复核。
+
 ## 0.18.1 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.18.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.18.1/SHA256SUMS.txt) · [文件右键操作](../guide.md#右键处理未提交文件)

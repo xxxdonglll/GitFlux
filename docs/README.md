@@ -2,7 +2,7 @@
 
 0.3.0 之后保留已有能力，新增功能以 [GitHub Desktop](https://docs.github.com/zh/desktop) 的日常流程为参照。保留功能沿用 Sourcetree for Windows 3.4.33 简体中文版的默认布局。首发 Windows，保留跨平台边界。用户数据和项目仓库不属于安装包。
 
-- [下载 GitFlux 与源码构建](../README.md) · [操作指南](guide.md)
+- [下载 GitFlux](../README.md) · [从源码构建](#从源码构建) · [Build from source](#build-from-source) · [操作指南](guide.md)
 - [语言资源和模块配置](architecture/configuration.md)
 - [自动更新与签名](architecture/auto-update.md) · [Windows 发行检查](release/README.md) · [0.15.0 性能复测](performance/v0150/README.md)
 - [AI 模块实现与本地验证](architecture/ai.md) · [ChatGPT 订阅接入](architecture/ai.md#9-chatgpt-订阅接入) · [使用 AI 助手](guide.md#使用-ai-助手)
@@ -50,3 +50,25 @@
 - [Windows 发布检查表](release/README.md)
 
 改动模块职责时更新架构说明，修改功能时同步更新操作清单与测试。性能报告应标出机器和样本。后续范围以[开发计划](milestones.md)为准。各版报告保留当时的进度与设想，实际可用范围以根目录说明及验收记录为准。
+
+## 从源码构建
+
+Windows x64 需要 Rust stable MSVC、Visual Studio C++ 构建工具、Windows SDK 和 Git for Windows。以下命令使用 PowerShell 7。
+
+```powershell
+git clone https://github.com/xxxdonglll/GitFlux.git
+cd GitFlux
+cargo run --release --locked -p gitflux
+```
+
+运行 `./tools/verify.ps1` 检查格式、执行 Clippy、测试和发布构建。源码构建不会自动替换开发程序。打开仓库可能触发本机钩子、过滤器和凭据助手，建议先用[独立示例仓库](guide.md)验证。
+
+## Build from source
+
+On Windows x64, install stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools, the Windows SDK and Git for Windows. From the repository root in PowerShell 7, run `cargo run --release --locked -p gitflux`. Use `./tools/verify.ps1` for formatting checks, Clippy, workspace tests and a release build.
+
+Source builds do not replace themselves through the updater. Opening a repository may run Git hooks, filters and credential helpers. Use a trusted repository for testing.
+
+## 反馈与许可
+
+[反馈问题](https://github.com/xxxdonglll/GitFlux/issues)时请附上复现步骤、Windows 版本、Git 版本和应用版本，并移除私有地址、文件内容与凭据。GitFlux 自有代码使用 [MIT 许可证](../LICENSE)。依赖和第三方素材保留各自的许可，发行包中的 `THIRD-PARTY.txt` 提供依赖声明及源码链接。
