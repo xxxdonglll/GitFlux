@@ -1,5 +1,6 @@
 """Reopen the result independently of model code. Reject loss of shared data."""
 import io
+import json
 import zipfile
 from collections import Counter
 import openpyxl
@@ -34,6 +35,9 @@ assert merged, "No worksheets"
 assert set.intersection(*(p for _, p in books)) <= parts <= set.union(*(p for _, p in books)), "Lost or added embedded objects"
 common = set.intersection(*(set(b) for b, _ in books))
 assert common <= merged.keys(), "Missing common sheet"
+# The application supplies the proposed locations as data, separately from
+# the model's verification code. Only require exact coordinates on stable grids.
+locations = set(json.loads(points)) if "points" in globals() else None
 for name in common:
     src = [b[name] for b, _ in books]
     cells, ranges, state = merged[name]
@@ -42,6 +46,21 @@ for name in common:
         assert state == src[0][2], "Changed sheet visibility"
     if all(s == src[0] for s in src):
         assert merged[name] == src[0], "Changed untouched sheet " + name
+    # With a stable grid, compare at the original coordinates. A multiset
+    # alone misses swapped values and one-sided updates lost in a conflict.
+    if len(src) == 3 and all(c.keys() == src[0][0].keys() for c, _, _ in src):
+        for key in src[0][0]:
+            old, a, b = (c[key] for c, _, _ in src)
+            assert key in cells, "Missing cell " + name + "!" + key
+            value = cells[key]
+            if locations is not None and a != b and old not in (a, b):
+                assert name + "!" + key in locations, "Missing decision for " + name + "!" + key
+            # Value and type are a pair. Styles, comments and links can
+            # change independently on the other side.
+            for field in (slice(0, 2), 2, 3, 4):
+                if a[field] == b[field] or old[field] in (a[field], b[field]):
+                    expected = b[field] if a[field] == old[field] else a[field]
+                    assert value[field] == expected, "Lost change at " + name + "!" + key
     # Compare multisets to tolerate reordered rows and inserted records.
     shared = Counter(src[0][0].values())
     for other, _, _ in src[1:]:

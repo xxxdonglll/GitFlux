@@ -33,7 +33,7 @@ fn english_resolution_describes_changes_without_translating_source() {
         fn generate(&self, req: Request<'_>, _: &Stop<'_>) -> Result<Response> {
             assert!(req.instruction.contains("English"));
             Ok(Response {
-                json: r#"{"answers":[{"id":1,"text":"合并后的代码","reason":"kept both checks"}]}"#
+                json: r#"{"answers":[{"id":1,"text":"合并后的代码","decision":{"leftChange":"check width","rightChange":"check height","resolution":"check both dimensions","reason":"they have independent bounds"}}]}"#
                     .to_owned(),
                 tokens: None,
             })
@@ -51,7 +51,12 @@ fn english_resolution_describes_changes_without_translating_source() {
     })
     .unwrap();
     assert_eq!(plan.resolved, [Some("合并后的代码\n".to_string())]);
-    assert_eq!(plan.explanations, ["Merged both changes, kept both checks"]);
+    assert_eq!(
+        plan.explanations,
+        [
+            "#1 Left change check width · Right change check height · Resolution check both dimensions · Reason they have independent bounds"
+        ]
+    );
 }
 #[test]
 fn two_sided_markers_require_matching_stages_and_keep_resolution_details() {
@@ -59,7 +64,7 @@ fn two_sided_markers_require_matching_stages_and_keep_resolution_details() {
     let file = example(text, ["base", "left", "right"]);
     let m = Model(|v: Value| {
         assert_eq!(v["files"][0]["before"], "base");
-        json!({"answers":[{"id":1, "text":"both", "reason":"保留检查并合入分页\n逻辑"}]})
+        json!({"answers":[{"id":1, "text":"both", "decision":{"leftChange":"增加检查","rightChange":"增加分页","resolution":"检查后再\n分页","reason":"过滤后才能确定页数"}}]})
     });
     let plan = Solver {
         model: &m,
@@ -70,7 +75,12 @@ fn two_sided_markers_require_matching_stages_and_keep_resolution_details() {
     .solve(&[file], |_| Ok(vec![]))
     .unwrap();
     assert_eq!(plan.resolved, [Some("both\r\n".into())]);
-    assert_eq!(plan.explanations, ["合并双方改动，保留检查并合入分页逻辑"]);
+    assert_eq!(
+        plan.explanations,
+        [
+            "#1 左侧改动 增加检查 · 右侧改动 增加分页 · 最终处理 检查后再 分页 · 原因 过滤后才能确定页数"
+        ]
+    );
     assert!(parts(&example(text, ["base", "unrelated", "right"])).is_none());
     assert!(
         parts(&example(
@@ -80,6 +90,109 @@ fn two_sided_markers_require_matching_stages_and_keep_resolution_details() {
         .is_none()
     );
 }
+fn minimum_decision() -> Value {
+    json!({"leftChange":"下限从 10 调到 15","rightChange":"下限从 10 调到 12",
+        "resolution":"下限设为 15","reason":"12 不能满足至少 15 的约束"})
+}
+
+#[test]
+fn incomplete_or_generic_decisions_never_reach_the_draft() {
+    for (key, value) in [
+        ("leftChange", ""),
+        ("rightChange", "右侧改动"),
+        ("resolution", "采用左侧版本。"),
+        ("resolution", "合并双方改动"),
+        ("resolution", "Kept the right version."),
+        ("reason", "合并双方"),
+        ("reason", "Merged both changes"),
+        ("reason", "下限设为 15。"),
+        ("reason", "下限从 10 调到 15"),
+        ("rightChange", "右侧相对基线的变化"),
+        ("resolution", "actual result"),
+        ("reason", "password=bad"),
+        ("reason", "   "),
+        ("leftChange", &"宽".repeat(161)),
+    ] {
+        let mut note = minimum_decision();
+        note[key] = json!(value);
+        let decision: Decision = serde_json::from_value(note).unwrap();
+        assert!(decision.render().is_none(), "{key} = {value}");
+    }
+    let file = example(DISK, ["base", "left", "right"]);
+    let m = Model(|_| json!({"answers":[{"id":1,"text":"left","reason":"采用左侧版本"}]}));
+    let mut usage = Usage::default();
+    let plan = Solver {
+        model: &m,
+        stop: &|| false,
+        progress: &|_| {},
+        usage: &mut usage,
+    }
+    .solve_batch(&[file], |_| Ok(vec![]), |_| {}, true)
+    .unwrap();
+    assert_eq!(usage.requests, 2);
+    assert_eq!(plan.resolved, [None]);
+    assert_eq!(plan.explanations, [i18n::ui().incomplete_decision]);
+}
+
+#[test]
+fn a_missing_decision_keeps_the_entire_file_out_of_an_independent_preview() {
+    let current = format!("{DISK}gap\n{DISK}");
+    let multiple = example(&current, ["base", "left", "right"]);
+    let single = ConflictText {
+        path: "b.cs",
+        ..example(DISK, ["base", "left", "right"])
+    };
+    let model = Model(|_| {
+        json!({"answers":[
+            {"file":1,"id":1,"text":"left","decision":minimum_decision()},
+            {"file":1,"id":2,"text":"right"},
+            {"file":2,"id":1,"text":"left","decision":minimum_decision()}
+        ]})
+    });
+    let plan = Solver {
+        model: &model,
+        stop: &|| false,
+        progress: &|_| {},
+        usage: &mut Usage::default(),
+    }
+    .solve_batch(&[multiple, single], |_| Ok(vec![]), |_| {}, true)
+    .unwrap();
+    assert_eq!(plan.resolved, [None, Some("left\n".into())]);
+    assert_eq!(plan.explanations[0], i18n::ui().incomplete_decision);
+    assert!(plan.explanations[1].contains("原因 12 不能满足至少 15 的约束"));
+}
+
+#[test]
+fn one_correction_recovers_two_out_of_order_points_without_generic_side_labels() {
+    let current = format!("{DISK}gap\n{DISK}");
+    let file = example(&current, ["base", "left", "right"]);
+    let count = AtomicUsize::new(0);
+    let m = Model(|_| {
+        let mut d = minimum_decision();
+        if count.fetch_add(1, Ordering::Relaxed) == 0 {
+            d["resolution"] = json!("采用左侧版本");
+        }
+        json!({"answers":[{"id":2,"text":"right","decision":{
+            "leftChange":"宽度改为 800","rightChange":"宽度改为 900",
+            "resolution":"宽度设为 900","reason":"面板至少需要 900 像素"}},
+            {"id":1,"text":"left","decision":d}]})
+    });
+    let plan = Solver {
+        model: &m,
+        stop: &|| false,
+        progress: &|_| {},
+        usage: &mut Usage::default(),
+    }
+    .solve(&[file], |_| Ok(vec![]))
+    .unwrap();
+    assert_eq!(count.load(Ordering::Relaxed), 2);
+    assert_eq!(plan.resolved, [Some("left\ngap\nright\n".into())]);
+    let lines = plan.explanations[0].lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("#1 左侧改动 下限") && lines[0].ends_with("15 的约束"));
+    assert!(lines[1].starts_with("#2 左侧改动 宽度") && lines[1].ends_with("900 像素"));
+}
+
 #[test]
 fn long_file_delivers_all_four_versions_without_utf8_gaps() {
     let build = |s: &str| {
@@ -105,7 +218,7 @@ fn long_file_delivers_all_four_versions_without_utf8_gaps() {
             return json!({"part":v["part"],"note":"完整段，保留开头单位"});
         }
         assert!(v["files"][0]["notes"].as_array().unwrap().len() >= 8);
-        json!({"answers":[{"file":1,"id":1,"text":"both"}]})
+        json!({"answers":[{"file":1,"id":1,"text":"both","decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}]})
     });
     let result = resolve(&m, &file, &|| false).unwrap().unwrap();
     assert_eq!(result, texts[0].replace(DISK, "both\n"));
@@ -138,7 +251,7 @@ fn simple_or_grouped_depends_on_file_count_not_block_count() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|d| json!({"file":d["file"],"id":1,"text":d["path"]}))
+                .map(|d| json!({"file":d["file"],"id":1,"text":d["path"],"decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}))
                 .collect::<Vec<_>>();
             json!({"answers":a})
         });
@@ -165,11 +278,11 @@ fn blocked_or_ambiguous_replies_are_not_written() {
     let f = example(DISK, ["base", "left", "right"]);
     for reply in [
         json!({"answers":[{"file":2,"id":1,"text":"wrong"}]}),
-        json!({"answers":[{"file":1,"id":1,"text":"password=bad"}]}),
+        json!({"answers":[{"file":1,"id":1,"text":"password=bad","decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}]}),
         json!({"search":"Reduce","command":"ignored"}),
         json!({"read":2}),
         json!({"search":"Reduce"}),
-        json!({"answers":[{"id":1,"text":"Reduce()"}],"edits":[{"source":1,"file":2,"old":"Reduce()","new":"Reduce(1)","symbol":"Reduce"}]}),
+        json!({"answers":[{"id":1,"text":"Reduce()","decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}],"edits":[{"source":1,"file":2,"old":"Reduce()","new":"Reduce(1)","symbol":"Reduce"}]}),
     ] {
         assert!(resolve(&Model(|_| reply.clone()), &f, &|| false).is_err())
     }
@@ -183,7 +296,7 @@ fn semantic_risk_gets_a_review_and_can_veto_an_otherwise_valid_answer() {
         if v.get("input").is_some() {
             json!({"ok":false,"reason":"比例重复换算"})
         } else {
-            json!({"answers":[{"id":1,"text":"return percent / 100;"}]})
+            json!({"answers":[{"id":1,"text":"return percent / 100;","decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}]})
         }
     });
     assert!(

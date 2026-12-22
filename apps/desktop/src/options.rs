@@ -303,6 +303,9 @@ impl Desktop {
 
     pub(super) fn save_options(&mut self, form: Form, cx: &mut Context<Self>) {
         self.options.key_test.cancel();
+        if let Some(p) = &self.options.selectors {
+            p.agent.cancel.cancel()
+        }
         self.options.checking = false;
         let secret = match self.connection_change(&form, cx) {
             Ok(value) => value,

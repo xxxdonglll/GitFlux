@@ -22,7 +22,7 @@ fn sample() -> ConflictText<'static> {
 #[test]
 fn strict_answers_preserve_context_and_crlf() {
     let merged = resolve(
-        &Fake(r#"{"answers":[{"id":1,"text":"a\nb"}]}"#),
+        &Fake(r#"{"answers":[{"id":1,"text":"a\nb","decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}]}"#),
         &sample(),
         &|| false,
     )

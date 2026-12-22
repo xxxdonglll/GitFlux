@@ -631,7 +631,9 @@ impl Repository {
             }
             history.push(format!("{phase} · {summary}"));
             if !more {
-                let metering = if usage.metered == usage.requests {
+                let metering = if usage.metered == 0 {
+                    i18n::ui().ai_usage_unavailable.to_owned()
+                } else if usage.metered == usage.requests {
                     format!("{} tokens", usage.tokens)
                 } else {
                     i18n::fmt!(

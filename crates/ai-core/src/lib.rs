@@ -2,6 +2,26 @@
 pub mod limits;
 pub mod rules;
 
+/// Independent local digests let an interrupted preview report the first
+/// changed input without storing paths, message contents or Git objects.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConflictStamp {
+    pub head: Vec<u8>,
+    pub operation: Vec<u8>,
+    pub index: Vec<u8>,
+    pub files: Vec<u8>,
+}
+impl ConflictStamp {
+    pub fn verify(&self, current: &Self) -> Result<()> {
+        let t = i18n::ui();
+        ensure!(self.head == current.head, t.agent_changed_head);
+        ensure!(self.index == current.index, t.agent_changed_index);
+        ensure!(self.operation == current.operation, t.agent_changed_message);
+        ensure!(self.files == current.files, t.agent_changed_files);
+        Ok(())
+    }
+}
+
 /// Maximum scope of extra evidence for all local repositories.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RepoAccess {

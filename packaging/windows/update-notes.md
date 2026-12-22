@@ -1,3 +1,3 @@
-AI 生成说明可查看进度和覆盖范围。冲突先隔离预演，确认后应用。请检查 AI 读取权限与排除规则。
+支持 Codex 和 DSH 预演文本、Excel 和二进制冲突。提交说明逐点记录双方改动、结果和理由。
 
-Track AI commit drafts and preview conflict fixes before applying. Review AI access and exclusions.
+Preview text, Excel and binary conflicts with Codex or DSH. Commit notes explain both changes, the result and why.

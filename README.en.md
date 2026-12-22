@@ -12,7 +12,7 @@ Stage individual lines and let **ChatGPT or DeepSeek** draft your commit message
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.20.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.21.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -35,11 +35,13 @@ Two edits share `search.rs`. The pagination change is staged and the debounce ch
 
 ## Review AI conflict resolutions before applying them
 
+Configure **Codex (ChatGPT)** or **DSH (DeepSeek)** in Settings → AI. Supported versions can reuse your existing local sign-in. [Setup and billing details (Chinese)](docs/guide.md#在-windows-x64-上配置冲突-agent).
+
 One branch sets the page size to 32. The other sets it to 16. The model can check the common base, callers and tests before proposing a resolution. Track the current round, file and latest activity as GitFlux rehearses a multi-step rebase in isolation.
 
 ![The conflict view compares pagination changes on main and feature/compact.](docs/showcase/en/conflict.png)
 
-**Your original conflicts stay in place until you approve the result.** GitFlux can run AI-written Python in isolation to inspect Excel and other binary files. The model may receive parsed data, including entire worksheets. Apply verified results, review the notes in your commit message and finish any remaining conflicts in the original repository.
+**Your original conflicts stay in place until you approve the result.** GitFlux can run AI-written Python in isolation to inspect Excel and other binary files. The model may receive parsed data, including entire worksheets. Apply verified results and finish any remaining conflicts manually. For each resolved block, cell or record, the commit message describes what each side changed, the final result and the reason.
 
 > AI is optional. Choose repository access in Settings → AI. Exclusion rules apply only to commit messages and start empty. Diffs and context may contain credentials. Resolving conflicts can send entire files, the base, both sides and uncommitted code to your provider. [Data scope and recovery details (Chinese)](docs/guide.md#生成说明和处理冲突)
 
@@ -139,7 +141,7 @@ Repository operations require [Git for Windows](https://git-scm.com/download/win
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.20.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.21.0
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/SHA256SUMS.txt

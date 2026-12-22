@@ -2,6 +2,7 @@ use super::*;
 use ai_chatgpt::{Account, ChatGpt};
 
 enum Action {
+    Local,
     Load,
     Login { add: bool },
     Logout,
@@ -22,8 +23,9 @@ fn load(
 ) -> Result<ResultView> {
     let mut welcome = false;
     let mut message = String::new();
+    let offline = matches!(action, Action::Local);
     match action {
-        Action::Load => {}
+        Action::Load | Action::Local => {}
         Action::Login { add } => {
             let (account, first) =
                 ai_chatgpt::login((!add && !id.is_empty()).then_some(id.as_str()), open, stop)?;
@@ -46,7 +48,9 @@ fn load(
         id = first.id.clone()
     }
     let account = accounts.iter().find(|a| a.id == id);
-    let models = if account.is_some_and(|a| a.enabled) {
+    let models = if offline {
+        Ok(Vec::new())
+    } else if account.is_some_and(|a| a.enabled) {
         ChatGpt::connect(&id, Default::default(), stop)
             .and_then(|g| g.access(stop))
             .map(|a| a.models)
@@ -132,6 +136,9 @@ impl Selectors {
 
 impl Desktop {
     pub(crate) fn enter_ai_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.options.tab == Panel::Ai {
+            self.detect_agent(cx);
+        }
         if self.options.tab == Panel::Ai
             && self
                 .options
@@ -139,7 +146,7 @@ impl Desktop {
                 .as_ref()
                 .is_some_and(|s| s.chat() && !s.initialized)
         {
-            self.chat_task(Action::Load, w, cx);
+            self.chat_task(Action::Local, w, cx);
         }
     }
     pub(super) fn set_subscription(&mut self, on: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -155,11 +162,12 @@ impl Desktop {
             s.draft = draft;
             if on {
                 s.reset_models(vec![], w, cx);
-                self.chat_task(Action::Load, w, cx)
+                self.chat_task(Action::Local, w, cx)
             } else {
                 s.reset_models(Profile::models(), w, cx)
             }
         }
+        self.detect_agent(cx);
         self.focus.focus(w, cx);
         cx.notify();
     }
@@ -174,11 +182,12 @@ impl Desktop {
                 s.draft = draft;
                 s.reset_models(vec![], w, cx);
             }
+            self.detect_agent(cx);
             self.chat_task(Action::Load, w, cx);
         }
     }
     fn chat_task(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(action, Action::Load) {
+        if !matches!(action, Action::Local | Action::Load) {
             self.cancel_ai()
         }
         let Some(p) = &mut self.options.selectors else {
@@ -193,7 +202,7 @@ impl Desktop {
         self.options.feedback = match action {
             Action::Login { .. } => i18n::ui().complete_browser_signin,
             Action::Logout => i18n::ui().signing_out_of_chatgpt,
-            Action::Load => i18n::ui().loading_chatgpt_accounts_and_models,
+            Action::Local | Action::Load => i18n::ui().loading_chatgpt_accounts_and_models,
         }
         .into();
         self.options.checking = true;
@@ -297,7 +306,7 @@ impl Desktop {
                 }),
             ));
         } else {
-            if !connected || p.models.is_empty() {
+            if !connected {
                 let add = current.is_none();
                 actions = actions.child(
                     button(
@@ -373,6 +382,7 @@ impl Desktop {
             .when(!self.options.feedback.is_empty(), |d| {
                 d.child(self.options.feedback.clone())
             })
+            .child(self.agent_panel(p, cx))
             .child(hint(i18n::ui().chatgpt_privacy))
     }
 }

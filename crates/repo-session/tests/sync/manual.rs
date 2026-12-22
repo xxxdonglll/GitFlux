@@ -43,7 +43,7 @@ fn manual(f: &Fixture, model: &dyn ModelProvider) -> repo_session::ConflictRepor
 }
 
 fn resolved(_: &str) -> String {
-    serde_json::json!({"answers":[{"id":1,"text":"both","reason":"保留主线的校验并采用新的分页规则"}]}).to_string()
+    serde_json::json!({"answers":[{"id":1,"text":"both","decision":decision("保留主线的校验并采用新的分页规则")}]}).to_string()
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn manual_operations_wait_for_user_and_include_the_edited_explanation() {
         assert!(
             message
                 .text()
-                .contains("- base　合并双方改动，保留主线的校验并采用新的分页规则")
+                .contains("- base　#1 左侧改动 增加校验 · 右侧改动 调整分页 · 最终处理 保留主线的校验并采用新的分页规则 · 原因 先校验可避免分页计数错误")
         );
         assert!(!message.text().contains("# Conflicts:"));
         let edited = message.text().replace("新的分页规则", "新的分页规则和排序");
@@ -115,7 +115,7 @@ fn incomplete_round_keeps_every_conflict_and_message_until_complete_retry() {
         &f,
         &Fake(|_: &str| {
             serde_json::json!({"answers":[
-                {"id":1,"file":1,"text":"both","reason":"合入双方校验"},
+                {"id":1,"file":1,"text":"both","decision":decision("分页前校验")},
                 {"id":1,"file":2,"text":null,"reason":"待人工核对"}
             ]})
             .to_string()
@@ -172,7 +172,7 @@ fn incomplete_round_keeps_every_conflict_and_message_until_complete_retry() {
         &f,
         &Fake(|_: &str| {
             serde_json::json!({"answers":[
-                {"id":1,"file":1,"text":"both"},{"id":1,"file":2,"text":"merged"}
+                {"id":1,"file":1,"text":"both","decision":decision("分页前校验")},{"id":1,"file":2,"text":"merged","decision":decision("统计前校验")}
             ]})
             .to_string()
         }),

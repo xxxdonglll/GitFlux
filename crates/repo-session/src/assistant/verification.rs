@@ -9,10 +9,18 @@ mod unity;
 
 #[derive(Default)]
 pub struct Verification {
+    pub isolated: bool,
     pub checker: Option<PathBuf>,
     pub unity: Option<PathBuf>,
 }
-fn run_tool(repo: &Repository, exe: &Path, dir: &Path, args: &[&str], c: &Cancel) -> Result<()> {
+fn run_tool(
+    repo: &Repository,
+    exe: &Path,
+    dir: &Path,
+    args: &[&str],
+    isolated: bool,
+    c: &Cancel,
+) -> Result<()> {
     ensure!(
         exe.is_absolute()
             && exe.symlink_metadata().is_ok_and(|m| m.is_file())
@@ -26,6 +34,26 @@ fn run_tool(repo: &Repository, exe: &Path, dir: &Path, args: &[&str], c: &Cancel
         i18n::ui().choose_a_trusted_exe
     );
     ensure!(!c.cancelled(), i18n::ui().validation_canceled);
+    if isolated {
+        #[cfg(not(windows))]
+        bail!(i18n::ui().agent_isolation);
+        #[cfg(windows)]
+        {
+            let exit = conflict_sandbox::job::validate(
+                exe,
+                dir,
+                args,
+                super::limits::VALIDATION_TIMEOUT,
+                &|| c.cancelled(),
+            )
+            .context(i18n::ui().agent_isolation)?;
+            ensure!(!c.cancelled(), i18n::ui().validation_canceled);
+            let code = exit.context(i18n::ui().validation_timed_out)?;
+            ensure!(code != 2, i18n::ui().no_matching_validation_cases);
+            ensure!(code == 0, i18n::ui().validation_failed);
+            return Ok(());
+        }
+    }
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .current_dir(dir)
@@ -66,7 +94,13 @@ fn run_tool(repo: &Repository, exe: &Path, dir: &Path, args: &[&str], c: &Cancel
         std::thread::sleep(Duration::from_millis(40));
     }
 }
-fn export(repo: &Repository, writes: &[WriteFile], dir: &Path, c: &Cancel) -> Result<()> {
+fn export(
+    repo: &Repository,
+    writes: &[WriteFile],
+    dir: &Path,
+    isolated: bool,
+    c: &Cancel,
+) -> Result<()> {
     let list = repo.git.query(&["ls-files", "-sz"], c, 16 * 1024 * 1024)?;
     let ignored = lookup::ignored(repo, &[], c)?;
     let mut files = vec![];
@@ -111,7 +145,12 @@ fn export(repo: &Repository, writes: &[WriteFile], dir: &Path, c: &Cancel) -> Re
     for group in files.chunks(64) {
         let ids = group.iter().map(|v| v.0).collect::<Vec<_>>();
         for ((_, path), data) in group.iter().zip(repo.git.snapshot_blobs(&ids, c)?) {
-            if std::str::from_utf8(&data).is_ok_and(|s| !ai::sensitive(s)) {
+            // A project checker may need a tracked binary source (textures,
+            // templates, workbooks). Never replace a missing LFS object
+            // with its pointer or feed it a worktree version.
+            if !data.starts_with(b"version https://git-lfs.")
+                && std::str::from_utf8(&data).map_or(isolated, |s| !ai::sensitive(s))
+            {
                 add(path, &data)?;
             }
         }
@@ -145,7 +184,7 @@ impl Verification {
         };
         if unity {
             progress(i18n::fmt!(checking_asset_references, w.name));
-            unity::check(repo, input, w, self.unity.as_deref(), c)?;
+            unity::check(repo, input, w, self.unity.as_deref(), self.isolated, c)?;
         }
         Ok(unity)
     }
@@ -164,7 +203,8 @@ impl Verification {
         } else {
             i18n::ui().content_and_scope_checked
         };
-        if !verify && !unity_checked {
+        let artifact = writes.iter().any(|w| w.preview.is_some());
+        if !verify && !unity_checked && !artifact {
             return Ok(i18n::fmt!(simple_merge_project_tests_skipped, scope));
         }
         let Some(exe) = self.checker.as_deref() else {
@@ -172,8 +212,22 @@ impl Verification {
         };
         progress(i18n::ui().running_validation_on_a_temporary_copy.into());
         let copy = tempfile::tempdir()?;
-        export(repo, writes, copy.path(), c)?;
-        run_tool(repo, exe, copy.path(), &[], c)?;
+        export(repo, writes, copy.path(), self.isolated, c)?;
+        run_tool(repo, exe, copy.path(), &[], self.isolated, c)?;
+        // A successful generator that truncated or replaced a candidate
+        // checked different bytes from those offered for application.
+        // Text-only project checks are allowed to modify their scratch
+        // files. Re-read just the proposed artifacts produced by exporters.
+        for w in writes.iter().filter(|w| w.preview.is_some()) {
+            let path = safe_path(copy.path(), &w.name)?;
+            let meta = path
+                .symlink_metadata()
+                .context(i18n::ui().validation_failed)?;
+            ensure!(
+                meta.is_file() && meta.len() == w.new.len() as u64 && fs::read(path)? == w.new,
+                i18n::ui().validation_failed
+            );
+        }
         Ok(i18n::fmt!(project_validation_passed, scope))
     }
 }

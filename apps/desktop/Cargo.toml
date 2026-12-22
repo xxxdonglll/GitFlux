@@ -14,6 +14,7 @@ embed-resource = "3"
 i18n.workspace = true
 ai.workspace = true
 ai-core.workspace = true
+conflict-agent.workspace = true
 ai-deepseek.workspace = true
 ai-chatgpt.workspace = true
 updates.workspace = true
@@ -41,3 +42,6 @@ settings.workspace = true
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 windows-sys = {version="0.61.2", features=["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"]}
+
+[dev-dependencies]
+tempfile.workspace = true

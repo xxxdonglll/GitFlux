@@ -12,7 +12,7 @@
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.20.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.21.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -35,11 +35,13 @@ Windows x64 · [v0.20.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 ## AI 自动解决冲突，应用前逐项检查
 
+在「设置 → AI → 冲突 Agent」中配置 **Codex（ChatGPT）** 或 **DSH（DeepSeek）**，可以复用受支持的本机登录。[查看配置和计费说明](docs/guide.md#在-windows-x64-上配置冲突-agent)。
+
 假设两个分支分别把每页条数改成 32 和 16。AI 可以结合共同基线、调用方和测试检查影响，在隔离环境中预演解决方案。需要连做多轮变基时，你可以看到当前轮次、文件和最新反馈。
 
 ![GitFlux 对照 main 和 feature/compact 的分页改动。](docs/showcase/conflict.png)
 
-**确认前，原仓库保留冲突现场。** GitFlux 可在隔离环境中运行 AI 编写的 Python 脚本，尝试处理 Excel 和其他非文本文件。点击「应用已解决项」只采用通过验证的结果，逐项追加解决说明。其余冲突可在原仓库手动处理。
+**确认前，原仓库保留冲突现场。** GitFlux 可在隔离环境中运行 AI 编写的 Python 脚本，尝试处理 Excel 和其他非文本文件。点击「应用已解决项」只采用通过验证的结果。提交说明会按冲突块、单元格或记录写明双方各改了什么、最终怎么处理，以及为什么这样处理。其余冲突可在原仓库手动处理。
 
 > AI 功能可选。仓库读取权限在「设置 → AI」中调整。「设置 → 排除规则」只影响提交说明，默认列表为空。未排除的凭据可能随差异或背景发送。处理冲突时可能发送完整文件、三方版本、未提交代码和脚本解析出的整张表格。[查看数据范围与恢复机制](docs/guide.md#生成说明和处理冲突)
 
@@ -139,7 +141,7 @@ Windows x64 · [v0.20.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.20.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.21.0
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/SHA256SUMS.txt

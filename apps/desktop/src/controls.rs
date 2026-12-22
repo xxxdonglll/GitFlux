@@ -615,6 +615,9 @@ impl Desktop {
             }
             return;
         }
+        if let Some(FormAction::CleanupPreview(records)) = f.action {
+            return self.clean_preview(records, true, cx);
+        }
         if let Some(FormAction::Worktree(plan)) = f.action {
             return self.execute_worktree(plan, cx);
         }
@@ -787,6 +790,7 @@ impl Desktop {
             .when(form.id != "sync-diverged", |r| {
                 let label = match form.id {
                     "confirm" => match &form.action {
+                        Some(FormAction::CleanupPreview(_)) => i18n::ui().agent_cleanup_retry,
                         Some(FormAction::Git(Op::Undo(_))) => i18n::ui().confirm_undo,
                         Some(FormAction::Worktree(plan)) => match plan.action() {
                             git_model::WorktreeAction::DeleteUntracked => {

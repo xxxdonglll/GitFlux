@@ -1,0 +1,28 @@
+[package]
+name = "conflict-agent"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ai-core.workspace = true
+i18n.workspace = true
+anyhow.workspace = true
+zip.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "system-proxy"] }
+tokio = { version = "1", features = ["rt", "time"] }
+conflict-sandbox = { path = "../conflict-sandbox" }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng = "0.10"
+ring.workspace = true
+tempfile.workspace = true
+platform.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_System_Com", "Win32_Security", "Win32_System_Threading"] }
+
+[dev-dependencies]
+repo-session.workspace = true
+conflict-python = { path = "../conflict-python" }

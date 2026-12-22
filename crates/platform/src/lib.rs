@@ -52,6 +52,18 @@ impl AiService {
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiPreferences {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub codex_direct: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dsh_direct: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dsh_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_trust: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dsh_trust: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description_service: Option<AiService>,
     #[serde(skip_serializing_if = "Option::is_none")]

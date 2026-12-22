@@ -76,13 +76,35 @@ impl Desktop {
         );
     }
 
+    pub(super) fn bound(&self, service: AiService) -> bool {
+        self.bindings.services.contains(&service)
+    }
+    fn choices_for(&self, purpose: Purpose) -> &[AiService] {
+        match purpose {
+            Purpose::Description => &self.bindings.services,
+            Purpose::Conflict => &[AiService::DeepSeek, AiService::ChatGpt],
+        }
+    }
     pub(crate) fn ai_service(&self, purpose: Purpose) -> Option<AiService> {
-        purpose.selected(&self.prefs.ai, &self.bindings.services)
+        let ai = &self.prefs.ai;
+        if purpose == Purpose::Conflict {
+            if let Some(s) = ai.conflict_service {
+                return Some(s);
+            }
+            if ai.codex_trust.is_some() && ai.dsh_trust.is_none() {
+                return Some(AiService::ChatGpt);
+            }
+            if ai.dsh_trust.is_some() && ai.codex_trust.is_none() {
+                return Some(AiService::DeepSeek);
+            }
+        }
+        purpose
+            .selected(ai, &self.bindings.services)
+            .or_else(|| purpose.selected(ai, self.choices_for(purpose)))
     }
 
-    pub(crate) fn ai_choices(&self) -> Vec<(&'static str, SharedString)> {
-        self.bindings
-            .services
+    pub(crate) fn ai_choices(&self, purpose: Purpose) -> Vec<(&'static str, SharedString)> {
+        self.choices_for(purpose)
             .iter()
             .map(|s| ("ai-service", s.label().into()))
             .collect()
@@ -92,7 +114,7 @@ impl Desktop {
         if self.ai.active() || self.busy {
             return;
         }
-        let Some(&service) = self.bindings.services.get(i) else {
+        let Some(&service) = self.choices_for(purpose).get(i) else {
             return;
         };
         let choice = match purpose {
@@ -135,7 +157,7 @@ impl Desktop {
                     })),
             );
         };
-        if self.bindings.services.len() == 1 || self.ai.active() {
+        if self.choices_for(purpose).len() == 1 || self.ai.active() {
             return group
                 .text_color(rgb(palette().muted))
                 .child(service.label());

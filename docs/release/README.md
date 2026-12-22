@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.21.0 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.21.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/SHA256SUMS.txt) · [冲突 Agent 实测](../plans/ai-conflict-agent/implementation.md#逐点提交说明复测)
+
+1. 核对 Codex 与 DSH 的安装、登录、读取权限及切换到内置服务前的确认。检查停止和放弃预演后原仓库保持不变。
+2. 检查多轮变基、Excel 和二进制文件。确认逐点记录双方改动、最终处理和理由，手写草稿仍在，未解决文件保留在接手清单中。
+3. 核对主分支检查和 v0.21.0 标签指向同一提交。演练安装版及便携版升级、回滚和卸载，核对五项发布附件及摘要，并通过公开更新地址验证签名和版本。
+
 ## 0.20.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.20.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/SHA256SUMS.txt) · [AI 操作指南](../guide.md#使用-ai-助手)

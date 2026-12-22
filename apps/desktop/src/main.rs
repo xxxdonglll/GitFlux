@@ -70,6 +70,7 @@ struct Epoch {
     refs: u64,
 }
 enum FormAction {
+    CleanupPreview(conflict_agent::Recovery),
     Credentials(Box<credentials::Dialog>),
     Git(Op),
     Continue {

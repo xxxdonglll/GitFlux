@@ -62,6 +62,17 @@ impl Vault {
         );
         protect(&data, false).map(Some)
     }
+    /// Delete just the record held under this lease, never its parent directory.
+    pub fn clear(&self) -> Result<()> {
+        for name in [FILE, TEMP] {
+            match fs::remove_file(self.dir.join(name)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
     pub fn write(&self, plain: &[u8]) -> Result<()> {
         ensure!(
             !plain.is_empty() && plain.len() < LIMIT,

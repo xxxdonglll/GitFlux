@@ -2,118 +2,23 @@
 //! AppContainer reads only its own snapshots. The only output handle is a pipe.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    ffi::OsStr,
     io::{self, Read},
-    os::windows::{
-        ffi::OsStrExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    },
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Security::{Authorization::*, Isolation::*, *},
+    Security::*,
     System::{JobObjects::*, Threading::*, WindowsProgramming::*},
 };
 
-fn wide(v: impl AsRef<OsStr>) -> Vec<u16> {
-    v.as_ref().encode_wide().chain([0]).collect()
-}
-fn check(ok: i32) -> Result<()> {
-    if ok == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    Ok(())
-}
-fn win(code: u32) -> Result<()> {
-    if code != 0 {
-        return Err(io::Error::from_raw_os_error(code as i32).into());
-    }
-    Ok(())
-}
-pub struct Container(PSID, Vec<u16>);
-impl Drop for Container {
-    fn drop(&mut self) {
-        unsafe {
-            FreeSid(self.0);
-            DeleteAppContainerProfile(self.1.as_ptr());
-        }
-    }
-}
-struct Local(*mut std::ffi::c_void);
-impl Drop for Local {
-    fn drop(&mut self) {
-        unsafe {
-            LocalFree(self.0);
-        }
-    }
-}
-struct Attributes(LPPROC_THREAD_ATTRIBUTE_LIST);
-impl Drop for Attributes {
-    fn drop(&mut self) {
-        unsafe { DeleteProcThreadAttributeList(self.0) }
-    }
-}
+use conflict_sandbox::{Attributes, check, wide};
+pub struct Container(conflict_sandbox::Container);
 impl Container {
     pub fn new(path: &Path) -> Result<Self> {
-        let id = wide(format!(
-            "GitFlux.Conflict.{}",
-            path.file_name().unwrap().to_string_lossy()
-        ));
-        let mut sid = null_mut();
-        // SAFETY: all input strings outlive these calls; each returned owner
-        // uses the matching Win32 allocator and is released on every exit.
-        unsafe {
-            let hr = CreateAppContainerProfile(
-                id.as_ptr(),
-                id.as_ptr(),
-                id.as_ptr(),
-                null(),
-                0,
-                &mut sid,
-            );
-            ensure!(hr >= 0, "AppContainer SID {hr:x}");
-            let container = Self(sid, id);
-            let dir = wide(path);
-            let (mut acl, mut sd) = (null_mut(), null_mut());
-            win(GetNamedSecurityInfoW(
-                dir.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                null_mut(),
-                null_mut(),
-                &mut acl,
-                null_mut(),
-                &mut sd,
-            ))?;
-            let _sd = Local(sd);
-            let access = EXPLICIT_ACCESS_W {
-                grfAccessPermissions: GENERIC_READ | GENERIC_EXECUTE,
-                grfAccessMode: GRANT_ACCESS,
-                grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-                Trustee: TRUSTEE_W {
-                    TrusteeForm: TRUSTEE_IS_SID,
-                    TrusteeType: TRUSTEE_IS_UNKNOWN,
-                    ptstrName: sid.cast(),
-                    ..Default::default()
-                },
-            };
-            let mut next = null_mut();
-            win(SetEntriesInAclW(1, &access, acl, &mut next))?;
-            let _acl = Local(next.cast());
-            win(SetNamedSecurityInfoW(
-                dir.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                null_mut(),
-                null_mut(),
-                next,
-                null(),
-            ))?;
-            Ok(container)
-        }
+        Ok(Self(conflict_sandbox::Container::new(path, false)?))
     }
     pub fn run(&self, path: &Path, stop: &dyn Fn() -> bool, limit: usize) -> Result<Vec<u8>> {
         let (reader, writer) = io::pipe()?;
@@ -169,7 +74,7 @@ impl Container {
             ))?;
             let _out = OwnedHandle::from_raw_handle(out);
             let caps = SECURITY_CAPABILITIES {
-                AppContainerSid: self.0,
+                AppContainerSid: self.0.sid(),
                 ..Default::default()
             };
 

@@ -311,7 +311,7 @@ impl Desktop {
         if unresolved > 0
             && let Some(service) = self.ai_service(assistant::Purpose::Conflict)
         {
-            let provider = service.label();
+            let provider = conflict_agent::Kind::from(service).label();
             banner = banner.child(
                 div()
                     .px(px(12.))

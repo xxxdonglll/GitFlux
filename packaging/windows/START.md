@@ -1,4 +1,4 @@
-# GitFlux 0.20.0 · Windows x64
+# GitFlux 0.21.0 · Windows x64
 
 ## Language and installation
 
@@ -11,6 +11,8 @@ The installer is per user. For a portable installation, extract the entire ZIP t
 For HTTP or HTTPS remotes, click the key icon to the left of the cloud on the repository toolbar. Hover over the key to check the repository name. If the repository has no remotes, click the cloud to add one first. Manual pulls, fetches and pushes also open this dialog for embedded, missing or rejected credentials. Check the address, especially if you push and fetch through different URLs. Saving returns you to confirmation or retries a confirmed operation once. If a push may have reached the server, GitFlux checks the remote ref without repeating the push. Use HTTPS to protect your password or token in transit.
 
 AI is optional. Choose repository access in Settings → AI. Review Settings → Exclusion rules before generating a message. The list starts empty. Commit diffs and related context can include credentials. Full analysis uses more time and tokens. Check progress and review the draft before committing.
+
+For conflicts, configure Codex (ChatGPT) or DSH (DeepSeek) under Settings → AI. Supported versions can use your local sign-in. If DEEPSEEK_API_KEY is set, DSH uses that key. Switching to the built-in provider requires confirmation and may use a different account. The preview and commit message explain each side’s change, the final result and the reason for each resolved point.
 
 AI conflict resolution uses separate checks and may send complete files, both sides, the base and related code, including uncommitted work. GitFlux includes Python and Excel tools. Isolated script output, including complete tables, may be sent to the model. Review the preview before applying verified results and resolve remaining files manually. Discarding the preview keeps your original conflicts intact. Only use these features where your project allows it.
 
@@ -45,15 +47,16 @@ AI conflict resolution uses separate checks and may send complete files, both si
 ## 可选的 AI 辅助
 
 - 在「设置 → AI」选择「ChatGPT 订阅 → 使用 ChatGPT 继续」，在系统浏览器中完成授权。登录凭据由当前 Windows 用户加密保存，按需自动续期。也可选择 DeepSeek，使用 Windows 凭据管理器保存 API Key。
-- 选择模型和思考强度后点击「保存」。切换模型时自动采用新模型的默认强度。提交说明和冲突解决分别记住上次使用的服务商，选择列表仅显示已绑定的服务。
+- 选择模型和思考强度后点击「保存」。切换模型时自动采用新模型的默认强度。提交说明和冲突解决分别记住上次使用的服务商。
+- 在「冲突 Agent」中配置 Codex（ChatGPT）或 DSH（DeepSeek）。受支持的官方版本可复用本机登录。设置了 DEEPSEEK_API_KEY 时，DSH 优先使用该密钥。切换至内置方案前需要确认，可能使用其他账号和额度。
 - 暂存文件后点击「AI 生成说明」，展开「分析详情」查看进度和文件覆盖。智能平衡优先生成简短说明。完整分析会增加耗时和 Token 消耗。请求失败自动重试一次，仍失败可在当前会话中继续分析。核对说明后自行提交。
 - 在「设置 → AI」选择全局仓库读取权限。在「设置 → 排除规则」配置提交说明的分析模式、路径和敏感内容规则。默认没有排除项，生成说明时不会自动过滤凭据。发送前可在本地预览范围。冲突处理有独立检查。
-- AI 在隔离环境预演文本冲突。查看轮次、活动记录、文件差异和修改原因。点击「确认应用全部」前可停止或放弃，原仓库保留原有冲突和手动修改。若确认后 Git 操作中断，请先检查历史及文件状态。
+- AI 在隔离环境预演冲突。预览和提交说明逐点列出左侧改动、右侧改动、最终处理和理由。点击「确认应用全部」前可停止或放弃，原仓库保留原有冲突和手动修改。若确认后 Git 操作中断，请先检查历史及文件状态。
 - 拉取发生冲突时，点击「AI 自动解决」可连续处理分支整合与恢复本地修改两个阶段的冲突。无法还原部分暂存时，该文件会回到未暂存列表。推送前请复核结果并测试。
 - 内置 Python 和 Excel 工具可在隔离环境尝试处理非文本冲突。脚本输出（可能含完整表格）会按需发送给模型。确认应用后，剩余冲突请在原仓库手动处理。
 - 生成说明时发送筛选后的拟提交差异和按权限查阅的背景。解决冲突时会向所选服务商发送冲突文件全文、共同基线、双方版本和按需检索的关联代码，可能包含未提交修改。大文件会分段读取，可能增加费用或套餐用量。只在允许发送代码的项目中使用。ChatGPT 额度不足时仅提示并停止请求。
 - AI 可修复直接相关的调用方。整合提交时，关联修复随本次整合提交。恢复本地修改时，新增的关联修复留在未暂存列表。
-- 在「设置 → 仓库与同步」信任仓库后，可单独指定仓库外的验证程序和 UnityYAMLMerge.exe。保存即授权这些程序以当前用户权限运行，留空关闭。缺少必要验证时保留冲突。
+- 在「设置 → 仓库与同步」信任仓库后，可单独指定仓库外的验证程序和 UnityYAMLMerge.exe。本机 Agent 在预演时另行询问是否运行，内置方案沿用保存的授权，留空关闭。缺少必要验证时保留冲突。
 
 ## 查看冲突
 

@@ -1,4 +1,5 @@
 use super::*;
+mod agent;
 mod subscription;
 use ai_core::{Access, EntitlementProvider, ModelInfo, Secret};
 use ai_deepseek::{DeepSeek, Profile};
@@ -22,6 +23,7 @@ impl SelectItem for Choice {
 
 type Picker = SelectState<Vec<Choice>>;
 pub(super) struct Selectors {
+    pub(super) agent: agent::PanelState,
     model: Entity<Picker>,
     effort: Entity<Picker>,
     triggers: [FocusHandle; 3],
@@ -125,6 +127,7 @@ impl Selectors {
         })
         .detach();
         Self {
+            agent: Default::default(),
             triggers: [
                 model.focus_handle(cx),
                 effort.focus_handle(cx),
@@ -181,12 +184,8 @@ impl Selectors {
             );
         }
         if self.chat() && self.models.is_empty() {
-            if let Some(a) = self.draft.subscription()
-                && a.choices.contains_key(&a.account)
-            {
-                return Ok(());
-            }
-            return Err(anyhow!(i18n::ui().sign_in_to_chatgpt_and_choose));
+            // Agent-only setup does not require a GitFlux subscription.
+            return Ok(());
         }
         if let Some(access) = &self.access {
             let effort = self
@@ -206,6 +205,14 @@ impl Desktop {
             self.stop_key_test();
         }
         self.options.feedback.clear();
+        if self
+            .options
+            .selectors
+            .as_ref()
+            .is_some_and(|p| p.agent.should_recheck())
+        {
+            self.detect_agent(cx);
+        }
         cx.notify();
     }
 
@@ -467,6 +474,7 @@ impl Desktop {
                     .when(o.bound, |line| line.child(remove)),
             )
             .when(!o.feedback.is_empty(), |d| d.child(o.feedback.clone()))
+            .child(self.agent_panel(pickers, cx))
             .child(hint(i18n::ui().deepseek_credentials_hint))
             .child(hint(i18n::ui().deepseek_privacy))
     }

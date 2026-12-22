@@ -4,6 +4,34 @@ use super::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Point {
+    point: String,
+    decision: ai::Decision,
+}
+
+fn describe(points: &[Point]) -> Result<String> {
+    let error = i18n::ui().incomplete_decision;
+    ensure!((1..=512).contains(&points.len()), error);
+    let mut seen = BTreeSet::new();
+    let mut lines = Vec::new();
+    for p in points {
+        let key = p.point.trim();
+        ensure!(
+            !key.is_empty()
+                && key == p.point
+                && key.chars().count() <= 160
+                && !key.chars().any(char::is_control)
+                && !ai::sensitive(key)
+                && seen.insert(key),
+            error
+        );
+        lines.push(format!("{key} {}", p.decision.render().context(error)?));
+    }
+    Ok(lines.join("\n"))
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Action {
@@ -15,8 +43,25 @@ struct Action {
     attach: Option<String>,
     python: Option<String>,
     verify: Option<String>,
-    details: Vec<String>,
+    details: Vec<Point>,
     skip: Option<String>,
+}
+impl Action {
+    fn valid(&self) -> bool {
+        let count = [
+            self.search.is_some(),
+            self.read.is_some(),
+            self.list.is_some(),
+            self.attach.is_some(),
+            self.python.is_some(),
+            self.verify.is_some(),
+            self.skip.is_some(),
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count();
+        count == 1 && self.start <= 1_000_000 && (self.verify.is_none() || !self.details.is_empty())
+    }
 }
 
 fn clean(s: &str, limit: usize) -> String {
@@ -31,7 +76,16 @@ fn clean(s: &str, limit: usize) -> String {
         .to_owned()
 }
 
-const INSTRUCTIONS: &str = include_str!("artifact-prompt.txt");
+const PROPOSE: &str = concat!(
+    include_str!("artifact-prompt.txt"),
+    r#"
+No candidate yet. Output just the immediate next action, for example {"python":"print(len(left), len(right))"}. Stop at the closing brace. Verification and commit notes are separate jobs."#
+);
+const VERIFY: &str = concat!(
+    include_str!("artifact-prompt.txt"),
+    "\n",
+    include_str!("artifact-verify.txt")
+);
 pub(super) fn solve(
     file: &Input,
     round: &Round,
@@ -60,11 +114,13 @@ pub(super) fn solve(
     let mut attached: Vec<(String, Vec<u8>)> = Vec::new();
     let mut candidate = Vec::new();
     let mut last_error = t.ai_conflict_incomplete.to_string();
+    let mut corrected = false;
     for _ in 0..32 {
         let data = loop {
             let req=json!({"path":path,"sides":round.phase().1,"inputs":info,
                 "language":if i18n::output_language()==i18n::Language::Chinese{"Simplified Chinese"}else{"English"},
                 "otherConflicts":round.inputs.iter().take(64).map(|f|&f.file.path).collect::<Vec<_>>(),
+                "readyCandidates":out.writes.iter().take(64).map(|f|&f.name).collect::<Vec<_>>(),
                 "attachments":attached.iter().map(|(n,_)|n).collect::<Vec<_>>(),
                 "candidateBytes":candidate.len(),"history":evidence}).to_string();
             if req.len() <= solver.model.conflict_input_bytes().min(256 * 1024)
@@ -74,7 +130,36 @@ pub(super) fn solve(
             }
             evidence.remove(0);
         };
-        let action: Action = solver.ask(INSTRUCTIONS, &data)?;
+        let instructions = if candidate.is_empty() {
+            PROPOSE
+        } else {
+            VERIFY
+        };
+        let reply: Value = solver.ask(instructions, &data)?;
+        let Some(action) = serde_json::from_value::<Action>(reply)
+            .ok()
+            .filter(Action::valid)
+        else {
+            // An ill-shaped request cannot run anything. Give the model one
+            // corrective turn, within both the per-file and total budgets.
+            ensure!(!corrected, t.invalid_ai_response);
+            corrected = true;
+            evidence.push(json!({"error":"Invalid request. No action executed. Send just one of list, search, read (numeric ID), attach (single exact path), python, verify (details must contain one object per point, each with point and decision containing leftChange, rightChange, resolution and reason) or skip. Do not send progress alone, additional fields or simulated tool results."}));
+            continue;
+        };
+        let explanation = if action.verify.is_some() {
+            match describe(&action.details) {
+                Ok(text) => Some(text),
+                Err(e) => {
+                    ensure!(!corrected, t.incomplete_decision);
+                    corrected = true;
+                    evidence.push(json!({"error":e.to_string()}));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         if let Some(note) = action
             .progress
             .as_deref()
@@ -83,22 +168,6 @@ pub(super) fn solve(
         {
             event(ConflictActivity::File(ai::FileProgress::Feedback(note)));
         }
-        let count = [
-            action.search.is_some(),
-            action.read.is_some(),
-            action.list.is_some(),
-            action.attach.is_some(),
-            action.python.is_some(),
-            action.verify.is_some(),
-            action.skip.is_some(),
-        ]
-        .into_iter()
-        .filter(|v| *v)
-        .count();
-        ensure!(
-            count == 1 && action.start <= 1_000_000,
-            t.invalid_ai_response
-        );
         if let Some(why) = action.skip {
             let note = clean(&why, 400);
             bail!(
@@ -217,6 +286,10 @@ pub(super) fn solve(
             );
             let mut detail = res.report;
             if excel {
+                let points = serde_json::to_vec(
+                    &action.details.iter().map(|p| &p.point).collect::<Vec<_>>(),
+                )?;
+                items.push(("points", &points));
                 let res =
                     conflict_python::run(include_str!("check-workbook.py"), &items, solver.stop)
                         .context(t.ai_python_failed)?;
@@ -230,22 +303,26 @@ pub(super) fn solve(
                 );
                 detail.push('\n');
                 detail.push_str(&res.report);
+            } else {
+                // A size-only check (or unconditional verified=True) would
+                // also approve a different payload of the same length.
+                let damaged: Vec<_> = candidate.iter().map(|b| !b).collect();
+                let mut control = items.clone();
+                control
+                    .iter_mut()
+                    .find(|(name, _)| *name == "candidate")
+                    .context(t.ai_conflict_incomplete)?
+                    .1 = &damaged;
+                let negative = conflict_python::run(&check, &control, solver.stop)
+                    .context(t.ai_python_failed)?;
+                ensure!(negative.data != b"GF-checked", t.ai_weak_artifact_check);
             }
             Ok(json!({"verified":detail}))
         })();
         match op {
             Ok(value) => {
                 if let Some(report) = value.get("verified").and_then(Value::as_str) {
-                    let lines = action
-                        .details
-                        .iter()
-                        .map(|s| clean(s, 500))
-                        .collect::<Vec<_>>();
-                    ensure!(
-                        lines.iter().all(|s| !s.is_empty()) && lines.len() <= 512,
-                        t.invalid_ai_response
-                    );
-                    let explanation = lines.join("\n");
+                    let explanation = explanation.context(t.incomplete_decision)?;
                     let header = i18n::fmt!(ai_artifact_sizes, file.disk.len(), candidate.len());
                     return Ok(WriteFile {
                         name: path.clone(),

@@ -18,8 +18,15 @@ impl<F: Fn(&str) -> String + Sync + Send> ModelProvider for Fake<F> {
         })
     }
 }
+fn decision(result: &str) -> serde_json::Value {
+    serde_json::json!({
+        "leftChange":"增加校验","rightChange":"调整分页",
+        "resolution":result,"reason":"先校验可避免分页计数错误"
+    })
+}
 fn answer(s: &str) -> String {
-    serde_json::json!({"answers":[{"id":1,"text":s}]}).to_string()
+    serde_json::json!({"answers":[{"id":1,"text":s,"decision":decision("先校验再分页")}]})
+        .to_string()
 }
 fn subject() -> String {
     serde_json::json!({"title":"更新功能","body":"只包含暂存内容"}).to_string()
@@ -329,10 +336,16 @@ fn two_phase_one_click_does_not_commit_dirty_content() {
                 assert!(
                     !data.contains("speed") && data.contains("local") && data.contains("remote")
                 );
-                serde_json::json!({"answers":[{"id":1,"text":"combined","reason":"整合远端改动"}]}).to_string()
+                serde_json::json!({"answers":[{"id":1,"text":"combined","decision":{
+                    "leftChange":"加入 local 标记","rightChange":"加入 remote 标记",
+                    "resolution":"保留本地标记并追加远端标记","reason":"两个来源都需要标识"
+                }}]}).to_string()
             } else {
                 assert!(data.contains("speed and log"));
-                serde_json::json!({"answers":[{"id":1,"text":"combined speed and log","reason":"恢复本地日志"}]}).to_string()
+                serde_json::json!({"answers":[{"id":1,"text":"combined speed and log","decision":{
+                    "leftChange":"包含两个来源的标记","rightChange":"保留速度设置和日志",
+                    "resolution":"保留标记、速度设置并恢复本地日志","reason":"本地调试设置应随未提交修改恢复"
+                }}]}).to_string()
             }
         }),
         &c, |_| {}, &Default::default()
@@ -341,7 +354,7 @@ fn two_phase_one_click_does_not_commit_dirty_content() {
     assert_eq!(*calls.lock().unwrap(), 2);
     assert!(msg.contains("退回未暂存"));
     let log = git(p, &["log", "-1", "--format=%B"]);
-    assert!(log.contains("整合远端改动") && !log.contains("恢复本地日志"));
+    assert!(log.contains("保留本地标记并追加远端标记") && !log.contains("恢复本地日志"));
     assert_eq!(report.draft.len(), 1);
     assert!(report.draft[0].contains("恢复本地日志"));
     assert_eq!(git(p, &["show", "HEAD:base"]), "combined");
@@ -403,7 +416,7 @@ fn two_rebase_rounds_and_cancellation() {
             *i += 1;
             if *i == 1 {
                 assert!(s.contains("first"));
-                serde_json::json!({"answers":[{"id":1,"text":"part one","reason":"第一轮保留新接口"}]}).to_string()
+                serde_json::json!({"answers":[{"id":1,"text":"part one","decision":decision("第一轮保留新接口")}]}).to_string()
             } else {
                 assert!(s.contains("second") && s.contains("part one"));
                 serde_json::json!({"answers":[{"id":1,"text":null,"reason":"待检查"}]}).to_string()
@@ -417,7 +430,7 @@ fn two_rebase_rounds_and_cancellation() {
     solve(
         &f,
         &Fake(|_: &str| {
-            serde_json::json!({"answers":[{"id":1,"text":"done","reason":"第二轮合入校验"}]})
+            serde_json::json!({"answers":[{"id":1,"text":"done","decision":decision("第二轮合入校验")}]})
                 .to_string()
         }),
     )

@@ -57,7 +57,15 @@ fn two_round_confirmation() {
     assert_eq!(preview.rounds(), 2);
     assert!(preview.diff(0, 0).unwrap().contains("+one"));
     assert_eq!(snapshot(&f), before);
-    f.repo.apply_conflict_preview(preview).result.unwrap();
+    let mut events = vec![];
+    f.repo
+        .apply_conflict_preview_observed(preview, |round, done| {
+            events.push((round, done));
+            Ok(())
+        })
+        .result
+        .unwrap();
+    assert_eq!(events, [(1, false), (1, true), (2, false), (2, true)]);
     assert_eq!(git(f.repo.path(), &["show", "HEAD:base"]), "two");
     assert_eq!(*calls.lock().unwrap(), 2);
 }
@@ -339,7 +347,7 @@ fn caller_fix() -> impl ModelProvider {
                 serde_json::json!({
                     "answers": [{
                         "id": 1, "text": "fn PartnerOpen(id) { local(); remote(); }",
-                        "reason": "Combined both"
+                        "decision": decision("保留校验并传递分页参数")
                     }],
                     "edits": [{
                         "source": 1, "file": r["file"], "symbol": "PartnerOpen",
@@ -377,4 +385,111 @@ fn rebase_carries_the_related_fix_with_an_auto_merged_caller() {
     f.repo.apply_conflict_preview(plan).result.unwrap();
     assert_eq!(git(p, &["show", "HEAD:ui.txt"]), "PartnerOpen(id);");
     assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn agent_stamp_and_failed_intent_protect_the_original() {
+    let f = rebase();
+    let c = Cancel::default();
+    let before = snapshot(&f);
+    let stamp = f.repo.conflict_stamp(&c).unwrap();
+    let calls = Mutex::new(0);
+    let result = preview(
+        &f,
+        &Fake(|_: &str| {
+            let mut n = calls.lock().unwrap();
+            *n += 1;
+            answer(if *n == 1 {
+                "combined first"
+            } else {
+                "combined second"
+            })
+        }),
+        &c,
+    )
+    .unwrap();
+    assert_eq!(result.rounds(), 2);
+    let mut observed = Vec::new();
+    let report = f
+        .repo
+        .apply_conflict_preview_observed(result, |round, done| {
+            observed.push((round, done));
+            anyhow::bail!("simulated failed journal")
+        });
+    assert_eq!(observed, [(1, false)]);
+    assert!(report.result.is_err());
+    assert!(report.draft.is_empty());
+    assert_eq!(before, snapshot(&f));
+    assert_eq!(stamp, f.repo.conflict_stamp(&c).unwrap());
+    fs::write(f.repo.path().join("base"), "user edit").unwrap();
+    assert_ne!(stamp, f.repo.conflict_stamp(&c).unwrap());
+}
+
+#[test]
+fn failed_acknowledgement_cannot_repeat_an_advanced_round() {
+    let f = rebase();
+    let c = Cancel::default();
+    let p = f.repo.path();
+    let entry = snapshot(&f);
+    // Replaying exactly the same text in both rounds would make the
+    // second commit empty, stopping the rehearsal before fault injection.
+    let model = Fake(|data: &str| {
+        answer(if data.contains("second") {
+            "joined again"
+        } else {
+            "joined"
+        })
+    });
+    let first = preview(&f, &model, &c).unwrap();
+    let duplicate = preview(&f, &model, &c).unwrap();
+    let mut events = vec![];
+    let report = f.repo.apply_conflict_preview_observed(first, |n, done| {
+        events.push((n, done));
+        if done {
+            return Err(std::io::Error::from_raw_os_error(112).into());
+        }
+        Ok(())
+    });
+    assert!(report.result.is_err());
+    assert_eq!(events, [(1, false), (1, true)]);
+    let after = snapshot(&f);
+    assert_ne!(after.0, entry.0);
+    assert_eq!(git(p, &["show", "HEAD:base"]), "joined");
+    assert!(!git(p, &["ls-files", "-u"]).is_empty());
+    assert!(f.repo.apply_conflict_preview(duplicate).result.is_err());
+    assert_eq!(after, snapshot(&f));
+}
+
+#[test]
+fn rebase_stamp_tracks_head_index_messages_and_conflicts() {
+    let f = rebase();
+    let c = Cancel::default();
+    let p = f.repo.path();
+    let get = || f.repo.conflict_stamp(&c).unwrap();
+    let before = get();
+    for file in ["base", ".git/rebase-merge/message", ".git/MERGE_MSG"] {
+        let name = p.join(file);
+        let previous = fs::read(&name).ok();
+        fs::write(&name, "edit made after interruption").unwrap();
+        assert_ne!(get(), before);
+        if let Some(data) = previous {
+            fs::write(&name, data).unwrap()
+        } else {
+            fs::remove_file(&name).unwrap()
+        }
+        assert_eq!(get(), before);
+    }
+    let head = p.join(".git/HEAD");
+    let previous = fs::read(&head).unwrap();
+    fs::write(&head, format!("{}\n", git(p, &["rev-parse", "HEAD^"]))).unwrap();
+    assert_ne!(get(), before);
+    fs::write(&head, previous).unwrap();
+    assert_eq!(get(), before);
+    fs::write(p.join("export.py"), "print(1)").unwrap();
+    git(p, &["add", "export.py"]);
+    assert_ne!(get(), before);
+    let next = get();
+    fs::write(p.join("export.py"), "print(2)").unwrap();
+    git(p, &["add", "export.py"]);
+    assert_ne!(get(), next);
 }

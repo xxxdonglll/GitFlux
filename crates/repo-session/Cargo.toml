@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+conflict-sandbox = {path = "../conflict-sandbox"}
 conflict-python = {path = "../conflict-python"}
 i18n.workspace = true
 serde.workspace = true

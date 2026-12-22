@@ -140,7 +140,7 @@ impl ModelProvider for Probe {
                     .unwrap()
                     .contains("<<<<<<< HEAD")
             );
-            json!({"answers":[{"id":1,"text":"both"}]})
+            json!({"answers":[{"id":1,"text":"both","decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}]})
         } else {
             json!({"title":"调整说明","body":""})
         };

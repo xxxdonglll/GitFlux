@@ -57,7 +57,7 @@ pub struct ConflictPreview {
     root: PathBuf,
     initial: Round,
     access: RepoAccess,
-    operation: Vec<u8>,
+    operation: (Vec<u8>, Vec<u8>),
     rounds: Vec<PlannedRound>,
     summary: String,
 }
@@ -116,7 +116,7 @@ impl ConflictPreview {
     }
 }
 // No git config, executable hooks, shared worktree pointers, or object writes to the source.
-fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<Vec<u8>> {
+fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<(Vec<u8>, Vec<u8>)> {
     let root = repo.git.git_dir();
     let mut digest = Hash::new(&SHA256);
     let mut names: Vec<String> = [
@@ -188,7 +188,7 @@ fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<Vec<u
     let listing = repo
         .git
         .query(&["ls-files", "--stage", "-z"], c, 128 * 1024 * 1024)?;
-    digest.update(&listing);
+    let index = ring::digest::digest(&SHA256, &listing);
     if let Some(dir) = dest {
         fs::copy(safe_path(root, "index")?, dir.join("index"))?;
         for name in ["info/exclude", "info/attributes", "shallow"] {
@@ -224,7 +224,7 @@ fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<Vec<u
             fs::copy(src, dst)?;
         }
     }
-    Ok(digest.finish().as_ref().to_vec())
+    Ok((digest.finish().as_ref().to_vec(), index.as_ref().to_vec()))
 }
 
 pub(super) fn manual_rebase(round: &Round) -> bool {
@@ -243,6 +243,43 @@ impl Repository {
             i18n::ui().ai_rehearse_unsupported
         );
         Ok(false)
+    }
+    /// Recompute before resuming an interrupted Agent request. Dependencies
+    /// requested later are validated by matching each full input separately.
+    pub fn conflict_stamp(&self, c: &Cancel) -> Result<ai_core::ConflictStamp> {
+        let (operation, index) = operation(self, None, c)?;
+        let status = self.tracked()?;
+        let head = ring::digest::digest(&SHA256, format!("{:?}", status.head).as_bytes())
+            .as_ref()
+            .to_vec();
+        let mut hash = Hash::new(&SHA256);
+        for f in &status.unmerged {
+            ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+            let file = safe_path(self.path(), &f.path)?;
+            if file.try_exists()? {
+                let meta = file.symlink_metadata()?;
+                ensure!(meta.is_file(), i18n::ui().unsupported_path);
+                hash.update(&meta.len().to_be_bytes());
+                let mut file = fs::File::open(file)?;
+                let mut buf = [0; 65536];
+                loop {
+                    ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+                    let n = std::io::Read::read(&mut file, &mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buf[..n]);
+                }
+            } else {
+                hash.update(&u64::MAX.to_be_bytes());
+            }
+        }
+        Ok(ai_core::ConflictStamp {
+            head,
+            operation,
+            index,
+            files: hash.finish().as_ref().to_vec(),
+        })
     }
     pub fn preview_conflicts(
         &self,
@@ -315,11 +352,26 @@ impl Repository {
 
     // Consume the preview once. No model or temporary repository is used after consent.
     pub fn apply_conflict_preview(&self, preview: ConflictPreview) -> ConflictReport {
+        self.apply_conflict_preview_observed(preview, |_, _| Ok(()))
+    }
+
+    /// Save intent before a round can change Git, then acknowledge it only
+    /// after both the write and any continuation have succeeded.
+    pub fn apply_conflict_preview_observed(
+        &self,
+        preview: ConflictPreview,
+        mut progress: impl FnMut(usize, bool) -> Result<()>,
+    ) -> ConflictReport {
         let mut draft = vec![];
-        let result = self.replay_preview(preview, &mut draft);
+        let result = self.replay_preview(preview, &mut draft, &mut progress);
         ConflictReport { result, draft }
     }
-    fn replay_preview(&self, preview: ConflictPreview, draft: &mut Vec<String>) -> Result<String> {
+    fn replay_preview(
+        &self,
+        preview: ConflictPreview,
+        draft: &mut Vec<String>,
+        progress: &mut dyn FnMut(usize, bool) -> Result<()>,
+    ) -> Result<String> {
         let c = Cancel::default();
         ensure!(preview.can_apply(), i18n::ui().no_safe_result_to_write);
         preview.validate(self, &c)?;
@@ -351,6 +403,7 @@ impl Repository {
                     );
                     return Ok(i18n::fmt!(remaining_conflicts, step.skipped.len()));
                 }
+                progress(i + 1, false)?;
                 let (mut more, summary) =
                     self.apply_round(&round, &step.writes, &library, &step.notes, draft, &c)?;
                 if step.message.is_some()
@@ -363,6 +416,7 @@ impl Repository {
                     more = self.advance_preview_rebase()?
                 }
                 ensure!(more == (i + 1 < preview.rounds.len()), stale);
+                progress(i + 1, true)?;
                 Ok(summary)
             };
             history.push(run().with_context(|| i18n::fmt!(ai_step_applied, i))?);

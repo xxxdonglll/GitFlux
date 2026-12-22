@@ -69,9 +69,11 @@ jobs:
           if($LASTEXITCODE){throw 'Publish failed'}
       - name: Anonymous channel verification
         run: |
-          foreach($try in 1..5) {
+          # The public latest/download redirects can still point to the
+          # preceding release for several minutes after publication.
+          foreach($try in 1..21) {
             & target/release/examples/verify-release.exe
             if(!$LASTEXITCODE){exit 0}
-            Start-Sleep -Seconds 12
+            if($try -lt 21){Start-Sleep -Seconds 15}
           }
           throw 'Public release verification failed'

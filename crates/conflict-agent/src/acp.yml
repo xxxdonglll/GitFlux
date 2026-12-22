@@ -1,0 +1,74 @@
+# The session store checks every ancestor, including the root.
+- id: session-persistence-jsonl
+  config:
+    root: 'SESSION_ROOT'
+# Match DSH's headless credential policy. All project actions are brokered
+# by GitFlux, outside the process with access to the model connection.
+- id: sandbox-policy
+  config:
+    mode: read-only
+    workspaceRoot: !!js process.cwd()
+- id: credentials
+  disabled: DISABLE_LOGIN
+- id: authorization
+  disabled: DISABLE_LOGIN
+- id: deepseek-account
+  disabled: DISABLE_LOGIN
+- id: llm-deepseek-account
+  config:
+    retryPolicy:
+      mode: normal
+      maxRetries: 0
+- id: llm-deepseek
+  config:
+    retryPolicy:
+      mode: normal
+      maxRetries: 0
+- id: tool-plugin-manager
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: skill-filesystem
+  disabled: true
+- id: upstream-skills
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: web-fetch-http
+  disabled: true
+- id: web-deepseek-api
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: mcp-resources
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+- id: session-log-deepseek
+  disabled: true

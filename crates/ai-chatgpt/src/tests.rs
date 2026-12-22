@@ -123,7 +123,7 @@ fn streamed_conflict_can_reread_a_snapshot_without_native_tools() {
             } else {
                 assert_eq!(data["related"]["results"][0]["text"], "original");
                 assert_eq!(data["related"]["results"][0]["editable"], false);
-                json!({"answers":[{"file":1,"id":1,"text":"新内容"}]})
+                json!({"answers":[{"file":1,"id":1,"text":"新内容","decision":{"leftChange":"添加本地检查","rightChange":"添加远端检查","resolution":"依次运行两项检查","reason":"两项检查覆盖不同输入"}}]})
             };
             let mut stream = stream::Stream::default();
             let s = format!("{}{}", delta(&answer.to_string()), done());

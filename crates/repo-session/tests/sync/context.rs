@@ -36,7 +36,7 @@ fn simple_files_share_one_full_request_and_independent_block_numbers() {
         for version in ["before","left","right","current"]{
             assert!(item[version].as_str().unwrap().contains("unrelated tail"))
         }
-        let answers=files.iter().rev().map(|d|json!({"id":1,"file":d["file"],"text":format!("merged-{}",d["path"].as_str().unwrap())})).collect::<Vec<_>>();
+        let answers=files.iter().rev().map(|d|json!({"id":1,"file":d["file"],"text":format!("merged-{}",d["path"].as_str().unwrap()),"decision":decision("校验后再调用")})).collect::<Vec<_>>();
         json!({"answers":answers}).to_string()
     })).unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -86,7 +86,7 @@ fn responses(s: &str, n: usize) -> String {
         },
         2=>{
             let file=&v["related"]["results"][1]["file"];
-            json!({"answers":[{"file":1,"id":1,"text":"fn Reduce(p: f32) { local(); log(); }"}],
+            json!({"answers":[{"file":1,"id":1,"text":"fn Reduce(p: f32) { local(); log(); }","decision":decision("校验后再调用")}],
                 "edits":[{"source":1,"file":file,"symbol":"Reduce","old":"Reduce(20)","new":"Reduce(0.2)"}]})
         },
         3=>json!({"ok":true,"reason":"100 点减免 20% 后为 80 点，调用处只转换一次"}),
@@ -119,6 +119,7 @@ fn checker(f: &Fixture) -> repo_session::Verification {
             .success()
     );
     repo_session::Verification {
+        isolated: false,
         checker: Some(exe),
         unity: None,
     }
@@ -306,7 +307,7 @@ fn many_files_share_one_caller_and_stage_once_after_group_review() {
             return json!({"search":"caller.cs"}).to_string()
         }
         let id=&v["related"]["results"][0]["file"];
-        let a=files.iter().map(|d|json!({"file":d["file"],"id":1,"text":"SetMode(both);"})).collect::<Vec<_>>();
+        let a=files.iter().map(|d|json!({"file":d["file"],"id":1,"text":"SetMode(both);","decision":decision("校验后再调用")})).collect::<Vec<_>>();
         json!({"answers":a,"edits":[{"file":id,"source":files[0]["file"],"symbol":"SetMode","old":"SetMode(old);","new":"SetMode(both);"}]}).to_string()
     })).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 10);

@@ -159,6 +159,9 @@ impl Desktop {
     }
     pub(crate) fn cancel_settings_preview(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.form.as_ref().is_some_and(|f| f.id == "settings") {
+            if let Some(p) = &self.options.selectors {
+                p.agent.cancel.cancel();
+            }
             self.options.rules.close_preview();
             self.preview_language(self.prefs.language, w, cx);
             self.cancel_theme_preview(cx);

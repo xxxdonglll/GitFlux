@@ -137,7 +137,7 @@ impl Desktop {
     pub(super) fn context_entries(&self, p: &Popup) -> Vec<(&'static str, SharedString)> {
         let actions: &[(&'static str, &'static str)] = match &p.target {
             Target::Picker(_) => &[],
-            Target::Ai(_) => return self.ai_choices(),
+            Target::Ai(purpose) => return self.ai_choices(*purpose),
             Target::Repository(path) => &[
                 ("home", i18n::ui().local_repositories_and_bookmarks),
                 ("open", i18n::ui().add_repository),

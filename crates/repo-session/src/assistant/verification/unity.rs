@@ -79,6 +79,7 @@ pub(super) fn check(
     input: &Input,
     w: &WriteFile,
     tool: Option<&Path>,
+    isolated: bool,
     c: &Cancel,
 ) -> Result<()> {
     let name = &w.name;
@@ -111,6 +112,7 @@ pub(super) fn check(
         exe,
         dir.path(),
         &["merge", "-p", "base", "remote", "local", "merged"],
+        isolated,
         c,
     )?;
     let actual = fs::read_to_string(dir.path().join("merged"))?;

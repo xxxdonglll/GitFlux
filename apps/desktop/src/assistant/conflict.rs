@@ -1,16 +1,18 @@
 //! A task owns its event stream and preview. Closing it never invokes Git.
 use super::*;
 use ai::FileProgress;
+use conflict_agent::{Agent, Kind, Program};
 use repo_session::{ConflictActivity, ConflictPreview, PreviewOptions};
-use std::{sync::Mutex, time::Instant};
+use std::{collections::HashSet, sync::Mutex, time::Instant};
 
 struct Activity {
+    model: Option<String>,
     started: Instant,
     elapsed: Option<Duration>,
     round: usize,
     files: usize,
-    resolved: usize,
-    skipped: usize,
+    resolved: HashSet<String>,
+    skipped: HashSet<String>,
     file: String,
     status: String,
     feedback: String,
@@ -19,12 +21,13 @@ struct Activity {
 impl Activity {
     fn new() -> Self {
         Self {
+            model: None,
             started: Instant::now(),
             elapsed: None,
             round: 0,
             files: 0,
-            resolved: 0,
-            skipped: 0,
+            resolved: HashSet::new(),
+            skipped: HashSet::new(),
             file: String::new(),
             status: i18n::ui().checking_conflicts.into(),
             feedback: String::new(),
@@ -37,8 +40,8 @@ impl Activity {
             Round(n, count, phase) => {
                 self.round = n;
                 self.files = count;
-                self.resolved = 0;
-                self.skipped = 0;
+                self.resolved.clear();
+                self.skipped.clear();
                 self.feedback.clear();
                 self.file.clear();
                 i18n::fmt!(ai_round_type, n, phase)
@@ -49,7 +52,8 @@ impl Activity {
             }
             File(FileProgress::Solved(path, note)) => {
                 self.file = path.clone();
-                self.resolved += 1;
+                self.skipped.remove(&path);
+                self.resolved.insert(path.clone());
                 self.feedback = note;
                 i18n::fmt!(ai_solved_file, path)
             }
@@ -58,7 +62,8 @@ impl Activity {
                 note
             }
             Skipped(path, why) => {
-                self.skipped += 1;
+                self.resolved.remove(&path);
+                self.skipped.insert(path.clone());
                 self.file = path.clone();
                 self.feedback = why.clone();
                 i18n::fmt!(ai_skip_file, path, why)
@@ -82,14 +87,72 @@ pub(super) struct Live {
     failure: Option<String>,
     applying: bool,
     selected: Option<(usize, usize, String)>,
+    recovery: conflict_agent::Recovery,
+    service: AiService,
+    builtin: bool,
+    confirm_fallback: bool,
+    permission: Arc<Mutex<Option<Permission>>>,
+}
+#[derive(Clone, Copy)]
+enum Restart {
+    Retry,
+    SwitchToBuiltin,
+}
+impl Restart {
+    fn route(self, current_builtin: bool, bound: bool, confirmed: bool) -> Option<bool> {
+        match self {
+            Self::Retry => Some(current_builtin),
+            Self::SwitchToBuiltin if !current_builtin && bound && confirmed => Some(true),
+            Self::SwitchToBuiltin => None,
+        }
+    }
+}
+struct Permission {
+    paths: String,
+    answer: std::sync::mpsc::Sender<bool>,
 }
 fn clock(seconds: u64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 impl Desktop {
     pub(super) fn start_conflict(&mut self, repo: Repository, cx: &mut Context<Self>) {
+        self.start_conflict_mode(repo, false, cx)
+    }
+    fn restart_conflict(&mut self, action: Restart, cx: &mut Context<Self>) {
+        let Some(live) = self.ai.conflict.as_ref() else {
+            return;
+        };
+        if live.applying
+            || self.ai.job.is_some()
+            || live.failure.is_none()
+            || self.ai_service(Purpose::Conflict) != Some(live.service)
+        {
+            return;
+        }
+        if let Some(builtin) = action.route(
+            live.builtin,
+            self.bound(live.service),
+            live.confirm_fallback,
+        ) && let Some(repo) = self.repo.clone()
+        {
+            self.start_conflict_mode(repo, builtin, cx)
+        }
+    }
+    fn start_conflict_mode(&mut self, repo: Repository, builtin: bool, cx: &mut Context<Self>) {
         let Some(service) = self.ai_service(Purpose::Conflict) else {
             return self.fail(i18n::ui().configure_ai_first);
+        };
+        let resume = self
+            .ai
+            .conflict
+            .as_ref()
+            .is_some_and(|live| !builtin && !live.builtin && live.failure.is_some());
+        // Retain the previous lease while switching routes. The worker must
+        // finish discarding the failed preview before contacting the backup.
+        let recovery = if resume || builtin {
+            self.ai.conflict.as_ref().unwrap().recovery.clone()
+        } else {
+            conflict_agent::Recovery::default()
         };
         let id = self.ai.pull.clone();
         let target = self.status.clone();
@@ -97,12 +160,13 @@ impl Desktop {
         let access = self.prefs.ai_access;
         let selection = self.prefs.ai.clone();
         let language = self.prefs.ai_language;
-        let checks = self
+        let mut checks = self
             .prefs
             .projects
             .get(repo.path())
             .filter(|p| p.trusted)
             .map(|p| repo_session::Verification {
+                isolated: !builtin,
                 checker: (!p.ai_check.as_os_str().is_empty()).then(|| p.ai_check.clone()),
                 unity: (!p.unity_merge.as_os_str().is_empty()).then(|| p.unity_merge.clone()),
             })
@@ -113,7 +177,13 @@ impl Desktop {
         self.ai.solving = true;
         self.busy = true;
         let activity = Arc::new(Mutex::new(Activity::new()));
+        let permission = Arc::new(Mutex::new(None));
         self.ai.conflict = Some(Live {
+            recovery: recovery.clone(),
+            permission: permission.clone(),
+            service,
+            builtin,
+            confirm_fallback: false,
             activity: activity.clone(),
             expanded: false,
             preview: None,
@@ -142,18 +212,86 @@ impl Desktop {
         })
         .detach();
         let c = token.clone();
+        let abandoned = recovery.clone();
         engine::worker(
             cx,
             move || {
                 i18n::with_output(language, || {
-                    let model = provider(service, &selection, &c)?;
-                    repo.preview_conflicts(
+                    let mut agent = None;
+                    let fallback;
+                    let model: &dyn ai_core::ModelProvider = if builtin {
+                        recovery.clear()?;
+                        anyhow::ensure!(!c.cancelled(), i18n::ui().ai_task_stopped);
+                        fallback = provider(service, &selection, &c)?;
+                        fallback.as_ref()
+                    } else {
+                        let program =
+                            Program::verified(Kind::from(service), &selection, Some(repo.path()))?;
+                        let log = activity.clone();
+                        let stamp = repo.conflict_stamp(&c)?;
+                        let scope = format!(
+                            "{access:?}/{language:?}/{:?}/{:?}",
+                            checks.checker, checks.unity
+                        );
+                        recovery.open(repo.path(), &program, &scope, &stamp, resume, &|| {
+                            c.cancelled()
+                        })?;
+                        let source = repo.clone();
+                        let token = c.clone();
+                        agent.insert(Agent::new(
+                            program,
+                            recovery,
+                            move || stamp.verify(&source.conflict_stamp(&token)?),
+                            move |msg| {
+                                if let Ok(mut a) = log.lock() {
+                                    let text = match msg {
+                                        conflict_agent::Event::Model(m) => {
+                                            a.model = Some(m.clone());
+                                            m
+                                        }
+                                        conflict_agent::Event::Status(s) => s.to_owned(),
+                                    };
+                                    a.record(ConflictActivity::Status(text))
+                                }
+                            },
+                        ))
+                    };
+                    for (exe, args) in [
+                        (&mut checks.checker, ""),
+                        (&mut checks.unity, " merge -p base remote local merged"),
+                    ] {
+                        let Some(path) = exe.as_ref().filter(|_| !builtin) else {
+                            continue;
+                        };
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        *permission.lock().unwrap() = Some(Permission {
+                            paths: format!("\"{}\"{args}", path.display()),
+                            answer: tx,
+                        });
+                        loop {
+                            anyhow::ensure!(!c.cancelled(), i18n::ui().ai_task_stopped);
+                            match rx.recv_timeout(Duration::from_millis(100)) {
+                                Ok(true) => break,
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                                _ => {
+                                    *exe = None;
+                                    if let Ok(mut a) = activity.lock() {
+                                        a.record(ConflictActivity::Status(
+                                            i18n::ui().agent_check_declined.into(),
+                                        ))
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let plan = repo.preview_conflicts(
                         &target,
                         id.as_deref(),
                         PreviewOptions {
                             access,
                             checks: &checks,
-                            model: model.as_ref(),
+                            model,
                             cancel: &c,
                             observer: &|e| {
                                 if !c.cancelled()
@@ -163,11 +301,17 @@ impl Desktop {
                                 }
                             },
                         },
-                    )
+                    );
+                    if let Some(agent) = agent.as_ref() {
+                        agent.finish()?
+                    }
+                    plan
                 })
             },
             move |s, result, cx| {
                 if token.cancelled() || s.epoch.repo != epoch {
+                    drop(result);
+                    s.clean_preview(abandoned, false, cx);
                     return;
                 }
                 token.cancel();
@@ -197,7 +341,10 @@ impl Desktop {
             return true;
         }
         if let Some(job) = self.ai.job.take() {
+            // The worker will release the sandbox before clearing its journal.
             job.cancel()
+        } else {
+            self.clean_preview(live.recovery.clone(), false, cx);
         }
         self.ai.conflict = None;
         self.ai.solving = false;
@@ -210,6 +357,42 @@ impl Desktop {
         cx.notify();
         true
     }
+    pub(crate) fn clean_preview(
+        &mut self,
+        records: conflict_agent::Recovery,
+        retry: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let worker = records.clone();
+        let epoch = self.epoch.repo;
+        engine::worker(
+            cx,
+            move || worker.clear(),
+            move |s, result, _| {
+                if s.epoch.repo != epoch {
+                    return;
+                }
+                match result {
+                    Err(error) if s.form.is_none() => {
+                        s.cleanup_prompt(records, format!("{error:#}"))
+                    }
+                    Err(error) => s.fail(format!("{}\n{error:#}", i18n::ui().agent_cleanup_failed)),
+                    Ok(()) if retry => s.info(i18n::ui().agent_cleanup_done),
+                    Ok(()) => {}
+                }
+            },
+        )
+    }
+    fn cleanup_prompt(&mut self, records: conflict_agent::Recovery, prompt: String) {
+        self.keys_state.confirm = false;
+        self.form = Some(Form {
+            id: "confirm",
+            title: i18n::ui().agent_cleanup_retry.into(),
+            prompt: format!("{}\n{prompt}", i18n::ui().agent_cleanup_failed),
+            fields: vec![],
+            action: Some(FormAction::CleanupPreview(records)),
+        });
+    }
     fn approve_conflict(&mut self, cx: &mut Context<Self>) {
         let Some(repo) = self.repo.clone() else {
             return;
@@ -220,6 +403,7 @@ impl Desktop {
         let Some(preview) = live.preview.take() else {
             return;
         };
+        let recovery = live.recovery.clone();
         live.applying = true;
         let language = self.prefs.ai_language;
         let epoch = self.epoch.repo;
@@ -227,19 +411,37 @@ impl Desktop {
             cx,
             move || {
                 Ok(i18n::with_output(language, || {
-                    repo.apply_conflict_preview(preview)
+                    let report = repo
+                        .apply_conflict_preview_observed(preview, |round, complete| {
+                            recovery.applying(round, complete)
+                        });
+                    let cleanup = if report.result.is_ok() {
+                        recovery.clear().err().map(|error| (recovery, error))
+                    } else {
+                        None
+                    };
+                    (report, cleanup)
                 }))
             },
             move |s, out, cx| {
                 if s.epoch.repo != epoch {
                     return;
                 }
-                let result = out.and_then(|report| {
+                let mut cleanup = None;
+                let result = out.and_then(|(report, pending)| {
+                    cleanup = pending;
                     s.ai.draft_language = language;
                     s.ai.draft_notes.extend(report.draft);
                     report.result
                 });
                 s.finish_resolution(result, true, cx);
+                if let Some((records, error)) = cleanup {
+                    let done = s.form.take().map(|f| f.prompt).unwrap_or_default();
+                    s.cleanup_prompt(
+                        records,
+                        format!("{done}\n{}\n{error:#}", i18n::ui().agent_cleanup),
+                    );
+                }
             },
         );
         cx.notify();
@@ -330,6 +532,54 @@ impl Desktop {
                         .child(i18n::fmt!(ai_clock, elapsed)),
                 ),
         );
+        let name = if live.builtin {
+            format!("{} · {}", t.agent_built_in, live.service.label())
+        } else {
+            Kind::from(live.service).protocol().to_owned()
+        };
+        let mut tool = row()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .text_color(rgb(p.link))
+            .child(name);
+        if let Some(model) = &a.model {
+            tool = tool.child(ellipsis(model.clone()).flex_1())
+        } else {
+            tool = tool.child(flex());
+        }
+        if let Some((sec, _)) = a.log.last() {
+            tool = tool.child(i18n::fmt!(agent_last, clock(*sec)));
+        }
+        body = body.child(tool);
+        let prompt = live
+            .permission
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|req| req.paths.clone());
+        if let Some(paths) = prompt {
+            let mut buttons = row().gap(px(8.));
+            for (id, label, allowed) in [
+                ("agent-allow", t.agent_check, true),
+                ("agent-deny", t.agent_reject, false),
+            ] {
+                buttons = buttons.child(button(id, label, allowed).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        if let Some(live) = s.ai.conflict.as_ref()
+                            && let Some(req) = live.permission.lock().unwrap().take()
+                        {
+                            let _ = req.answer.send(allowed);
+                        }
+                        cx.notify()
+                    },
+                )));
+            }
+            body = body
+                .child(t.agent_wait)
+                .child(t.agent_check_note)
+                .child(paths)
+                .child(buttons);
+        }
         if let Some(plan) = &live.preview {
             body = body.child(self.conflict_files(plan, live, cx));
         } else if !live.applying {
@@ -341,19 +591,22 @@ impl Desktop {
                             .w_full()
                             .rounded(px(3.))
                             .bg(rgb(p.border))
-                            .child(div().h_full().rounded(px(3.)).bg(rgb(p.link)).w(relative(
-                                ((a.resolved + a.skipped) as f32 / a.files as f32).min(1.0),
-                            ))),
+                            .child(
+                                div().h_full().rounded(px(3.)).bg(rgb(p.link)).w(relative(
+                                    ((a.resolved.len() + a.skipped.len()) as f32 / a.files as f32)
+                                        .min(1.0),
+                                )),
+                            ),
                     )
                     .child(
                         row()
                             .gap(px(10.))
                             .text_size(px(12.))
                             .text_color(rgb(p.muted))
-                            .child(if a.skipped > 0 {
-                                i18n::fmt!(ai_partial_count, a.resolved, a.skipped)
+                            .child(if !a.skipped.is_empty() {
+                                i18n::fmt!(ai_partial_count, a.resolved.len(), a.skipped.len())
                             } else {
-                                i18n::fmt!(ai_round_files, a.round, a.resolved, a.files)
+                                i18n::fmt!(ai_round_files, a.round, a.resolved.len(), a.files)
                             })
                             .child(ellipsis(a.file.clone()).flex_1()),
                     );
@@ -366,6 +619,62 @@ impl Desktop {
                         .p(px(12.))
                         .child(err.clone()),
                 );
+                let builtin = live.builtin;
+                let mut actions = row()
+                    .gap(px(6.))
+                    .flex_wrap()
+                    .child(
+                        button(
+                            "agent-retry",
+                            if err == t.agent_unfinished || err == t.agent_interrupted {
+                                t.agent_resume
+                            } else {
+                                t.agent_retry
+                            },
+                            false,
+                        )
+                        .on_click(
+                            cx.listener(move |s, _, _, cx| s.restart_conflict(Restart::Retry, cx)),
+                        ),
+                    )
+                    .child(
+                        button("agent-settings", t.agent_open_settings, false).on_click(
+                            cx.listener(|s, _, w, cx| {
+                                if s.close_conflict(w, cx) {
+                                    s.open_options(w, cx);
+                                    s.options.tab = ::settings::Page::Ai;
+                                    s.enter_ai_panel(w, cx);
+                                }
+                            }),
+                        ),
+                    );
+                if !builtin && self.bound(live.service) {
+                    if live.confirm_fallback {
+                        body = body.child(
+                            div()
+                                .text_color(rgb(p.warning))
+                                .child(t.agent_fallback_warning),
+                        );
+                        actions = actions.child(
+                            button("agent-confirm-fallback", t.agent_fallback_confirm, true)
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.restart_conflict(Restart::SwitchToBuiltin, cx)
+                                })),
+                        );
+                    } else {
+                        actions = actions.child(
+                            button("agent-fallback", t.agent_fallback, false).on_click(
+                                cx.listener(|s, _, _, cx| {
+                                    if let Some(live) = &mut s.ai.conflict {
+                                        live.confirm_fallback = true;
+                                    }
+                                    cx.notify()
+                                }),
+                            ),
+                        );
+                    }
+                }
+                body = body.child(actions);
             } else if !a.feedback.is_empty() {
                 body = body.child(
                     col()
@@ -640,5 +949,50 @@ impl Desktop {
                 .text_size(px(12.))
                 .child(plan.summary().to_owned()),
         )
+    }
+}
+
+#[cfg(all(test, windows))]
+mod acceptance;
+#[cfg(test)]
+mod tests {
+    use super::{Activity, ConflictActivity, FileProgress, clock};
+    #[test]
+    fn agent_retry_and_unconfirmed_switch_never_enter_builtin_provider() {
+        use super::Restart::{Retry, SwitchToBuiltin};
+        for bound in [false, true] {
+            for confirmed in [false, true] {
+                assert_eq!(Retry.route(false, bound, confirmed), Some(false));
+                assert_eq!(
+                    SwitchToBuiltin.route(false, bound, confirmed),
+                    (bound && confirmed).then_some(true)
+                );
+                assert_eq!(Retry.route(true, bound, confirmed), Some(true));
+                assert_eq!(SwitchToBuiltin.route(true, bound, confirmed), None);
+            }
+        }
+    }
+    #[test]
+    fn progress_counts_unique_paths_in_current_round() {
+        let mut a = Activity::new();
+        a.record(ConflictActivity::Round(1, 2, "merge"));
+        for name in ["first", "first", "second"] {
+            a.record(ConflictActivity::File(FileProgress::Solved(
+                name.into(),
+                "ok".into(),
+            )));
+        }
+        assert_eq!(a.resolved.len(), 2);
+        a.record(ConflictActivity::Skipped("second".into(), "manual".into()));
+        assert_eq!((a.resolved.len(), a.skipped.len()), (1, 1));
+        a.record(ConflictActivity::Round(2, 1, "rebase"));
+        assert!(
+            a.resolved.is_empty()
+                && a.skipped.is_empty()
+                && a.feedback.is_empty()
+                && a.file.is_empty()
+        );
+        assert_eq!((a.files, a.round), (1, 2));
+        assert_eq!(clock(121), "02:01");
     }
 }
