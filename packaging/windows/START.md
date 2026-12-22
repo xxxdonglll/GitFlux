@@ -1,8 +1,10 @@
-# GitFlux 0.19.2 · Windows x64
+# GitFlux 0.19.3 · Windows x64
 
 ## Language and installation
 
 To switch to English, open 设置 → 外观与差异, select English and save. The AI output language is a separate global preference under Settings → AI. For repository operations, install Git for Windows.
+
+Choose **File → Add local repository…** or press Ctrl+O and select a trusted Git repository folder. This works from the welcome screen and while another repository is open.
 
 The installer is per user. For a portable installation, extract the entire ZIP to a writable folder and run the top-level GitFlux.exe. Updates are available in Settings → Updates. The uninstaller offers to remove settings and AI credentials by default. Clear that option to keep them. Your repositories and Git credentials are preserved.
 
@@ -70,7 +72,7 @@ AI is optional. Commit messages use the proposed diff. Conflict resolution may s
 
 安装、启动和软件更新无需 Git。打开仓库、克隆、拉取或提交等操作需要 Git for Windows。已安装 Git 时，可在「设置 → Git 与身份 → Git 程序」中指定可信的 `git.exe` 完整路径，然后重试。
 
-- 用「添加仓库」打开本机可信 Git 工作目录，或用「克隆」将仓库复制到新目录。
+- 选择「文件 → 添加本地仓库…」或按 Ctrl+O，打开本机可信的 Git 仓库目录。首次使用和已打开其他仓库时都可操作。要从远端复制仓库，请选择「克隆」。
 - 点击右上角的文件夹图标或按 Ctrl+E 打开当前仓库根目录。
 - 左键点击左上角的仓库名切换已打开的仓库。右键可进入「本地仓库与书签」、添加仓库、管理书签、复制路径，也可选择「关闭仓库」「关闭其他仓库」或「关闭所有仓库」。Ctrl+Tab 和 Ctrl+Shift+Tab 循环切换仓库，Ctrl+W 关闭当前仓库。关闭仓库或移除书签会保留本地文件。
 - 窗口底部的状态栏显示最近操作、错误和传输进度。点击可查看详细信息、路径和当前分支。

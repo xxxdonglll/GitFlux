@@ -108,6 +108,7 @@
   "fmt_discard_warning": "确认丢弃 {} 的{part}？\n保留已暂存内容。此操作会改写工作区文件，无法通过 GitFlux 撤销。",
   "local_repositories_and_bookmarks": "本地仓库与书签",
   "add_repository": "添加仓库…",
+  "add_local_repository": "添加本地仓库…",
   "remove_bookmark": "删除书签",
   "bookmark_repository": "将此仓库存入书签",
   "copy_repository_path": "复制仓库路径",

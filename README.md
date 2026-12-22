@@ -12,7 +12,7 @@
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.2][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.19.3][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -118,11 +118,13 @@ Windows x64 · [v0.19.2][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 ## 发行与文档
 
+要打开电脑上已有的 Git 仓库，选择「文件 → 添加本地仓库…」或按 Ctrl+O，然后选择仓库目录。
+
 仓库操作需要 [Git for Windows](https://git-scm.com/download/win)。安装版和便携版支持应用内更新，更新时校验 Ed25519 签名与 SHA-256 摘要。发行包暂未使用 Windows 发布者证书签名。
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.2
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.3
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/SHA256SUMS.txt

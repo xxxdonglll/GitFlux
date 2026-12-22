@@ -50,7 +50,6 @@ fn removed_entries_stay_registered_and_keep_their_shortcuts() {
             "jump",
             "merge",
             "merge-external",
-            "open",
             "organize",
             "pick",
             "pull",
@@ -84,7 +83,7 @@ fn removed_entries_stay_registered_and_keep_their_shortcuts() {
     ] {
         assert_eq!(registry.for_key(key), Some(command));
     }
-    for ((group, _), expected) in GROUPS.iter().zip([3, 9, 9, 8]) {
+    for ((group, _), expected) in GROUPS.iter().zip([4, 9, 9, 8]) {
         assert_eq!(
             registry
                 .commands()
@@ -102,14 +101,19 @@ fn only_nonempty_groups_are_exposed_and_keep_their_access_keys() {
     let status = Status::default();
     let refs = Refs::default();
     let home = scope(Page::Home, &status, &refs);
-    assert_eq!(rows(&home, id::FILE), ["quit"]);
+    assert_eq!(rows(&home, id::FILE), ["open", "quit"]);
+    let open = home.items(&registry, id::FILE).next().unwrap();
+    assert_eq!(open.label, id::ADD_LOCAL_REPOSITORY);
     assert_eq!(rows(&home, id::TOOLS), ["settings", "about"]);
     assert_eq!(
         home.groups(&registry).collect::<Vec<_>>(),
         [(id::FILE, "F"), (id::TOOLS, "T")]
     );
     let history = scope(Page::History, &status, &refs);
-    assert_eq!(rows(&history, id::FILE), ["create", "clone", "quit"]);
+    assert_eq!(
+        rows(&history, id::FILE),
+        ["create", "open", "clone", "quit"]
+    );
     assert_eq!(rows(&history, id::REPOSITORY), ["refresh"]);
     assert!(!rows(&history, id::TOOLS).contains(&"settings"));
     assert_eq!(

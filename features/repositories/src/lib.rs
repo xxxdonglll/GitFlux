@@ -36,19 +36,19 @@ pub fn module() -> Module {
         panels: &["repositories"],
         commands: &[
             Command {
-                id: "open",
-                label: i18n::id::TOOLBAR_ADD_REPOSITORY,
-                menu: "",
-                shortcut: "ctrl-o",
-                icon: "folder-open",
-                needs_repo: false,
-            },
-            Command {
                 id: "create",
                 label: i18n::id::TOOLBAR_CREATE_REPOSITORY,
                 menu: i18n::id::FILE,
                 shortcut: "ctrl-n",
                 icon: "folder-plus",
+                needs_repo: false,
+            },
+            Command {
+                id: "open",
+                label: i18n::id::ADD_LOCAL_REPOSITORY,
+                menu: i18n::id::FILE,
+                shortcut: "ctrl-o",
+                icon: "folder-open",
                 needs_repo: false,
             },
             Command {

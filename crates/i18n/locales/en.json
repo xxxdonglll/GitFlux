@@ -108,6 +108,7 @@
   "fmt_discard_warning": "Discard {part} in {}?\nStaged changes will remain. This overwrites working files and cannot be undone in GitFlux.",
   "local_repositories_and_bookmarks": "Local repositories and bookmarks",
   "add_repository": "Add repository…",
+  "add_local_repository": "Add local repository…",
   "remove_bookmark": "Remove bookmark",
   "bookmark_repository": "Bookmark repository",
   "copy_repository_path": "Copy repository path",

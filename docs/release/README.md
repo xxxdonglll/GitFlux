@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.19.3 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.3) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/SHA256SUMS.txt) · [添加本地仓库](../guide.md#青墨工作区)
+
+1. 在欢迎页和仓库页面检查「文件 → 添加本地仓库…」。确认能打开已有仓库，取消选择后仓库列表不变，右键入口和 Ctrl+O 仍可用。
+2. 核对主分支检查结果及 v0.19.3 标签指向的提交。检查安装版和便携版的升级演练、签名校验与打包结果。
+3. 核实最新正式版、中英文下载链接、五项附件及 SHA-256 摘要，确认公开更新通道返回 0.19.3。
+
 ## 0.19.2 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.2) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/SHA256SUMS.txt) · [性能优化预览版对照](../performance/preview-0191/README.md)

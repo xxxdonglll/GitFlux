@@ -12,7 +12,7 @@ Stage by line. **ChatGPT or DeepSeek** can draft commit messages, resolve confli
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.2][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.19.3][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -118,11 +118,13 @@ Trace a line to its original commit, inspect a commit on another branch and retu
 
 ## Distribution and resources
 
+To open an existing Git repository, choose **File → Add local repository…** or press Ctrl+O, then select the repository folder.
+
 Repository operations require [Git for Windows](https://git-scm.com/download/win). Both the installer and portable edition support in-app updates verified with Ed25519 signatures and SHA-256 hashes. The Windows binaries have no Authenticode publisher signature.
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/GitFlux-0.19.2-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.2
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.2/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.3
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/SHA256SUMS.txt
