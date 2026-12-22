@@ -10,6 +10,7 @@ struct Activity {
     round: usize,
     files: usize,
     resolved: usize,
+    skipped: usize,
     file: String,
     status: String,
     feedback: String,
@@ -23,6 +24,7 @@ impl Activity {
             round: 0,
             files: 0,
             resolved: 0,
+            skipped: 0,
             file: String::new(),
             status: i18n::ui().checking_conflicts.into(),
             feedback: String::new(),
@@ -36,6 +38,7 @@ impl Activity {
                 self.round = n;
                 self.files = count;
                 self.resolved = 0;
+                self.skipped = 0;
                 self.feedback.clear();
                 self.file.clear();
                 i18n::fmt!(ai_round_type, n, phase)
@@ -53,6 +56,12 @@ impl Activity {
             File(FileProgress::Feedback(note)) => {
                 self.feedback = note.clone();
                 note
+            }
+            Skipped(path, why) => {
+                self.skipped += 1;
+                self.file = path.clone();
+                self.feedback = why.clone();
+                i18n::fmt!(ai_skip_file, path, why)
             }
             Related(path) => i18n::fmt!(related_fix, path),
             Lookup(path) => i18n::fmt!(ai_read_file, path),
@@ -245,9 +254,18 @@ impl Desktop {
         let activity = live.activity.lock().unwrap_or_else(|e| e.into_inner());
         let a = &*activity;
         let elapsed = clock(a.elapsed.unwrap_or_else(|| a.started.elapsed()).as_secs());
-        let review = live.preview.is_some();
+        let review = live
+            .preview
+            .as_ref()
+            .is_some_and(ConflictPreview::can_apply);
+        let partial = live
+            .preview
+            .as_ref()
+            .is_some_and(|p| !p.skipped().is_empty());
         let heading = if live.applying {
             t.ai_applying
+        } else if partial && !review {
+            t.ai_manual_remaining
         } else if review {
             t.ai_wait_confirm
         } else if live.failure.is_some() {
@@ -323,20 +341,20 @@ impl Desktop {
                             .w_full()
                             .rounded(px(3.))
                             .bg(rgb(p.border))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .rounded(px(3.))
-                                    .bg(rgb(p.link))
-                                    .w(relative(a.resolved as f32 / a.files as f32)),
-                            ),
+                            .child(div().h_full().rounded(px(3.)).bg(rgb(p.link)).w(relative(
+                                ((a.resolved + a.skipped) as f32 / a.files as f32).min(1.0),
+                            ))),
                     )
                     .child(
                         row()
                             .gap(px(10.))
                             .text_size(px(12.))
                             .text_color(rgb(p.muted))
-                            .child(i18n::fmt!(ai_round_files, a.round, a.resolved, a.files))
+                            .child(if a.skipped > 0 {
+                                i18n::fmt!(ai_partial_count, a.resolved, a.skipped)
+                            } else {
+                                i18n::fmt!(ai_round_files, a.round, a.resolved, a.files)
+                            })
                             .child(ellipsis(a.file.clone()).flex_1()),
                     );
             }
@@ -425,7 +443,7 @@ impl Desktop {
                 r.child(
                     button(
                         "ai-drop",
-                        if review || live.failure.is_some() {
+                        if live.preview.is_some() || live.failure.is_some() {
                             t.ai_abandon
                         } else {
                             t.ai_hand_over
@@ -439,8 +457,16 @@ impl Desktop {
             })
             .when(review, |r| {
                 r.child(
-                    button("ai-approve", t.ai_apply_preview, true)
-                        .on_click(cx.listener(|s, _, _, cx| s.approve_conflict(cx))),
+                    button(
+                        "ai-approve",
+                        if partial {
+                            t.ai_apply_partial
+                        } else {
+                            t.ai_apply_preview
+                        },
+                        true,
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| s.approve_conflict(cx))),
                 )
             });
         let panel = col()
@@ -494,6 +520,39 @@ impl Desktop {
                     .text_color(rgb(p.muted))
                     .child(t.ai_preview_verified),
             );
+        if !plan.skipped().is_empty() {
+            let mut skipped = col()
+                .p(px(10.))
+                .gap(px(6.))
+                .rounded(px(6.))
+                .bg(rgb(p.warning_bg))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(p.warning))
+                        .child(i18n::fmt!(
+                            ai_partial_count,
+                            conflicts,
+                            plan.skipped().len()
+                        )),
+                )
+                .child(div().text_size(px(12.)).child(if plan.can_apply() {
+                    t.ai_partial_preview
+                } else {
+                    t.ai_no_apply
+                }));
+            for (path, why) in plan.skipped() {
+                skipped = skipped
+                    .child(div().text_color(rgb(p.warning)).child(path.clone()))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.muted))
+                            .child(why.clone()),
+                    );
+            }
+            list = list.child(skipped);
+        }
         let mut group = None;
         for (n, (i, j, path, is_conflict, reason)) in plan.files().enumerate() {
             if group != Some((i, is_conflict)) {
@@ -544,30 +603,35 @@ impl Desktop {
                         cx.notify();
                     })),
             );
+            list = list.child(
+                div()
+                    .pl(px(19.))
+                    .text_size(px(12.))
+                    .text_color(rgb(p.muted))
+                    .child(reason.to_owned()),
+            );
             if let Some((_, _, diff)) = selected {
-                list = list
-                    .child(div().text_color(rgb(p.muted)).child(reason.to_owned()))
-                    .child(
-                        div()
-                            .id(("conflict-diff", n))
-                            .bg(rgb(p.panel))
-                            .p(px(10.))
-                            .overflow_x_scroll()
-                            .child(col().text_size(px(12.)).whitespace_nowrap().children(
-                                diff.lines().map(|line| {
-                                    let color = match line.as_bytes().first() {
-                                        Some(b'+') => p.success,
-                                        Some(b'-') => p.danger,
-                                        Some(b'@') => p.link,
-                                        _ => p.text,
-                                    };
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_color(rgb(color))
-                                        .child(line.to_owned())
-                                }),
-                            )),
-                    );
+                list = list.child(
+                    div()
+                        .id(("conflict-diff", n))
+                        .bg(rgb(p.panel))
+                        .p(px(10.))
+                        .overflow_x_scroll()
+                        .child(col().text_size(px(12.)).whitespace_nowrap().children(
+                            diff.lines().map(|line| {
+                                let color = match line.as_bytes().first() {
+                                    Some(b'+') => p.success,
+                                    Some(b'-') => p.danger,
+                                    Some(b'@') => p.link,
+                                    _ => p.text,
+                                };
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(rgb(color))
+                                    .child(line.to_owned())
+                            }),
+                        )),
+                );
             }
         }
         list.child(divider()).child(

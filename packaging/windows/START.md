@@ -12,7 +12,7 @@ For HTTP or HTTPS remotes, click the key icon to the left of the cloud on the re
 
 AI is optional. Choose repository access in Settings → AI. Review Settings → Exclusion rules before generating a message. The list starts empty. Commit diffs and related context can include credentials. Full analysis uses more time and tokens. Check progress and review the draft before committing.
 
-AI conflict resolution uses separate checks and may send complete files, both sides, the base and related code, including uncommitted work. Review all rounds before applying. Discarding the preview keeps your original conflicts intact. Only use these features where your project allows it.
+AI conflict resolution uses separate checks and may send complete files, both sides, the base and related code, including uncommitted work. GitFlux includes Python and Excel tools. Isolated script output, including complete tables, may be sent to the model. Review the preview before applying verified results and resolve remaining files manually. Discarding the preview keeps your original conflicts intact. Only use these features where your project allows it.
 
 ## 界面与输出语言
 
@@ -49,7 +49,8 @@ AI conflict resolution uses separate checks and may send complete files, both si
 - 暂存文件后点击「AI 生成说明」，展开「分析详情」查看进度和文件覆盖。智能平衡优先生成简短说明。完整分析会增加耗时和 Token 消耗。请求失败自动重试一次，仍失败可在当前会话中继续分析。核对说明后自行提交。
 - 在「设置 → AI」选择全局仓库读取权限。在「设置 → 排除规则」配置提交说明的分析模式、路径和敏感内容规则。默认没有排除项，生成说明时不会自动过滤凭据。发送前可在本地预览范围。冲突处理有独立检查。
 - AI 在隔离环境预演文本冲突。查看轮次、活动记录、文件差异和修改原因。点击「确认应用全部」前可停止或放弃，原仓库保留原有冲突和手动修改。若确认后 Git 操作中断，请先检查历史及文件状态。
-- 拉取发生文本冲突时，点击「AI 自动解决」可连续处理分支整合与恢复本地修改两个阶段的冲突。无法还原部分暂存时，该文件会回到未暂存列表。推送前请复核结果并测试。
+- 拉取发生冲突时，点击「AI 自动解决」可连续处理分支整合与恢复本地修改两个阶段的冲突。无法还原部分暂存时，该文件会回到未暂存列表。推送前请复核结果并测试。
+- 内置 Python 和 Excel 工具可在隔离环境尝试处理非文本冲突。脚本输出（可能含完整表格）会按需发送给模型。确认应用后，剩余冲突请在原仓库手动处理。
 - 生成说明时发送筛选后的拟提交差异和按权限查阅的背景。解决冲突时会向所选服务商发送冲突文件全文、共同基线、双方版本和按需检索的关联代码，可能包含未提交修改。大文件会分段读取，可能增加费用或套餐用量。只在允许发送代码的项目中使用。ChatGPT 额度不足时仅提示并停止请求。
 - AI 可修复直接相关的调用方。整合提交时，关联修复随本次整合提交。恢复本地修改时，新增的关联修复留在未暂存列表。
 - 在「设置 → 仓库与同步」信任仓库后，可单独指定仓库外的验证程序和 UnityYAMLMerge.exe。保存即授权这些程序以当前用户权限运行，留空关闭。缺少必要验证时保留冲突。

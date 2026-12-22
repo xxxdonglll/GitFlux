@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>GitFlux · 冲突 Agent 配置检测原型（仅模拟）</title>
+<style>body{max-width:736px;margin:16px auto;background:light-dark(#f5f8fa,#0d1117)}</style>
+</head>
+<body>
+<div id="gf-agent-probe" lang="zh-CN">
+<style>
+#gf-agent-probe{container-type:inline-size;color-scheme:light dark;font:13px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;padding:8px;--base:light-dark(#fff,#10151c);--bar:light-dark(#f5f8fa,#161b23);--text:light-dark(#132232,#ebf1fa);--sub:light-dark(#52657a,#a5b5cb);--line:light-dark(#d6dee7,#2b3541);--tint:light-dark(#d5f4ef,#193539);--good:light-dark(#006e65,#45e1d0);--warn:light-dark(#925202,#ffbe61);--btn:light-dark(#087e74,#4cdacf);--on:light-dark(#fff,#07231e);--field:light-dark(#f7f9fc,#1b222c);color:var(--text)}
+#gf-agent-probe *{box-sizing:border-box}
+#gf-agent-probe [hidden]{display:none!important}
+#gf-agent-probe .gfwin{background:var(--base);border:1px solid var(--line);border-radius:11px;overflow:hidden}
+#gf-agent-probe .gfbar,#gf-agent-probe .gftools,#gf-agent-probe .gfstatus,#gf-agent-probe .gffoot,#gf-agent-probe .gfsample{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#gf-agent-probe .gfbar{font-size:15px;font-weight:600;background:var(--bar);padding:11px 17px;border-bottom:1px solid var(--line)}
+#gf-agent-probe .gfbar small{font-size:12px;font-weight:400;color:var(--sub);margin-left:5px}
+#gf-agent-probe .gfshell{display:grid;grid-template-columns:clamp(130px,22%,166px) minmax(0,1fr)}
+#gf-agent-probe .gfside{padding:12px 9px;background:var(--bar);border-right:1px solid var(--line)}
+#gf-agent-probe .gfside div{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;margin-bottom:4px}
+#gf-agent-probe svg{width:16px;height:16px;flex:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;fill:none}
+#gf-agent-probe .gfside svg{color:var(--sub)}
+#gf-agent-probe .gfside div.gfactive,#gf-agent-probe .gfside .gfactive svg,#gf-agent-probe button[aria-pressed=true]{color:var(--good);background:var(--tint);font-weight:600;border-color:transparent}
+#gf-agent-probe .gfgood,#gf-agent-probe .gfbar svg{color:var(--good)}
+#gf-agent-probe .gfbody{padding:16px 18px;min-width:0;display:flex;flex-direction:column;gap:10px}
+#gf-agent-probe button,#gf-agent-probe select{appearance:auto;font:inherit;background:var(--bar);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 11px;min-height:31px;line-height:1.45;max-width:100%}
+#gf-agent-probe button:enabled:hover{border-color:var(--good)}
+#gf-agent-probe button:disabled{opacity:.65}
+#gf-agent-probe button.gfprimary{background:var(--btn);color:var(--on);border-color:var(--btn);font-weight:500}
+#gf-agent-probe .gfrow{display:grid;grid-template-columns:81px minmax(0,1fr);align-items:center;gap:7px}
+#gf-agent-probe .gffield{background:var(--field);border:1px solid var(--line);padding:5px 10px;border-radius:6px;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:6px}
+#gf-agent-probe .gfsub,#gf-agent-probe .gfmuted{font-size:12px;color:var(--sub)}
+#gf-agent-probe .gfmuted{background:var(--field)}
+#gf-agent-probe .gfagent{border-top:1px solid var(--line);margin-top:2px;padding-top:13px;display:grid;gap:8px;min-width:0}
+#gf-agent-probe .gfagent strong{font-weight:600}
+#gf-agent-probe .gfstatus{gap:7px}
+#gf-agent-probe .gfstatus strong{font-size:14px}
+#gf-agent-probe .gfstate{display:inline-flex;align-items:center;gap:6px;color:var(--warn);font-weight:500}
+#gf-agent-probe .gfstate:before{content:"";background:currentColor;border-radius:50%;height:7px;width:7px}
+#gf-agent-probe .gfstate[data-flag=ready]{color:var(--good)}
+#gf-agent-probe .gfstate[data-flag=busy]{color:var(--sub)}
+#gf-agent-probe .gfdetails{font-size:12px;overflow-wrap:anywhere;padding:10px;background:var(--bar);border-radius:6px}
+#gf-agent-probe .gfdetails .gfrow+.gfrow{margin-top:6px}
+#gf-agent-probe .gffoot{justify-content:flex-end;padding:10px 16px;border-top:1px solid var(--line);background:var(--bar)}
+#gf-agent-probe .gffoot span{margin-right:auto;max-width:70%}
+#gf-agent-probe .gfsample{margin:10px 1px 0;color:var(--sub);font-size:12px}
+#gf-agent-probe .gfsample select{padding:3px 6px}
+#gf-agent-probe .gfsample small{font-size:12px}
+#gf-agent-probe .gfsep{width:1px;height:13px;background:var(--line)}
+#gf-agent-probe .gfstatus button{margin-left:auto}
+#gf-agent-probe .gfcontext{color:var(--sub);font-size:12px;border-bottom:1px solid var(--line);padding-bottom:10px}
+@container(max-width:590px){#gf-agent-probe .gfside{display:none}#gf-agent-probe .gfshell{display:block}#gf-agent-probe .gfbody{padding:13px}#gf-agent-probe .gfrow{grid-template-columns:64px minmax(0,1fr)}}
+@container(max-width:410px){#gf-agent-probe .gfrow{grid-template-columns:minmax(0,1fr);gap:3px}#gf-agent-probe .gfstatus button{margin-left:0}#gf-agent-probe .gffoot span{max-width:100%;flex:1}#gf-agent-probe .gfbody{gap:8px}#gf-agent-probe .gftools{gap:6px}}
+@media(pointer:coarse){#gf-agent-probe button,#gf-agent-probe select{min-height:44px}}
+</style>
+<div class="gfwin" aria-label="GitFlux 设置示意">
+ <div class="gfbar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 10 2h4l1 3 3 2 3-.2 1 4-2 2-.7 3 1 2.5-3.5 2.5-2.5-1.6H10L7.4 21 4 18.5 5 16l-.8-3L2 11l1.2-4L6 7Z"/><circle cx="12" cy="12" r="3.3"/></svg>设置 <small>AI</small></div>
+ <div class="gfshell">
+  <div class="gfside" aria-hidden="true">
+   <div><svg viewBox="0 0 24 24"><path d="M6 2v14m0 0c9 0 12-5 12-8"/><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/></svg>Git 与身份</div>
+   <div><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>外观与差异</div>
+   <div><svg viewBox="0 0 24 24"><path d="M17 4H5v15h15V9m-10 1 3 3 8-10"/></svg>外部工具</div>
+   <div><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 0 1 15-2M20 3v6h-6M20 14a8 8 0 0 1-15 2M4 21v-6h6"/></svg>仓库与同步</div>
+   <div class="gfactive"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6ZM19 2v5m-2.5-2.5h5M5 17v5m-2.5-2.5h5"/></svg>AI</div>
+   <div><svg viewBox="0 0 24 24"><path d="M3 5h18M6 11h12m-9 6h6"/></svg>排除规则</div>
+   <div><svg viewBox="0 0 24 24"><path d="M12 2v12m-5-5 5 5 5-5M3 15v5h18v-5"/></svg>软件更新</div>
+  </div>
+  <div class="gfbody">
+   <div class="gfcontext">仓库读取权限　仅 Git 管理的内容</div>
+   <div class="gfrow"><span>服务商</span><div class="gftools"><button class="cursor-interaction" data-provider="ds" aria-pressed="true">DeepSeek</button><button class="cursor-interaction" data-provider="gpt" aria-pressed="false">ChatGPT 订阅</button><span class="gfgood">已绑定</span></div></div>
+   <div class="gfrow"><span data-k="label">API Key</span><div class="gffield gfmuted" data-k="identity">••••••••••••　已保存</div></div>
+   <div class="gfrow"><span>模型</span><div class="gffield"><span data-k="model">DeepSeek V4.1 Flash</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div></div>
+   <div class="gfrow"><span>思考强度</span><div class="gffield"><span data-k="effort">high</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div></div>
+   <div class="gftools"><button class="cursor-interaction" data-k="test">测试连接</button><span class="gfsub" data-k="service" aria-live="polite">用于生成提交说明和内置备用方案</span></div>
+   <div class="gfagent" aria-label="冲突解决工具">
+    <div class="gfstatus"><svg viewBox="0 0 24 24" class="gfgood"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg><strong data-k="agent">DeepSeek Harness</strong><span class="gfsep"></span><span class="gfstate" data-k="status" aria-live="polite">未安装</span><button data-k="check" class="cursor-interaction">重新检测</button></div>
+    <div data-k="help" class="gfsub">自动解决冲突需要 dsh。生成提交说明不受影响。</div>
+    <div class="gftools">
+     <button data-k="main" class="gfprimary cursor-interaction">一键安装</button>
+     <button class="cursor-interaction" data-k="expand" aria-expanded="false" aria-controls="gf-check-details">配置与详情</button>
+    </div>
+    <div class="gfdetails" id="gf-check-details" hidden>
+     <label class="gfrow"><span>程序路径</span><select data-k="path" class="cursor-interaction"><option value="auto">自动查找</option><option value="local">选择本地程序（示例）</option></select></label>
+     <div class="gfrow"><span>程序</span><span data-k="exe"></span></div>
+     <div class="gfrow"><span>版本</span><span data-k="version"></span></div>
+     <div class="gfrow"><span>接口</span><span data-k="proto"></span></div>
+     <div class="gfrow"><span>授权</span><span data-k="auth"></span></div>
+    </div>
+    <div data-k="confirm" class="gfdetails" hidden>
+     <div>试运行会向所选 Agent 发送一条固定测试消息，可能消耗额度。不会读取或发送仓库内容。</div>
+     <div class="gftools" style="margin-top:8px"><button data-k="run" class="gfprimary cursor-interaction">确认试运行</button><button data-k="back" class="cursor-interaction">取消试运行</button></div>
+    </div>
+   </div>
+  </div>
+ </div>
+ <div class="gffoot"><span class="gfsub" data-k="feedback" aria-live="polite"></span><button class="cursor-interaction" data-k="cancel">取消</button><button class="gfprimary cursor-interaction" data-k="save">保存</button></div>
+</div>
+<div class="gfsample"><label>模拟状态　<select class="cursor-interaction" data-k="scene"><option value="missing">未安装</option><option value="login">需要登录</option><option value="unknown">待验证</option><option value="ready">可用</option><option value="broken">检测失败</option></select></label><small>仅供预览，所有操作均为模拟</small></div>
+<script>
+(()=>{
+const root=document.getElementById('gf-agent-probe');
+const el=k=>root.querySelector('[data-k="'+k+'"]');
+const providers=[...root.querySelectorAll('[data-provider]')];
+const states=['missing','login','unknown','ready','broken'];
+const d=()=>({p:'ds',ds:'missing',gpt:'ready',paths:{ds:'auto',gpt:'auto'},saved:{ds:'auto',gpt:'auto'},open:false});
+let s=d(),task='',timer=0,confirming=false;
+const load=v=>{
+ clearTimeout(timer); task='';confirming=false;s=d();
+ if(v&&v.p==='gpt')s.p='gpt';
+ for(const p of ['ds','gpt']){
+  if(states.includes(v?.[p]))s[p]=v[p];
+  for(const name of ['paths','saved'])if(v?.[name]?.[p]==='local')s[name][p]='local';
+ }
+ s.open=v?.open===true;
+};
+const persist=()=>{};
+const labels={missing:'未安装',login:'需要登录',unknown:'待验证',ready:'可用',broken:'检测失败'};
+function render(){
+ const g=s.p==='gpt', name=g?'Codex':'DeepSeek Harness', cmd=g?'Codex':'dsh', stage=s[s.p], found=stage!=='missing', good=stage==='ready', broken=stage==='broken';
+ providers.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.provider===s.p)));
+ el('label').textContent=g?'账号':'API Key';
+ el('identity').textContent=g?'g•••@example.com　·　已授权':'••••••••••••　已保存';
+ el('model').textContent=g?'GPT-6.3-Astra':'DeepSeek V4.1 Flash';
+ el('effort').textContent=g?'medium':'high';
+ el('test').textContent=g?'刷新模型':'测试连接';
+ el('agent').textContent='冲突 Agent · '+(g?'Codex':'DSH');
+ el('scene').value=stage;el('path').value=s.paths[s.p];
+ el('status').textContent=task||labels[stage];el('status').dataset.flag=task?'busy':stage;
+ el('help').textContent=task?'正在检查 '+cmd+'，请稍候。':({
+ missing:'自动解决冲突需要安装 '+name+'。生成提交说明不受影响。',
+ login:'已找到 '+cmd+'。请登录该工具，再使用 AI 自动解决冲突。',
+ unknown:'本地检测通过，尚未验证模型能否响应。可按需试运行。',
+ ready:cmd+' 试运行通过，可用于 AI 自动解决冲突。',
+ broken:cmd+' 接口未响应。请检查程序路径或兼容版本后重试。'
+ })[stage];
+ el('main').textContent=({missing:'一键安装',login:'去登录',unknown:'试运行',ready:'试运行',broken:'检查路径'})[stage];
+ el('main').disabled=!!task||confirming;el('check').disabled=!!task;
+ el('expand').textContent=s.open?'收起详情':'配置与详情';
+ el('expand').setAttribute('aria-expanded',String(s.open));
+ root.querySelector('#gf-check-details').hidden=!s.open;
+ el('confirm').hidden=!confirming;
+ el('exe').textContent=found?(s.paths[s.p]==='local'?'D:/Tools/':'…/bin/')+(g?'codex.exe':'dsh.cmd'):'未找到 '+cmd;
+ el('version').textContent=found?(g?'0.120.0（示例）':'0.2.2-rc.5（示例）'):'未检测';
+ el('proto').textContent=(g?'App Server':'ACP')+' · '+(!found?'未检测':broken?'连接超时':'已连接');
+ el('auth').textContent=!found||broken?'待检测':stage==='login'?'未登录':good?'模型已响应':'账号未确认';
+}
+const stop=()=>{clearTimeout(timer);task='';confirming=false;el('feedback').textContent=''};
+function wait(label,next){stop();task=label;render();timer=setTimeout(()=>{task='';s[s.p]=next;render();persist()},750)}
+providers.forEach(b=>b.onclick=()=>{stop();s.p=b.dataset.provider;el('service').textContent='用于生成提交说明和内置备用方案';render();persist()});
+el('test').onclick=()=>{el('service').textContent=s.p==='ds'?'服务连接成功 · Agent 单独检测':'模型已刷新 · Agent 单独检测'};
+el('scene').onchange=()=>{stop();s[s.p]=el('scene').value;s.paths[s.p]='auto';render();persist()};
+el('expand').onclick=()=>{s.open=!s.open;render();persist()};
+el('check').onclick=()=>wait('检测中…',s[s.p]);
+el('main').onclick=()=>{const k=s[s.p];if(k==='missing')return wait('安装中…','login');if(k==='login')return wait('授权中…','unknown');if(k==='broken'){s.open=true;render();el('path').focus();persist();return}confirming=true;render();el('run').focus()};
+el('path').onchange=()=>{s.paths[s.p]=el('path').value;wait('检测中…',s.paths[s.p]==='local'?'unknown':'missing')};
+el('run').onclick=()=>wait('试运行中…','ready');
+el('back').onclick=()=>{confirming=false;render();el('main').focus()};
+el('cancel').onclick=()=>{stop();if(s.paths[s.p]!==s.saved[s.p])s[s.p]=s.saved[s.p]==='local'?'unknown':'missing';s.paths={...s.saved};s.open=false;el('feedback').textContent='已取消路径修改';render();persist()};
+el('save').onclick=()=>{s.saved={...s.paths};el('feedback').textContent='配置已保存（模拟）';persist()};
+load();render();
+
+})();
+</script>
+</div>
+</body>
+</html>

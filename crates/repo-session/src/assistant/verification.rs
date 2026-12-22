@@ -81,7 +81,10 @@ fn export(repo: &Repository, writes: &[WriteFile], dir: &Path, c: &Cancel) -> Re
         let mut fields = meta.split_whitespace();
         let mode = fields.next();
         let oid = fields.next().context(i18n::ui().ai_snapshot_changed)?;
-        ensure!(fields.next() == Some("0"), i18n::ui().validation_pending);
+        // Do not substitute either side of an unresolved path into the test tree.
+        if fields.next() != Some("0") {
+            continue;
+        }
         if !matches!(mode, Some("100644" | "100755"))
             || !lookup::allowed(path)
             || ignored.contains(path)
@@ -114,40 +117,54 @@ fn export(repo: &Repository, writes: &[WriteFile], dir: &Path, c: &Cancel) -> Re
         }
     }
     for w in writes {
-        add(&w.name, w.new.as_bytes())?;
+        add(&w.name, &w.new)?;
     }
     Ok(())
 }
 impl Verification {
+    pub(super) fn asset(
+        &self,
+        repo: &Repository,
+        input: &Input,
+        w: &WriteFile,
+        c: &Cancel,
+        progress: &dyn Fn(String),
+    ) -> Result<bool> {
+        let name = w.name.to_ascii_lowercase();
+        let unity = if name.ends_with(".meta") {
+            input
+                .objects
+                .iter()
+                .any(|v| v.starts_with(b"fileFormatVersion:") || v.starts_with(b"guid:"))
+        } else {
+            (name.ends_with(".unity") || name.ends_with(".prefab"))
+                && input
+                    .objects
+                    .iter()
+                    .any(|v| v.windows(4).any(|b| b == b"!u!1") || v.starts_with(b"%YAML"))
+        };
+        if unity {
+            progress(i18n::fmt!(checking_asset_references, w.name));
+            unity::check(repo, input, w, self.unity.as_deref(), c)?;
+        }
+        Ok(unity)
+    }
+
     pub(super) fn run(
         &self,
         repo: &Repository,
-        round: &Round,
         writes: &[WriteFile],
         verify: bool,
+        unity_checked: bool,
         c: &Cancel,
         progress: &dyn Fn(String),
     ) -> Result<String> {
-        let mut unity_checked = false;
-        for w in writes {
-            let name = w.name.to_ascii_lowercase();
-            if name.ends_with(".meta") || name.ends_with(".unity") || name.ends_with(".prefab") {
-                progress(i18n::fmt!(checking_asset_references, w.name));
-                let input = round
-                    .inputs
-                    .iter()
-                    .find(|f| f.file.path == w.name)
-                    .context(i18n::ui().ai_snapshot_changed)?;
-                unity::check(repo, input, w, self.unity.as_deref(), c)?;
-                unity_checked = true;
-            }
-        }
         let scope = if unity_checked {
             i18n::ui().content_and_asset_references_checked
         } else {
             i18n::ui().content_and_scope_checked
         };
-        if !verify && round.inputs.len() < ai::GROUP_AT && !unity_checked {
+        if !verify && !unity_checked {
             return Ok(i18n::fmt!(simple_merge_project_tests_skipped, scope));
         }
         let Some(exe) = self.checker.as_deref() else {

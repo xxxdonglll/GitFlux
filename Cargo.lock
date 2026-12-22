@@ -1020,6 +1020,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "conflict-python"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "tempfile",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
 name = "console_error_panic_hook"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6248,6 +6258,7 @@ dependencies = [
  "ai-core",
  "anyhow",
  "async-channel",
+ "conflict-python",
  "git-cli",
  "git-history",
  "git-model",

@@ -104,6 +104,7 @@ struct Block<'a> {
     left: &'a str,
     right: &'a str,
 }
+#[derive(Clone, Copy)]
 pub struct ConflictText<'a> {
     pub path: &'a str,
     pub sides: &'static str,
@@ -201,11 +202,13 @@ fn explain(parts: &[Part<'_>], answers: &[Answer]) -> String {
         } else {
             format!("{detail}{}{}", words.ai_output_separator, reason.trim())
         };
-        if !details.contains(&entry) {
+        if parts.len() > 1 {
+            details.push(format!("#{} {}", answer.id, entry));
+        } else {
             details.push(entry);
         }
     }
-    details.join(words.ai_output_break)
+    details.join("\n")
 }
 
 fn replace(
@@ -260,7 +263,11 @@ impl Solver<'_> {
     fn limit(&self) -> usize {
         self.model.conflict_input_bytes().min(256 * 1024)
     }
-    fn ask<T: serde::de::DeserializeOwned>(&mut self, instruction: &str, data: &str) -> Result<T> {
+    pub fn ask<T: serde::de::DeserializeOwned>(
+        &mut self,
+        instruction: &str,
+        data: &str,
+    ) -> Result<T> {
         check(self.stop)?;
         ensure!(
             data.len() <= self.limit(),
@@ -297,8 +304,18 @@ impl Solver<'_> {
     pub fn solve_observed(
         &mut self,
         files: &[ConflictText<'_>],
+        lookup: impl FnMut(&Query) -> Result<Vec<Related>>,
+        activity: impl Fn(FileProgress),
+    ) -> Result<ResolutionPlan> {
+        self.solve_batch(files, lookup, activity, false)
+    }
+    /// Preview callers may retain independent files when another file is unresolved.
+    pub fn solve_batch(
+        &mut self,
+        files: &[ConflictText<'_>],
         mut lookup: impl FnMut(&Query) -> Result<Vec<Related>>,
         activity: impl Fn(FileProgress),
+        partial: bool,
     ) -> Result<ResolutionPlan> {
         let mut plan = ResolutionPlan {
             resolved: vec![None; files.len()],
@@ -431,6 +448,24 @@ impl Solver<'_> {
                 let ans = by_file.remove(&(*i + 1)).with_context(|| {
                     i18n::fmt!(round_stop, file.path, i18n::ui().invalid_ai_response)
                 })?;
+                if partial && ans.iter().any(|a| a.text.is_null()) && answer.edits.is_empty() {
+                    let mut why = ans
+                        .iter()
+                        .filter(|a| a.text.is_null())
+                        .map(|a| validate::detail(&a.reason))
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    if why.is_empty() {
+                        why = i18n::ui().ai_conflict_incomplete.into()
+                    }
+                    let solved = explain(p, &ans);
+                    if !solved.is_empty() {
+                        why.push_str(&format!(" ({solved})"))
+                    }
+                    plan.explanations[*i] = why;
+                    continue;
+                }
                 verify |= validate::risky(p, &ans);
                 require_test |= validate::conversion(p, &ans);
                 for edit in answer.edits.iter().filter(|e| e.source == *i + 1) {
@@ -477,7 +512,8 @@ impl Solver<'_> {
             plan.require_test |= require_test;
             if verify || !answer.edits.is_empty() || require_test {
                 ensure!(
-                    batch.iter().all(|(i, _, _)| plan.resolved[*i].is_some()),
+                    (partial && answer.edits.is_empty())
+                        || batch.iter().all(|(i, _, _)| plan.resolved[*i].is_some()),
                     i18n::ui().unresolved_related_edits
                 );
                 let data = format!(

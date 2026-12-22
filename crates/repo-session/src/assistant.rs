@@ -6,7 +6,9 @@ use ai_core::ModelProvider;
 use anyhow::{Context, Result, bail, ensure};
 use git_model::Unmerged;
 use std::{collections::BTreeSet, fs, io::Write};
+mod artifacts;
 mod limits;
+mod planning;
 mod rehearsal;
 use ai_core::RepoAccess;
 pub use rehearsal::{ConflictActivity, ConflictPreview, PreviewOptions};
@@ -19,8 +21,9 @@ mod verification;
 pub use verification::Verification;
 pub struct WriteFile {
     name: String,
-    old: String,
-    new: String,
+    old: Vec<u8>,
+    new: Vec<u8>,
+    preview: Option<String>,
     conflict: bool,
     worktree_only: bool,
     explanation: String,
@@ -28,14 +31,15 @@ pub struct WriteFile {
 
 struct Input {
     file: Unmerged,
-    disk: String,
-    objects: [String; 3],
+    disk: Vec<u8>,
+    objects: [Vec<u8>; 3],
 }
 struct Round {
     pull: Option<Pull>,
     message: Option<PendingMessage>,
     status: Status,
     inputs: Vec<Input>,
+    skipped: Vec<(String, String)>,
 }
 impl Round {
     fn check_operation(&self, repo: &Repository) -> Result<()> {
@@ -90,6 +94,17 @@ struct SolveSession<'a> {
     expected: Option<&'a Status>,
     draft: Vec<String>,
     trial: Option<Trial<'a>>,
+}
+fn entries(writes: &[WriteFile]) -> Vec<String> {
+    let space = i18n::output_language().catalog().ai_output_space;
+    writes
+        .iter()
+        .flat_map(|w| {
+            w.explanation
+                .lines()
+                .map(move |s| format!("- {}{space}{s}", w.name))
+        })
+        .collect()
 }
 impl Repository {
     pub fn generate_message(
@@ -210,47 +225,57 @@ impl Repository {
         }
         Some(self.pull_state().map(|t| t.id).unwrap_or_default())
     }
-    fn conflict_input(&self, file: &Unmerged, c: &Cancel) -> Result<Input> {
+    fn conflict_input(&self, file: &Unmerged, c: &Cancel, preview: bool) -> Result<Input> {
+        // An add/add or modify/delete may be missing one Git stage. Only
+        // regular files with unambiguous surviving modes can enter the tool.
+        let regular = file.editable() && file.modes[1..].iter().any(|m| m != "000000");
         ensure!(
-            file.modes
-                .iter()
-                .all(|m| matches!(m.as_str(), "100644" | "100755"))
-                && file.modes[1] == file.modes[2],
+            regular
+                && (preview || file.modes.iter().all(|m| m != "000000"))
+                && (file.modes[1] == file.modes[2]
+                    || file.modes[1..].iter().any(|m| m == "000000")),
             i18n::ui().manual_type_conflict
         );
         let path = safe_path(self.path(), &file.path)?;
+        let cap = if preview {
+            limits::ARTIFACT_BYTES
+        } else {
+            limits::FILE_BYTES
+        };
         let meta = path.symlink_metadata()?;
         ensure!(
             meta.is_file() && !meta.permissions().readonly(),
             i18n::ui().ai_file_unwritable
         );
-        ensure!(
-            meta.len() <= limits::FILE_BYTES as u64,
-            i18n::ui().file_exceeds_read_limit
-        );
-        let disk = fs::read_to_string(path)?;
-        ensure!(!ai::sensitive(&disk), i18n::ui().sensitive_or_binary_file);
-        let blobs = self
-            .git
-            .snapshot_blobs(&file.stages.each_ref().map(String::as_str), c)?;
-        let mut blobs = blobs.into_iter();
-        let mut take = || -> Result<String> {
-            let data = blobs.next().context(i18n::ui().ai_snapshot_changed)?;
-            ensure!(
-                data.len() <= limits::FILE_BYTES,
-                i18n::ui().file_exceeds_read_limit
-            );
-            let text = String::from_utf8(data)?;
-            ensure!(!ai::sensitive(&text), i18n::ui().sensitive_or_binary_file);
-            Ok(text)
-        };
+        ensure!(meta.len() <= cap as u64, i18n::ui().file_exceeds_read_limit);
+        let disk = fs::read(path)?;
+        let mut objects = [Vec::new(), Vec::new(), Vec::new()];
+        for (blob, id) in objects.iter_mut().zip(&file.stages) {
+            if id.bytes().all(|b| b == b'0') {
+                continue;
+            }
+            *blob = self.git.local_blob(id, cap, c)?;
+        }
+        for bytes in std::iter::once(&disk).chain(objects.iter()) {
+            match std::str::from_utf8(bytes) {
+                Ok(s) if !s.contains('\0') => {
+                    ensure!(!ai::sensitive(s), i18n::ui().sensitive_or_binary_file)
+                }
+                _ => ensure!(preview, i18n::ui().sensitive_or_binary_file),
+            }
+        }
         Ok(Input {
             file: file.clone(),
             disk,
-            objects: [take()?, take()?, take()?],
+            objects,
         })
     }
-    fn round(&self, session: &SolveSession<'_>, c: &Cancel) -> Result<Round> {
+    fn round(
+        &self,
+        session: &SolveSession<'_>,
+        c: &Cancel,
+        access: Option<RepoAccess>,
+    ) -> Result<Round> {
         let _guard = self
             .lock
             .lock()
@@ -312,34 +337,44 @@ impl Repository {
             status.unmerged.len() == status.conflicts,
             i18n::ui().ai_snapshot_changed
         );
+        let preview = access.is_some();
+        let mut skipped = Vec::new();
         for f in &status.unmerged {
-            let stopped = |reason: &str| i18n::fmt!(round_stop, f.path, reason);
-            ensure!(
-                lookup::allowed(&f.path) && !ignored.contains(&f.path),
-                stopped(i18n::ui().ai_conflict_path)
-            );
-            if c.cancelled() {
-                bail!(i18n::ui().ai_processing_stopped)
+            ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+            let input = (|| -> Result<Input> {
+                ensure!(
+                    lookup::allowed(&f.path)
+                        && (!ignored.contains(&f.path) || access == Some(RepoAccess::All)),
+                    i18n::ui().ai_conflict_path
+                );
+                let data = self.conflict_input(f, c, preview)?;
+                let total =
+                    budget + data.disk.len() + data.objects.iter().map(Vec::len).sum::<usize>();
+                ensure!(
+                    total <= limits::INPUT_BYTES,
+                    i18n::ui().conflict_input_too_large_resolve_manually
+                );
+                budget = total;
+                Ok(data)
+            })();
+            match input {
+                Ok(data) => inputs.push(data),
+                Err(e) if preview && !c.cancelled() => {
+                    skipped.push((f.path.clone(), e.to_string()))
+                }
+                Err(e) => bail!(i18n::fmt!(round_stop, f.path, e)),
             }
-            let data = self
-                .conflict_input(f, c)
-                .map_err(|e| anyhow::anyhow!(stopped(&e.to_string())))?;
-            budget += data.disk.len() + data.objects.iter().map(String::len).sum::<usize>();
-            ensure!(
-                budget <= limits::INPUT_BYTES,
-                stopped(i18n::ui().conflict_input_too_large_resolve_manually)
-            );
-            inputs.push(data);
         }
         Ok(Round {
             pull,
             message,
             status,
             inputs,
+            skipped,
         })
     }
     fn disk_matches(&self, f: &Input) -> Result<bool> {
-        Ok(fs::read(safe_path(self.path(), &f.file.path)?)? == f.disk.as_bytes())
+        Ok(fs::read(safe_path(self.path(), &f.file.path)?)? == f.disk)
     }
     fn apply_round(
         &self,
@@ -388,17 +423,7 @@ impl Repository {
         );
         ensure!(!writes.is_empty(), i18n::fmt!(no_safe_resolutions, summary));
         let current = transaction::apply(self, round, writes, library, c)?;
-        let entries: Vec<_> = writes
-            .iter()
-            .map(|w| {
-                format!(
-                    "- {}{}{}",
-                    w.name,
-                    i18n::output_language().catalog().ai_output_space,
-                    w.explanation
-                )
-            })
-            .collect();
+        let entries = entries(writes);
         if let Some(message) = &round.message {
             if let Err(e) = message.append(self, &current, &entries) {
                 draft.extend(entries);
@@ -418,10 +443,9 @@ impl Repository {
             return Ok((false, i18n::fmt!(resolution_staged, summary, next)));
         };
         state.staged = Self::staged_keys(&current);
-        ensure!(
-            current.conflicts == 0,
-            i18n::fmt!(partial_resolution, summary)
-        );
+        if current.conflicts > 0 {
+            return Ok((false, i18n::fmt!(partial_resolution, summary)));
+        }
         ensure!(
             !c.cancelled() && current == self.tracked()? && self.pull_state()? == state,
             i18n::ui().ai_snapshot_changed
@@ -521,9 +545,9 @@ impl Repository {
         let mut usage = ai::Usage::default();
         let started = std::time::Instant::now();
         for index in 0..limits::MAX_ROUNDS {
-            let round = self.round(session, c)?;
+            let round = self.round(session, c, session.trial.as_ref().map(|t| t.access))?;
             session.expected = None;
-            let (phase, sides) = round.phase();
+            let (phase, _) = round.phase();
             ensure!(
                 steps.insert((
                     phase,
@@ -541,7 +565,7 @@ impl Repository {
             };
             event(ConflictActivity::Round(
                 index + 1,
-                round.inputs.len(),
+                round.status.conflicts,
                 phase,
             ));
             let mut library = lookup::Library::new(self, &round, c);
@@ -549,92 +573,41 @@ impl Repository {
                 library.access = t.access;
                 library.source = t.source;
             }
-            let files = round
-                .inputs
-                .iter()
-                .map(|input| ai::ConflictText {
-                    path: &input.file.path,
-                    sides,
-                    current: &input.disk,
-                    stages: input.objects.each_ref().map(String::as_str),
-                })
-                .collect::<Vec<_>>();
             let mut solver = ai::Solver {
                 model,
                 stop: &|| c.cancelled() || started.elapsed().as_secs() >= 1800,
                 progress: &report,
                 usage: &mut usage,
             };
-            let mut plan = solver.solve_observed(
-                &files,
-                |q| {
-                    let results = library.query(q)?;
-                    for r in &results {
-                        event(ConflictActivity::Lookup(r.path.clone()))
-                    }
-                    Ok(results)
-                },
-                |v| event(ConflictActivity::File(v)),
+            let planning::Proposals {
+                writes,
+                mut notes,
+                skipped,
+                dependencies,
+            } = planning::collect(
+                &round,
+                &mut library,
+                &mut solver,
+                &event,
+                session.trial.is_some(),
+                checks,
+                c,
             )?;
-            ensure!(
-                plan.resolved.len() == files.len() && plan.explanations.len() == files.len(),
-                i18n::ui().ai_conflict_incomplete
-            );
-            let mut writes = Vec::new();
-            for ((input, result), explanation) in round
-                .inputs
-                .iter()
-                .zip(plan.resolved)
-                .zip(plan.explanations)
-            {
-                let new = result.with_context(|| {
-                    i18n::fmt!(
-                        round_stop,
-                        input.file.path,
-                        i18n::ui().ai_conflict_incomplete
-                    )
-                })?;
-                writes.push(WriteFile {
-                    name: input.file.path.clone(),
-                    old: input.disk.clone(),
-                    new,
-                    conflict: true,
-                    worktree_only: false,
-                    explanation,
-                });
-            }
-            let repairs = library.repairs(&plan.edits)?;
-            for w in &repairs {
-                event(ConflictActivity::Related(w.name.clone()))
-            }
-            writes.extend(repairs);
-            report(i18n::ui().checking_scope_and_file_contents.into());
-            if !writes.is_empty() {
-                ensure!(
-                    !plan.require_test || checks.checker.is_some(),
-                    i18n::ui().project_validation_required
-                );
-                let result = checks.run(self, &round, &writes, plan.verify, c, &report)?;
-                report(result.clone());
-                plan.notes.push(result);
+            let partial = !skipped.is_empty();
+            if partial {
+                notes.push(i18n::fmt!(remaining_conflicts, skipped.len()));
             }
             let dry = session
                 .trial
                 .as_ref()
                 .is_some_and(|t| std::ptr::eq(t.source, self));
-            let (more, summary) = if dry {
+            let (more, summary) = if dry || (partial && session.trial.is_some()) {
                 // The last (or only) step needs no Git mutation to produce a preview.
                 library.check(&BTreeSet::new())?;
-                (false, plan.notes.join(" · "))
+                (false, notes.join(" · "))
             } else {
-                let result = self.apply_round(
-                    &round,
-                    &writes,
-                    &library,
-                    &plan.notes,
-                    &mut session.draft,
-                    c,
-                )?;
+                let result =
+                    self.apply_round(&round, &writes, &library, &notes, &mut session.draft, c)?;
                 if session.trial.is_some() && rehearsal::manual_rebase(&round) {
                     (self.advance_preview_rebase()?, result.1)
                 } else {
@@ -642,7 +615,7 @@ impl Repository {
                 }
             };
             let summary = if session.trial.is_some() {
-                plan.notes.join(" · ")
+                notes.join(" · ")
             } else {
                 summary
             };
@@ -651,8 +624,9 @@ impl Repository {
                 t.rounds.push(PlannedRound::new(
                     &round,
                     writes,
-                    plan.notes,
-                    library.dependencies(),
+                    notes,
+                    dependencies,
+                    skipped,
                 ));
             }
             history.push(format!("{phase} · {summary}"));

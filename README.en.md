@@ -39,7 +39,7 @@ One branch sets the page size to 32. The other sets it to 16. The model can chec
 
 ![The conflict view compares pagination changes on main and feature/compact.](docs/showcase/en/conflict.png)
 
-**Your original conflicts stay in place until you approve the result.** Inspect each diff, its rationale and any related edits. Apply all changes together or discard the preview and take over manually. Automatic resolution stops if required content cannot be read in full or validation fails.
+**Your original conflicts stay in place until you approve the result.** GitFlux can run AI-written Python in isolation to inspect Excel and other binary files. The model may receive parsed data, including entire worksheets. Apply verified results, review the notes in your commit message and finish any remaining conflicts in the original repository.
 
 > AI is optional. Choose repository access in Settings → AI. Exclusion rules apply only to commit messages and start empty. Diffs and context may contain credentials. Resolving conflicts can send entire files, the base, both sides and uncommitted code to your provider. [Data scope and recovery details (Chinese)](docs/guide.md#生成说明和处理冲突)
 

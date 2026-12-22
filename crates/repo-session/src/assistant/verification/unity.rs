@@ -82,10 +82,14 @@ pub(super) fn check(
     c: &Cancel,
 ) -> Result<()> {
     let name = &w.name;
+    let merged = std::str::from_utf8(&w.new)?;
     if name.to_ascii_lowercase().ends_with(".meta") {
-        let id = guid(&w.new).context(i18n::ui().invalid_asset_id)?;
+        let id = guid(merged).context(i18n::ui().invalid_asset_id)?;
         ensure!(
-            input.objects.iter().all(|v| guid(v) == Some(id)),
+            input
+                .objects
+                .iter()
+                .all(|v| std::str::from_utf8(v).ok().and_then(guid) == Some(id)),
             i18n::fmt!(asset_id_conflict_check, name)
         );
         let asset = safe_path(repo.path(), &name[..name.len() - 5])?;
@@ -111,10 +115,10 @@ pub(super) fn check(
     )?;
     let actual = fs::read_to_string(dir.path().join("merged"))?;
     ensure!(
-        actual.replace("\r\n", "\n") == w.new.replace("\r\n", "\n"),
+        actual.replace("\r\n", "\n") == merged.replace("\r\n", "\n"),
         i18n::fmt!(ai_and_unity_results_disagree_review, name)
     );
-    for id in references(&w.new)? {
+    for id in references(merged)? {
         let paths = repo.git.query(
             &[
                 "grep",

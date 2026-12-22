@@ -1,4 +1,4 @@
-//! A preview owns proposed text, never a live handle that can change the source.
+//! A preview owns proposed bytes, never a live handle that can change the source.
 //! Rehearse Git continuations with independent HEAD, index, operation files and refs.
 use super::*;
 use ring::digest::{Context as Hash, SHA256};
@@ -9,6 +9,7 @@ pub enum ConflictActivity {
     File(ai::FileProgress),
     Lookup(String),
     Related(String),
+    Skipped(String, String),
     Status(String),
 }
 pub struct PreviewOptions<'a> {
@@ -30,14 +31,16 @@ pub(super) struct PlannedRound {
     message: Option<PendingMessage>,
     writes: Vec<WriteFile>,
     notes: Vec<String>,
-    dependencies: Vec<(String, String)>,
+    dependencies: Vec<(String, Vec<u8>)>,
+    skipped: Vec<(String, String)>,
 }
 impl PlannedRound {
     pub(super) fn new(
         round: &Round,
         writes: Vec<WriteFile>,
         notes: Vec<String>,
-        dependencies: Vec<(String, String)>,
+        dependencies: Vec<(String, Vec<u8>)>,
+        skipped: Vec<(String, String)>,
     ) -> Self {
         Self {
             unmerged: round.status.unmerged.clone(),
@@ -46,12 +49,14 @@ impl PlannedRound {
             writes,
             notes,
             dependencies,
+            skipped,
         }
     }
 }
 pub struct ConflictPreview {
     root: PathBuf,
     initial: Round,
+    access: RepoAccess,
     operation: Vec<u8>,
     rounds: Vec<PlannedRound>,
     summary: String,
@@ -71,11 +76,26 @@ impl ConflictPreview {
                 .map(move |(j, w)| (i, j, w.name.as_str(), w.conflict, w.explanation.as_str()))
         })
     }
+    pub fn skipped(&self) -> &[(String, String)] {
+        self.rounds
+            .last()
+            .map(|r| r.skipped.as_slice())
+            .unwrap_or_default()
+    }
+    pub fn can_apply(&self) -> bool {
+        self.rounds.iter().any(|r| !r.writes.is_empty())
+    }
     pub fn diff(&self, i: usize, j: usize) -> Option<String> {
         let w = self.rounds.get(i)?.writes.get(j)?;
+        if let Some(detail) = &w.preview {
+            return Some(detail.clone());
+        }
         let diff = similar::TextDiff::configure()
             .timeout(std::time::Duration::from_millis(100))
-            .diff_lines(&w.old, &w.new);
+            .diff_lines(
+                std::str::from_utf8(&w.old).ok()?,
+                std::str::from_utf8(&w.new).ok()?,
+            );
         Some(diff.unified_diff().context_radius(3).to_string())
     }
     fn validate(&self, repo: &Repository, c: &Cancel) -> Result<()> {
@@ -249,7 +269,7 @@ impl Repository {
                 rounds: vec![],
             }),
         };
-        let initial = self.round(&session, c)?;
+        let initial = self.round(&session, c, Some(access))?;
         let multiple = manual_rebase(&initial)
             || initial
                 .pull
@@ -281,6 +301,7 @@ impl Repository {
         let preview = ConflictPreview {
             root: self.path().to_owned(),
             initial,
+            access,
             operation: stamp,
             summary,
             rounds: session
@@ -300,6 +321,7 @@ impl Repository {
     }
     fn replay_preview(&self, preview: ConflictPreview, draft: &mut Vec<String>) -> Result<String> {
         let c = Cancel::default();
+        ensure!(preview.can_apply(), i18n::ui().no_safe_result_to_write);
         preview.validate(self, &c)?;
         let stale = i18n::ui().ai_stale_preview;
         let mut session = SolveSession {
@@ -311,7 +333,7 @@ impl Repository {
         let mut history = vec![];
         for (i, step) in preview.rounds.iter().enumerate() {
             let mut run = || -> Result<String> {
-                let round = self.round(&session, &c)?;
+                let round = self.round(&session, &c, Some(preview.access))?;
                 ensure!(
                     round.status.unmerged == step.unmerged
                         && Self::staged_keys(&round.status) == step.staged
@@ -319,15 +341,25 @@ impl Repository {
                     stale
                 );
                 for (path, text) in &step.dependencies {
-                    ensure!(
-                        fs::read(safe_path(self.path(), path)?)? == text.as_bytes(),
-                        stale
-                    );
+                    ensure!(fs::read(safe_path(self.path(), path)?)? == *text, stale);
                 }
                 let library = lookup::Library::new(self, &round, &c);
+                if step.writes.is_empty() {
+                    ensure!(
+                        !step.skipped.is_empty() && i + 1 == preview.rounds.len(),
+                        stale
+                    );
+                    return Ok(i18n::fmt!(remaining_conflicts, step.skipped.len()));
+                }
                 let (mut more, summary) =
                     self.apply_round(&round, &step.writes, &library, &step.notes, draft, &c)?;
-                if manual_rebase(&round) {
+                if step.message.is_some()
+                    && (!step.skipped.is_empty()
+                        || (!more && !manual_rebase(&round) && round.pull.is_none()))
+                {
+                    draft.extend(super::entries(&step.writes));
+                }
+                if step.skipped.is_empty() && manual_rebase(&round) {
                     more = self.advance_preview_rebase()?
                 }
                 ensure!(more == (i + 1 < preview.rounds.len()), stale);

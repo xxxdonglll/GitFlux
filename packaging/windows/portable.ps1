@@ -32,6 +32,7 @@ try {
                 $output.WriteLine([System.IO.File]::ReadAllText($f.FullName))
             }
         }
+        & "$PSScriptRoot/runtime-notices.ps1" ($metadata.build_directory ?? $metadata.target_directory) $output
     } finally { $output.Dispose() }
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $binary).Hash
     $buildInfo = Join-Path $folder 'BUILD.txt'

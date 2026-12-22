@@ -4,7 +4,7 @@ use git_model::{Change, Side};
 use ring::digest::{SHA256, digest};
 use std::path::Path;
 
-fn prepared(path: &Path, data: &str) -> Result<tempfile::NamedTempFile> {
+fn prepared(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile> {
     let mut tmp =
         tempfile::NamedTempFile::new_in(path.parent().context(i18n::ui().ai_snapshot_changed)?)?;
     let meta = path.symlink_metadata()?;
@@ -13,12 +13,12 @@ fn prepared(path: &Path, data: &str) -> Result<tempfile::NamedTempFile> {
         i18n::ui().ai_snapshot_changed
     );
     tmp.as_file().set_permissions(meta.permissions())?;
-    tmp.write_all(data.as_bytes())?;
+    tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
     Ok(tmp)
 }
-fn matches(repo: &Repository, w: &WriteFile, text: &str) -> Result<bool> {
-    Ok(fs::read(safe_path(repo.path(), &w.name)?)? == text.as_bytes())
+fn matches(repo: &Repository, w: &WriteFile, text: &[u8]) -> Result<bool> {
+    Ok(fs::read(safe_path(repo.path(), &w.name)?)? == text)
 }
 fn restore(repo: &Repository, done: &[WriteFile]) -> Result<()> {
     for w in done.iter().rev() {
@@ -43,9 +43,9 @@ fn snapshot(
     let mut manifest = vec![];
     for (i, w) in writes.iter().enumerate() {
         let mut file = fs::File::create_new(dir.path().join(i.to_string()))?;
-        file.write_all(w.old.as_bytes())?;
+        file.write_all(&w.old)?;
         file.sync_all()?;
-        manifest.push(serde_json::json!({"path":w.name,"original":i,"sha256_after":format!("{:?}",digest(&SHA256,w.new.as_bytes()))}));
+        manifest.push(serde_json::json!({"path":w.name,"original":i,"sha256_after":format!("{:?}",digest(&SHA256,&w.new))}));
     }
     let mut file = fs::File::create_new(dir.path().join("files.json"))?;
     file.write_all(&serde_json::to_vec(

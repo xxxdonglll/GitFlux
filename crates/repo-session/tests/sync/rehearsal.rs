@@ -1,5 +1,8 @@
 use super::*;
 use repo_session::{ConflictPreview, PreviewOptions};
+#[cfg(windows)]
+#[path = "artifacts.rs"]
+mod artifacts;
 fn preview(f: &Fixture, model: &dyn ModelProvider, c: &Cancel) -> anyhow::Result<ConflictPreview> {
     f.repo.preview_conflicts(
         &f.repo.status(c)?,
@@ -311,10 +314,15 @@ fn failed_later_round_does_not_advance_source_or_change_message() {
                 .to_string()
         }
     });
-    assert!(preview(&f, &model, &Cancel::default()).is_err());
+    let partial = preview(&f, &model, &Cancel::default()).unwrap();
+    assert_eq!(partial.skipped().len(), 1);
+    assert_eq!(partial.files().count(), 1);
     assert_eq!(*calls.lock().unwrap(), 2);
     assert_eq!(snapshot(&f), original);
     assert_eq!(msg, fs::read(p.join(".git/rebase-merge/message")).unwrap());
+    f.repo.apply_conflict_preview(partial).result.unwrap();
+    assert_eq!(f.repo.status(&Cancel::default()).unwrap().conflicts, 1);
+    assert_eq!(git(p, &["show", "HEAD:base"]), "trial");
 }
 fn caller_fix() -> impl ModelProvider {
     let calls = Mutex::new(0);
