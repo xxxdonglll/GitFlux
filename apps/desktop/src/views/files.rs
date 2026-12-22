@@ -794,6 +794,7 @@ impl Desktop {
                                 .on_click(cx.listener(|s, _, w, cx| s.trigger("repo-user", w, cx))),
                         ),
                 )
+                .when_some(self.generation_panel(height, cx), |v, panel| v.child(panel))
                 .child(
                     div().child(
                         Textarea::new(&self.draft)

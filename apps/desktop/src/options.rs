@@ -7,6 +7,7 @@ mod connection;
 mod identity;
 mod language;
 mod panel;
+mod rules;
 use Field::*;
 
 #[derive(Clone, Copy)]
@@ -31,6 +32,8 @@ enum Field {
 #[derive(Default)]
 pub(super) struct Options {
     pub(super) tab: Panel,
+    rules: rules::Editor,
+    pub(super) report: assistant::ReportView,
     local: bool,
     display: [native::Display; 2],
     trusted: bool,
@@ -45,27 +48,34 @@ pub(super) struct Options {
     selectors: Option<connection::Selectors>,
     languages: Option<language::Pickers>,
     ai_language: i18n::Language,
+    access: ai_core::RepoAccess,
 }
 
 #[derive(PartialEq)]
 struct Snapshot {
     inputs: Vec<String>,
+    rules: Vec<ai_core::rules::Rule>,
+    full_analysis: bool,
     ai: native::AiPreferences,
     display: [native::Display; 2],
     trusted: bool,
     theme: native::ThemePreference,
     language: i18n::Language,
     ai_language: i18n::Language,
+    access: ai_core::RepoAccess,
 }
 impl Desktop {
     fn settings_snapshot(&self, cx: &Context<Self>) -> Option<Snapshot> {
         let form = self.form.as_ref().filter(|f| f.id == "settings")?;
         Some(Snapshot {
             ai: self.ai_selection(cx),
+            rules: self.options.rules.rows.clone(),
+            full_analysis: self.options.rules.full_analysis,
             inputs: form
                 .fields
                 .iter()
-                .take(ApiKey as usize)
+                .enumerate()
+                .filter_map(|(n, f)| (n != ApiKey as usize).then_some(f))
                 .map(|i| i.read(cx).value().to_string())
                 .collect(),
             display: self.options.display.clone(),
@@ -73,6 +83,7 @@ impl Desktop {
             theme: self.appearance.choice,
             language: i18n::language(),
             ai_language: self.options.ai_language,
+            access: self.options.access,
         })
     }
     pub(super) fn clean_settings(&self, cx: &Context<Self>) -> bool {
@@ -82,6 +93,20 @@ impl Desktop {
                 && f.fields[ApiKey as usize].read(cx).text().len() == 0
                 && !f.fields.iter().any(|i| i.read(cx).is_composing())
         }) && self.settings_snapshot(cx) == self.options.initial
+    }
+    pub(super) fn select_options_tab(
+        &mut self,
+        tab: Panel,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.options.tab == Panel::CommitRules && tab != Panel::CommitRules {
+            self.options.rules.close_preview();
+        }
+        self.options.tab = tab;
+        self.enter_ai_panel(w, cx);
+        self.focus.focus(w, cx);
+        cx.notify();
     }
     pub(super) fn open_options(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let root = self.repo.as_ref().map(Repository::path);
@@ -98,7 +123,7 @@ impl Desktop {
             .unwrap_or_else(|| remotes::preferred(&self.refs.remote_names, &self.status.upstream));
         let minutes = project.auto.as_ref().map_or(0, |f| f.minutes);
         let tools = &self.prefs.tools;
-        let fields: Vec<_> = [
+        let mut fields: Vec<_> = [
             self.prefs.git.display().to_string(),
             global.font.clone(),
             global.size.to_string(),
@@ -128,9 +153,12 @@ impl Desktop {
         })
         .collect();
         self.options.key_test.cancel();
+        self.options.rules.cancel.cancel();
         self.options = Options {
+            rules: rules::Editor::new(&self.prefs.commit_rules, &mut fields, w, cx),
             languages: Some(language::Pickers::new(&self.prefs, w, cx)),
             ai_language: self.prefs.ai_language,
+            access: self.prefs.ai_access,
             selectors: Some(connection::Selectors::new(
                 &self.prefs.ai,
                 &fields[ApiKey as usize],
@@ -198,9 +226,11 @@ impl Desktop {
             pickers.validate(cx)?;
         }
         p.ai = self.ai_selection(cx);
+        p.commit_rules = self.options.rules.read(form, cx)?;
         p.theme = self.appearance.choice;
         p.language = i18n::language();
         p.ai_language = self.options.ai_language;
+        p.ai_access = self.options.access;
         p.git = value(GitPath).into();
         p.display = display(0, Font, Size)?;
         p.tools = native::Tools {
@@ -296,6 +326,9 @@ impl Desktop {
         let root = self.repo.as_ref().map(Repository::path);
         let display_changed = prefs.display_for(root) != self.prefs.display_for(root);
         let key_changed = secret.is_some();
+        self.options.rules.cancel.cancel();
+        self.options.rules.preview = None;
+        self.options.rules.loading = false;
         if key_changed || prefs.ai != self.prefs.ai {
             self.cancel_ai();
         }
@@ -354,8 +387,10 @@ impl Desktop {
                     current.theme = prefs.theme;
                     current.language = prefs.language;
                     current.ai_language = prefs.ai_language;
+                    current.ai_access = prefs.ai_access;
                     current.display = prefs.display;
                     current.ai = prefs.ai;
+                    current.commit_rules = prefs.commit_rules;
                     current.save().map_err(|error| {
                         if key_changed {
                             anyhow!(i18n::fmt!(credential_save_failure, error))
@@ -365,6 +400,12 @@ impl Desktop {
                     })?;
                     if s.prefs.git != current.git {
                         s.tab_history.retain(&[]);
+                    }
+                    if current.commit_rules != s.prefs.commit_rules
+                        || current.ai_access != s.prefs.ai_access
+                        || current.ai_language != s.prefs.ai_language
+                    {
+                        s.invalidate_description();
                     }
                     s.prefs = current;
                     Ok(report)
@@ -476,6 +517,7 @@ impl Options {
             Panel::Display if self.local => &[RepoFont, RepoSize],
             Panel::Display => &[Font, Size],
             Panel::Tools => &[Editor, Compare, CompareArgs, Merge, MergeArgs],
+            Panel::CommitRules => return self.rules.focus_order(),
             Panel::Ai => &[ApiKey],
             Panel::Repository if has_repo && self.trusted => {
                 &[Remote, Minutes, AiCheck, UnityMerge]

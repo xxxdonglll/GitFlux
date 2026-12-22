@@ -40,7 +40,14 @@ fn strict_answers_preserve_context_and_crlf() {
     }
 }
 #[test]
-fn prevents_sensitive_inputs_and_partial_patch_outputs() {
+fn conflict_screens_sensitive_inputs_independently_of_commit_rules() {
+    assert!(!sensitive("CancellationToken cancellationToken = default;"));
+    assert!(!sensitive("if (token == null) return;"));
+    assert!(sensitive("token = \"private-value\";"));
+    assert!(sensitive(
+        "CancellationToken token = default;\n+token=\"secret\""
+    ));
+    assert!(sensitive("CancellationToken token = \"secret\";"));
     for path in [
         ".env.production",
         "a/credentials.json",
@@ -52,9 +59,20 @@ fn prevents_sensitive_inputs_and_partial_patch_outputs() {
         s.path = path;
         assert!(resolve(&Fake("invalid"), &s, &|| false).unwrap().is_none());
     }
-    let patch=b"diff --git a/normal b/normal\n-password=private-fixture\ndiff --git a/.env b/safe\n+private-fixture\ndiff --git a/foo b/foo\n+public";
+}
+
+#[test]
+fn commit_descriptions_accept_ordinary_text_but_reject_unknown_fields() {
+    let patch=b"diff --git a/normal b/normal\n-password=dummy\ndiff --git a/.env b/safe\n+example\ndiff --git a/foo b/foo\n+public";
     let result = summarize(&Fake(r#"{"title":"t","body":""}"#), patch, &|| false).unwrap();
-    assert_eq!(result.omitted.len(), 2);
+    assert_eq!(
+        result
+            .report
+            .iter()
+            .filter(|d| d.coverage == Coverage::Full)
+            .count(),
+        3
+    );
     assert!(
         summarize(
             &Fake(r#"{"title":"t","body":"","commands":[]}"#),
@@ -69,8 +87,13 @@ fn output_language_is_captured_for_each_chunk_and_final_summary() {
     struct Recorder(i18n::Language, AtomicUsize);
     impl ModelProvider for Recorder {
         fn generate(&self, req: Request<'_>, _: &Stop<'_>) -> Result<Response> {
-            assert_eq!(req.instruction, self.0.catalog().ai_output_draft);
-            self.1.fetch_add(1, Ordering::Relaxed);
+            let n = self.1.fetch_add(1, Ordering::Relaxed);
+            let expected = if n == 2 {
+                self.0.catalog().ai_output_draft
+            } else {
+                self.0.catalog().ai_output_lookup
+            };
+            assert_eq!(req.instruction, expected);
             Ok(Response {
                 json: r#"{"title":"Title","body":""}"#.into(),
                 tokens: None,

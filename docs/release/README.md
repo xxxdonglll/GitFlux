@@ -1,5 +1,14 @@
 # Windows 发布检查
 
+## 0.20.0 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.20.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/SHA256SUMS.txt) · [AI 操作指南](../guide.md#使用-ai-助手)
+
+1. 检查首次使用和已有仓库的欢迎页。核对中英文、深浅主题、最小窗口、仓库入口和未推送提交的撤销行为。
+2. 用暂存区测试提交说明与排除规则，核对覆盖信息、重试与恢复。验证停止或放弃多轮冲突预演保留原冲突，确认前发生外部修改时拒绝应用。
+3. 确认主分支检查通过后将同一提交标记为 v0.20.0。核对 MIT 许可证、第三方声明、安装版与便携版的升级和回滚演练。
+4. 检查 GitHub 最新正式版、中英文下载地址、五项附件的 SHA-256、签名清单和公开更新通道。
+
 ## 0.19.3 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.3) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/SHA256SUMS.txt) · [添加本地仓库](../guide.md#青墨工作区)

@@ -9,3 +9,5 @@ publish.workspace = true
 i18n.workspace = true
 anyhow.workspace = true
 zeroize.workspace = true
+serde.workspace = true
+httpdate = "1"

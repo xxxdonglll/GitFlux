@@ -86,7 +86,7 @@ fn manual_operations_wait_for_user_and_include_the_edited_explanation() {
 }
 
 #[test]
-fn partial_results_only_describe_staged_files_and_retry_adds_one_entry() {
+fn incomplete_round_keeps_every_conflict_and_message_until_complete_retry() {
     let f = fixture();
     let p = f.repo.path();
     commit(p, "other");
@@ -106,7 +106,12 @@ fn partial_results_only_describe_staged_files_and_retry_adds_one_entry() {
         .output()
         .unwrap();
     assert!(!result.status.success());
-    manual(
+    let snapshot =
+        || ["base", "other", ".git/MERGE_MSG"].map(|name| fs::read(p.join(name)).unwrap());
+    let before = snapshot();
+    let entries = git(p, &["ls-files", "-u"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let report = manual(
         &f,
         &Fake(|_: &str| {
             serde_json::json!({"answers":[
@@ -115,15 +120,65 @@ fn partial_results_only_describe_staged_files_and_retry_adds_one_entry() {
             ]})
             .to_string()
         }),
+    );
+    assert!(report.result.unwrap_err().to_string().contains("other"));
+    assert!(report.draft.is_empty());
+    assert_eq!(snapshot(), before);
+    assert_eq!(git(p, &["ls-files", "-u"]), entries);
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
+    for reply in [
+        r#"{"answers":[{"file":1,"id":1,"text":"both"}]}"#,
+        r#"{"answers":[{"file":1,"id":1,"text":"both"},{"file":2,"id":1,"text":"<<<<<<<"}]}"#,
+    ] {
+        assert!(
+            manual(&f, &Fake(|_: &str| reply.to_string()))
+                .result
+                .is_err()
+        );
+        assert_eq!(snapshot(), before);
+        assert_eq!(git(p, &["ls-files", "-u"]), entries);
+    }
+    // Force segmented reading; an unconfirmed part must stop before
+    // generating resolutions or modifying the first (short) file.
+    let mut large = "+".repeat(300_000).into_bytes();
+    large.push(b'\n');
+    large.extend(&before[1]);
+    fs::write(p.join("other"), &large).unwrap();
+    let failed = manual(
+        &f,
+        &Fake(|req: &str| {
+            assert!(req.contains("\"part\"") && req.contains("other"));
+            r#"{"part":0,"note":""}"#.to_string()
+        }),
+    );
+    assert!(failed.result.unwrap_err().to_string().contains("other"));
+    assert!(failed.draft.is_empty());
+    assert_eq!(fs::read(p.join("other")).unwrap(), large);
+    assert_eq!(fs::read(p.join("base")).unwrap(), before[0]);
+    assert_eq!(fs::read(p.join(".git/MERGE_MSG")).unwrap(), before[2]);
+    assert_eq!(git(p, &["ls-files", "-u"]), entries);
+    fs::write(p.join("other"), b"\0binary").unwrap();
+    assert!(
+        manual(&f, &Fake(|_: &str| panic!("no request")))
+            .result
+            .unwrap_err()
+            .to_string()
+            .contains("other")
+    );
+    assert_eq!(git(p, &["ls-files", "-u"]), entries);
+    fs::write(p.join("other"), &before[1]).unwrap();
+    assert_eq!(snapshot(), before);
+    manual(
+        &f,
+        &Fake(|_: &str| {
+            serde_json::json!({"answers":[
+                {"id":1,"file":1,"text":"both"},{"id":1,"file":2,"text":"merged"}
+            ]})
+            .to_string()
+        }),
     )
     .result
     .unwrap();
-    let msg = fs::read_to_string(p.join(".git/MERGE_MSG")).unwrap();
-    assert!(msg.contains("- base　") && !msg.contains("- other　") && !msg.contains("待人工核对"));
-    let s = f.repo.status(&Cancel::default()).unwrap();
-    assert_eq!(s.unmerged[0].path, "other");
-    assert_eq!(s.conflicts, 1);
-    manual(&f, &Fake(resolved)).result.unwrap();
     let s = f.repo.status(&Cancel::default()).unwrap();
     let msg = f.repo.resolution_message(&s).unwrap();
     for item in ["冲突解决", "- base　", "- other　"] {

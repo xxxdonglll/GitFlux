@@ -1,0 +1,341 @@
+//! A preview owns proposed text, never a live handle that can change the source.
+//! Rehearse Git continuations with independent HEAD, index, operation files and refs.
+use super::*;
+use ring::digest::{Context as Hash, SHA256};
+use std::path::{Path, PathBuf};
+
+pub enum ConflictActivity {
+    Round(usize, usize, &'static str),
+    File(ai::FileProgress),
+    Lookup(String),
+    Related(String),
+    Status(String),
+}
+pub struct PreviewOptions<'a> {
+    pub access: RepoAccess,
+    pub checks: &'a Verification,
+    pub model: &'a dyn ModelProvider,
+    pub cancel: &'a Cancel,
+    pub observer: &'a dyn Fn(ConflictActivity),
+}
+pub(super) struct Trial<'a> {
+    pub source: &'a Repository,
+    pub access: RepoAccess,
+    pub observer: &'a dyn Fn(ConflictActivity),
+    pub rounds: Vec<PlannedRound>,
+}
+pub(super) struct PlannedRound {
+    unmerged: Vec<Unmerged>,
+    staged: Vec<String>,
+    message: Option<PendingMessage>,
+    writes: Vec<WriteFile>,
+    notes: Vec<String>,
+    dependencies: Vec<(String, String)>,
+}
+impl PlannedRound {
+    pub(super) fn new(
+        round: &Round,
+        writes: Vec<WriteFile>,
+        notes: Vec<String>,
+        dependencies: Vec<(String, String)>,
+    ) -> Self {
+        Self {
+            unmerged: round.status.unmerged.clone(),
+            staged: Repository::staged_keys(&round.status),
+            message: round.message.clone(),
+            writes,
+            notes,
+            dependencies,
+        }
+    }
+}
+pub struct ConflictPreview {
+    root: PathBuf,
+    initial: Round,
+    operation: Vec<u8>,
+    rounds: Vec<PlannedRound>,
+    summary: String,
+}
+impl ConflictPreview {
+    pub fn summary(&self) -> &str {
+        &self.summary
+    }
+    pub fn rounds(&self) -> usize {
+        self.rounds.len()
+    }
+    pub fn files(&self) -> impl Iterator<Item = (usize, usize, &str, bool, &str)> {
+        self.rounds.iter().enumerate().flat_map(|(i, r)| {
+            r.writes
+                .iter()
+                .enumerate()
+                .map(move |(j, w)| (i, j, w.name.as_str(), w.conflict, w.explanation.as_str()))
+        })
+    }
+    pub fn diff(&self, i: usize, j: usize) -> Option<String> {
+        let w = self.rounds.get(i)?.writes.get(j)?;
+        let diff = similar::TextDiff::configure()
+            .timeout(std::time::Duration::from_millis(100))
+            .diff_lines(&w.old, &w.new);
+        Some(diff.unified_diff().context_radius(3).to_string())
+    }
+    fn validate(&self, repo: &Repository, c: &Cancel) -> Result<()> {
+        let stale = i18n::ui().ai_stale_preview;
+        ensure!(
+            self.root == repo.path()
+                && !c.cancelled()
+                && self.initial.status == repo.tracked()?
+                && self.operation == operation(repo, None, c)?,
+            stale
+        );
+        self.initial.check_operation(repo)?;
+        for f in &self.initial.inputs {
+            ensure!(repo.disk_matches(f)?, stale)
+        }
+        ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+        Ok(())
+    }
+}
+// No git config, executable hooks, shared worktree pointers, or object writes to the source.
+fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<Vec<u8>> {
+    let root = repo.git.git_dir();
+    let mut digest = Hash::new(&SHA256);
+    let mut names: Vec<String> = [
+        "HEAD",
+        "ORIG_HEAD",
+        "MERGE_HEAD",
+        "MERGE_MSG",
+        "MERGE_MODE",
+        "AUTO_MERGE",
+        "REBASE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "gitflux-pull.json",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    for dir in ["rebase-merge", "sequencer"] {
+        let p = safe_path(root, dir)?;
+        if !p.try_exists()? {
+            continue;
+        }
+        for item in p.read_dir()? {
+            let entry = item?;
+            let file = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!(i18n::ui().unsupported_path))?;
+            names.push(format!("{dir}/{file}"));
+        }
+    }
+    names.sort();
+    for name in names {
+        ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+        let p = safe_path(root, &name)?;
+        if !p.try_exists()? {
+            continue;
+        }
+        let meta = p.symlink_metadata()?;
+        ensure!(
+            meta.is_file() && meta.len() <= 64 * 1024 * 1024,
+            i18n::ui().ai_rehearse_unsupported
+        );
+        let data = fs::read(&p)?;
+        if name == "rebase-merge/git-rebase-todo" {
+            // Replaying arbitrary exec directives is not an AI read or a conflict fix.
+            ensure!(
+                std::str::from_utf8(&data)?.lines().all(|l| {
+                    let l = l.trim();
+                    l.is_empty()
+                        || l.starts_with('#')
+                        || matches!(
+                            l.split_whitespace().next(),
+                            Some("pick" | "p" | "drop" | "d" | "noop")
+                        )
+                }),
+                i18n::ui().ai_rehearse_unsupported
+            );
+        }
+        digest.update(name.as_bytes());
+        digest.update(&meta.len().to_be_bytes());
+        digest.update(&data);
+        if let Some(dir) = dest {
+            let out = safe_path(dir, &name)?;
+            fs::create_dir_all(out.parent().context(i18n::ui().invalid_destination)?)?;
+            fs::write(out, data)?;
+        }
+    }
+    let listing = repo
+        .git
+        .query(&["ls-files", "--stage", "-z"], c, 128 * 1024 * 1024)?;
+    digest.update(&listing);
+    if let Some(dir) = dest {
+        fs::copy(safe_path(root, "index")?, dir.join("index"))?;
+        for name in ["info/exclude", "info/attributes", "shallow"] {
+            let p = safe_path(repo.git.common_dir(), name)?;
+            if p.try_exists()? {
+                let out = dir.join(name);
+                fs::create_dir_all(out.parent().context(i18n::ui().invalid_destination)?)?;
+                fs::copy(p, out)?;
+            }
+        }
+        let target = dir.parent().context(i18n::ui().invalid_destination)?;
+        let mut last = "";
+        for entry in std::str::from_utf8(&listing)?.split_terminator('\0') {
+            ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+            let (meta, path) = entry
+                .split_once('\t')
+                .context(i18n::ui().unsupported_path)?;
+            if path == last {
+                continue;
+            }
+            last = path;
+            ensure!(
+                meta.starts_with("100"),
+                i18n::fmt!(round_stop, path, i18n::ui().ai_rehearse_unsupported)
+            );
+            let src = safe_path(repo.path(), path)?;
+            if !src.try_exists()? {
+                continue;
+            }
+            ensure!(src.is_file(), i18n::ui().ai_rehearse_unsupported);
+            let dst = safe_path(target, path)?;
+            fs::create_dir_all(dst.parent().context(i18n::ui().invalid_destination)?)?;
+            fs::copy(src, dst)?;
+        }
+    }
+    Ok(digest.finish().as_ref().to_vec())
+}
+
+pub(super) fn manual_rebase(round: &Round) -> bool {
+    round.pull.is_none() && round.status.operation.as_deref() == Some("rebase")
+}
+impl Repository {
+    pub(super) fn advance_preview_rebase(&self) -> Result<bool> {
+        let result = self.git.apply(&Action::Continue("rebase".into()));
+        let status = self.tracked()?;
+        if status.conflicts > 0 && status.operation.as_deref() == Some("rebase") {
+            return Ok(true);
+        }
+        result?;
+        ensure!(
+            status.operation.is_none() && status.conflicts == 0,
+            i18n::ui().ai_rehearse_unsupported
+        );
+        Ok(false)
+    }
+    pub fn preview_conflicts(
+        &self,
+        expected: &Status,
+        pull: Option<&str>,
+        opts: PreviewOptions<'_>,
+    ) -> Result<ConflictPreview> {
+        let PreviewOptions {
+            access,
+            checks,
+            model,
+            cancel: c,
+            observer,
+        } = opts;
+        observer(ConflictActivity::Status(i18n::ui().ai_isolating.into()));
+        let mut session = SolveSession {
+            expected: Some(expected),
+            pull,
+            draft: vec![],
+            trial: Some(Trial {
+                source: self,
+                access,
+                observer,
+                rounds: vec![],
+            }),
+        };
+        let initial = self.round(&session, c)?;
+        let multiple = manual_rebase(&initial)
+            || initial
+                .pull
+                .as_ref()
+                .is_some_and(|p| !p.restoring() && (p.rebase || p.stash.is_some()));
+        let sandbox;
+        let dir;
+        let repo = if multiple {
+            dir = tempfile::Builder::new()
+                .prefix("gitflux-rehearsal-")
+                .tempdir()?;
+            ensure!(
+                !dir.path().starts_with(self.path()),
+                i18n::ui().ai_rehearse_unsupported
+            );
+            sandbox = Self::wrap(self.git.rehearsal(dir.path())?)?;
+            &sandbox
+        } else {
+            self
+        };
+        let stamp = operation(self, multiple.then(|| repo.git.git_dir()), c)?;
+        let summary = repo.solve_rounds(
+            &mut session,
+            model,
+            c,
+            |s| observer(ConflictActivity::Status(s)),
+            checks,
+        )?;
+        let preview = ConflictPreview {
+            root: self.path().to_owned(),
+            initial,
+            operation: stamp,
+            summary,
+            rounds: session
+                .trial
+                .context(i18n::ui().ai_snapshot_changed)?
+                .rounds,
+        };
+        preview.validate(self, c)?;
+        Ok(preview)
+    }
+
+    // Consume the preview once. No model or temporary repository is used after consent.
+    pub fn apply_conflict_preview(&self, preview: ConflictPreview) -> ConflictReport {
+        let mut draft = vec![];
+        let result = self.replay_preview(preview, &mut draft);
+        ConflictReport { result, draft }
+    }
+    fn replay_preview(&self, preview: ConflictPreview, draft: &mut Vec<String>) -> Result<String> {
+        let c = Cancel::default();
+        preview.validate(self, &c)?;
+        let stale = i18n::ui().ai_stale_preview;
+        let mut session = SolveSession {
+            expected: Some(&preview.initial.status),
+            pull: preview.initial.pull.as_ref().map(|p| p.id.as_str()),
+            draft: vec![],
+            trial: None,
+        };
+        let mut history = vec![];
+        for (i, step) in preview.rounds.iter().enumerate() {
+            let mut run = || -> Result<String> {
+                let round = self.round(&session, &c)?;
+                ensure!(
+                    round.status.unmerged == step.unmerged
+                        && Self::staged_keys(&round.status) == step.staged
+                        && round.message == step.message,
+                    stale
+                );
+                for (path, text) in &step.dependencies {
+                    ensure!(
+                        fs::read(safe_path(self.path(), path)?)? == text.as_bytes(),
+                        stale
+                    );
+                }
+                let library = lookup::Library::new(self, &round, &c);
+                let (mut more, summary) =
+                    self.apply_round(&round, &step.writes, &library, &step.notes, draft, &c)?;
+                if manual_rebase(&round) {
+                    more = self.advance_preview_rebase()?
+                }
+                ensure!(more == (i + 1 < preview.rounds.len()), stale);
+                Ok(summary)
+            };
+            history.push(run().with_context(|| i18n::fmt!(ai_step_applied, i))?);
+            session.expected = None;
+        }
+        Ok(history.join("\n"))
+    }
+}

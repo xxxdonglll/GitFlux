@@ -92,6 +92,14 @@ impl ModelProvider for ChatGpt {
         96 * 1024
     }
     fn generate(&self, req: Request<'_>, stop: &Stop<'_>) -> Result<Response> {
+        self.generate_observed(req, stop, &|| {})
+    }
+    fn generate_observed(
+        &self,
+        req: Request<'_>,
+        stop: &Stop<'_>,
+        receiving: &dyn Fn(),
+    ) -> Result<Response> {
         let data = payload(&self.choice, req)?;
         let answer = self.call(stop, |token| {
             run(stop, async {
@@ -104,9 +112,14 @@ impl ModelProvider for ChatGpt {
                     .json(&data);
                 let mut res = http::send(builder).await?;
                 let mut stream = stream::Stream::default();
+                let mut reported = false;
                 while let Some(chunk) = res.chunk().await.map_err(http::network)? {
                     check(stop)?;
                     stream.feed(&chunk)?;
+                    if !reported && stream.receiving() {
+                        receiving();
+                        reported = true;
+                    }
                     if stream.complete() {
                         break;
                     }
@@ -120,6 +133,10 @@ impl ModelProvider for ChatGpt {
 }
 
 fn failure(status: u16, v: &Value) -> anyhow::Error {
+    failure_with_delay(status, v, None)
+}
+fn failure_with_delay(status: u16, v: &Value, delay: Option<u64>) -> anyhow::Error {
+    use ai_core::TemporaryFailure;
     let code = v
         .pointer("/response/error/code")
         .or_else(|| v.pointer("/error/code"))
@@ -127,7 +144,18 @@ fn failure(status: u16, v: &Value) -> anyhow::Error {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let text = match code {
-        "subscription_sharing_usage_limit_exceeded" => i18n::ui().chatgpt_quota_exhausted,
+        "rate_limit_exceeded" => {
+            return TemporaryFailure::error(
+                i18n::ui().chatgpt_rate_limit_reached_retry_later,
+                delay,
+            );
+        }
+        "server_error" => {
+            return TemporaryFailure::error(i18n::ui().chatgpt_unavailable_retry_later, delay);
+        }
+        "insufficient_quota"
+        | "billing_hard_limit_reached"
+        | "subscription_sharing_usage_limit_exceeded" => i18n::ui().chatgpt_quota_exhausted,
         "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
             i18n::ui().cannot_check_chatgpt_plan_retry_later
         }
@@ -142,8 +170,15 @@ fn failure(status: u16, v: &Value) -> anyhow::Error {
         _ => match status {
             401 => i18n::ui().sign_in_again_under_settings_ai,
             403 => i18n::ui().chatgpt_access_denied,
-            429 => i18n::ui().chatgpt_rate_limit_reached_retry_later,
-            500..=599 => i18n::ui().chatgpt_unavailable_retry_later,
+            429 => {
+                return TemporaryFailure::error(
+                    i18n::ui().chatgpt_rate_limit_reached_retry_later,
+                    delay,
+                );
+            }
+            408 | 500..=599 => {
+                return TemporaryFailure::error(i18n::ui().chatgpt_unavailable_retry_later, delay);
+            }
             400 => i18n::ui().unsupported_chatgpt_request,
             _ => i18n::ui().invalid_chatgpt_response,
         },

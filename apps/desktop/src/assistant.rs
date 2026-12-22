@@ -2,7 +2,11 @@
 use super::*;
 use ai_deepseek::{DeepSeek, Profile};
 use native::{AiService, credentials::Vault};
+mod conflict;
+mod generation;
+mod report;
 mod services;
+pub(super) use report::ReportView;
 pub(crate) use services::{Bindings, Purpose};
 
 pub(super) fn profile(ai: &native::AiPreferences) -> anyhow::Result<Profile> {
@@ -45,9 +49,11 @@ pub(super) struct State {
     draft_language: i18n::Language,
     job: Option<Cancel>,
     solving: bool,
-    progress: String,
+    conflict: Option<conflict::Live>,
     inserted: Option<String>,
     candidate: Option<Candidate>,
+    report: ReportView,
+    generation: Option<generation::Live>,
 }
 impl State {
     pub fn active(&self) -> bool {
@@ -62,84 +68,23 @@ impl Desktop {
         if let Some(c) = self.ai.job.take() {
             c.cancel()
         }
+        self.ai.generation = None;
         self.ai.candidate = None;
         self.ai.inserted = None;
     }
+    pub(super) fn invalidate_description(&mut self) {
+        if !self.ai.solving {
+            self.cancel_ai();
+        }
+        self.ai.candidate = None;
+    }
     pub(super) fn recheck_message(&mut self) {
+        self.recheck_generation();
         if self.ai.candidate.as_ref().is_some_and(|v| {
             v.amend != self.amend.is_some() || !v.target.same_commit_target(&self.status)
         }) {
             self.ai.candidate = None;
         }
-    }
-    fn generate_message(&mut self, cx: &mut Context<Self>) {
-        if self.ai.solving {
-            return;
-        }
-        if let Some(job) = self.ai.job.take() {
-            job.cancel();
-            self.info(i18n::ui().ai_cancel_notice);
-            cx.notify();
-            return;
-        }
-        if self.busy || !self.can_commit() || !self.status_current || self.form.is_some() {
-            return;
-        }
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        let Some(service) = self.ai_service(Purpose::Description) else {
-            return;
-        };
-        let amend = self.amend.is_some();
-        let draft = self.draft.read(cx).value().to_string();
-        let target = self.status.clone();
-        let selection = self.prefs.ai.clone();
-        let language = self.prefs.ai_language;
-        let token = Cancel::default();
-        let c = token.clone();
-        self.ai.job = Some(token.clone());
-        self.ai.candidate = None;
-        self.info(i18n::ui().generating_a_message_from_your_changes);
-        engine::worker(
-            cx,
-            move || {
-                i18n::with_output(language, || {
-                    let model = provider(service, &selection, &c)?;
-                    let mut answer = repo.generate_message(&target, amend, model.as_ref(), &c)?;
-                    answer.message = repo_session::preserve_resolutions(&answer.message, &draft);
-                    Ok(Candidate {
-                        target,
-                        amend,
-                        draft,
-                        answer,
-                        arrived: true,
-                    })
-                })
-            },
-            move |s, r, cx| {
-                if token.cancelled() {
-                    return;
-                }
-                s.ai.job = None;
-                match r {
-                    Ok(v)
-                        if v.amend == s.amend.is_some()
-                            && v.target.same_commit_target(&s.status)
-                            && (!s.busy || s.options.saving) =>
-                    {
-                        s.ai.candidate = Some(v)
-                    }
-                    Ok(_) => s.fail(i18n::ui().ai_target_changed),
-                    Err(e) => {
-                        s.refresh_bindings(cx);
-                        s.fail(e)
-                    }
-                }
-                cx.notify()
-            },
-        );
-        cx.notify();
     }
     pub(super) fn receive_message(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.ai.draft_notes.is_empty() && !self.draft.read(cx).is_composing() {
@@ -168,14 +113,24 @@ impl Desktop {
             field.is_composing(),
         );
         let msg = v.answer.message.clone();
-        let omitted = v.answer.omitted.len();
+        let count = |kind| {
+            v.answer
+                .report
+                .iter()
+                .filter(|d| d.coverage == kind)
+                .count()
+        };
+        let skipped = count(ai::Coverage::Skipped);
+        let listed = count(ai::Coverage::Listed);
+        let summary = count(ai::Coverage::Summary);
+        let partial = count(ai::Coverage::Partial);
         if fill {
             self.draft.update(cx, |d, c| d.set_value(msg.clone(), w, c));
             self.ai.inserted = Some(msg);
-            self.info(if omitted == 0 {
+            self.info(if skipped + summary + partial + listed == 0 {
                 i18n::ui().ai_review_message.into()
             } else {
-                i18n::fmt!(ai_files_excluded, omitted)
+                i18n::fmt!(ai_coverage_notice, skipped, listed, summary, partial)
             });
         } else {
             self.info(i18n::ui().ai_draft_preserved)
@@ -188,14 +143,8 @@ impl Desktop {
         if self.busy || self.draft.read(cx).is_composing() {
             return;
         }
-        let mut prompt = v.answer.message.clone();
-        if !v.answer.omitted.is_empty() {
-            prompt.push_str(&i18n::fmt!(
-                ai_excluded_details,
-                v.answer.omitted.len(),
-                v.answer.omitted.join("\n")
-            ));
-        }
+        let prompt = v.answer.message.clone();
+        self.ai.report = ReportView::default();
         self.form = Some(Form {
             id: "ai-candidate",
             title: i18n::ui().this_replaces_your_commit_message.into(),
@@ -219,7 +168,7 @@ impl Desktop {
         cx.notify()
     }
     pub(super) fn ai_draft_buttons(&self, cx: &mut Context<Self>) -> Div {
-        let waiting = self.ai.active() && !self.ai.solving;
+        let waiting = self.ai.generation.is_some();
         let enabled = waiting || self.can_commit() && (self.status_current || self.updating_index);
         let group = row()
             .gap(px(5.))
@@ -251,26 +200,11 @@ impl Desktop {
                 .child(icon("sparkles", 14., palette().link))
                 .px(px(7.))
                 .when(!enabled, |b| b.opacity(0.45))
-                .on_click(cx.listener(|s, _, _, cx| s.generate_message(cx))),
+                .on_click(cx.listener(|s, _, _, cx| s.generate_message(false, cx))),
             )
     }
     pub(super) fn ai_conflict_buttons(&self, cx: &mut Context<Self>) -> Div {
         let mut group = row().gap(px(7.));
-        if self.ai.solving {
-            return group
-                .child(ellipsis(self.ai.progress.clone()).max_w(px(245.)))
-                .child(
-                    button("ai-stop", i18n::ui().stop, false).on_click(cx.listener(
-                        |s, _, _, cx| {
-                            if let Some(job) = &s.ai.job {
-                                job.cancel()
-                            }
-                            s.ai.progress = i18n::ui().stopping.into();
-                            cx.notify();
-                        },
-                    )),
-                );
-        }
         if self.status.conflicts > 0 {
             group = group.child(self.service_selector(Purpose::Conflict, cx));
             if self.ai_service(Purpose::Conflict).is_none() {
@@ -339,121 +273,66 @@ impl Desktop {
         let Some(repo) = self.repo.clone() else {
             return;
         };
-        let id = self.ai.pull.clone();
-        let target = self.status.clone();
-        let service = self.ai_service(Purpose::Conflict);
+        if solve {
+            return self.start_conflict(repo, cx);
+        }
         self.cancel_ai();
         self.busy = true;
-        self.ai.solving = solve;
-        self.ai.progress = i18n::ui().checking_conflicts.into();
-        let c = Cancel::default();
-        self.ai.job = Some(c.clone());
-        let (tx, rx) = async_channel::unbounded::<String>();
-        let checks = self
-            .prefs
-            .projects
-            .get(repo.path())
-            .filter(|p| p.trusted)
-            .map(|p| repo_session::Verification {
-                checker: (!p.ai_check.as_os_str().is_empty()).then(|| p.ai_check.clone()),
-                unity: (!p.unity_merge.as_os_str().is_empty()).then(|| p.unity_merge.clone()),
-            })
-            .unwrap_or_default();
-        let selection = self.prefs.ai.clone();
-        let language = self.prefs.ai_language;
         let epoch = self.epoch.repo;
-        cx.spawn(async move |this, cx| {
-            while let Ok(msg) = rx.recv().await {
-                let _ = this.update(cx, |s, cx| {
-                    if s.epoch.repo == epoch && s.ai.solving {
-                        s.ai.progress = msg;
-                        cx.notify()
-                    }
-                });
-            }
-        })
-        .detach();
         engine::worker(
             cx,
-            move || {
-                i18n::with_output(language, || {
-                    if solve {
-                        let model = provider(
-                            service
-                                .ok_or_else(|| anyhow::anyhow!(i18n::ui().configure_ai_first))?,
-                            &selection,
-                            &c,
-                        )?;
-                        Ok(repo.solve_conflicts(
-                            &target,
-                            id.as_deref(),
-                            model.as_ref(),
-                            &c,
-                            |s| {
-                                let _ = tx.try_send(s);
-                            },
-                            &checks,
-                        ))
-                    } else {
-                        Ok(repo_session::ConflictReport {
-                            result: repo.resume_pull(),
-                            draft: vec![],
-                        })
-                    }
-                })
-            },
-            move |s, out, cx| {
+            move || repo.resume_pull(),
+            move |s, result, cx| {
                 if s.epoch.repo != epoch {
                     return;
                 }
-                s.busy = false;
-                s.ai.job = None;
-                s.ai.solving = false;
-                s.browser.checked.clear();
-                let result = out.and_then(|report| {
-                    s.ai.draft_language = language;
-                    s.ai.draft_notes.extend(report.draft);
-                    report.result
-                });
-                let hint = if s.ai.draft_notes.is_empty() {
-                    ""
-                } else {
-                    i18n::ui().resolution_notes_were_added_to_the_commit
-                };
-                match result {
-                    Ok(msg) => {
-                        s.info(i18n::ui().review_the_changes);
-                        s.form = Some(Form {
-                            id: "about",
-                            title: if solve {
-                                i18n::ui().conflict_resolution_results
-                            } else {
-                                i18n::ui().restore_local_changes
-                            }
-                            .into(),
-                            prompt: i18n::fmt!(check_the_diff_and_history_to_verify, msg, hint),
-                            fields: vec![],
-                            action: None,
-                        });
-                    }
-                    Err(e) => {
-                        if solve {
-                            s.refresh_bindings(cx);
-                        }
-                        s.fail(format!("{e:#}"));
-                        s.form = Some(Form {
-                            id: "about",
-                            title: i18n::ui().paused.into(),
-                            prompt: i18n::fmt!(check_your_files_and_index_stopping_ai, e, hint),
-                            fields: vec![],
-                            action: None,
-                        })
-                    }
-                }
-                s.refresh(true, cx)
+                s.finish_resolution(result, false, cx);
             },
-        );
-        cx.notify()
+        )
+    }
+    fn finish_resolution(
+        &mut self,
+        result: anyhow::Result<String>,
+        solve: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = false;
+        self.ai.solving = false;
+        self.ai.conflict = None;
+        self.browser.checked.clear();
+        let hint = if self.ai.draft_notes.is_empty() {
+            ""
+        } else {
+            i18n::ui().resolution_notes_were_added_to_the_commit
+        };
+        let (title, prompt) = match result {
+            Ok(msg) => {
+                self.info(i18n::ui().review_the_changes);
+                (
+                    if solve {
+                        i18n::ui().conflict_resolution_results
+                    } else {
+                        i18n::ui().restore_local_changes
+                    },
+                    i18n::fmt!(check_the_diff_and_history_to_verify, msg, hint),
+                )
+            }
+            Err(e) => {
+                self.fail(format!("{e:#}"));
+                (
+                    i18n::ui().paused,
+                    i18n::fmt!(check_your_files_and_index_stopping_ai, e, hint),
+                )
+            }
+        };
+        self.form = Some(Form {
+            id: "about",
+            title: title.into(),
+            prompt,
+            fields: vec![],
+            action: None,
+        });
+        self.refresh(true, cx)
     }
 }
 #[cfg(test)]

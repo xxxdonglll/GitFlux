@@ -7,17 +7,22 @@ use anyhow::{Context, Result, bail, ensure};
 use git_model::Unmerged;
 use std::{collections::BTreeSet, fs, io::Write};
 mod limits;
+mod rehearsal;
+use ai_core::RepoAccess;
+pub use rehearsal::{ConflictActivity, ConflictPreview, PreviewOptions};
+use rehearsal::{PlannedRound, Trial};
 mod lookup;
 mod message;
 pub use message::{PendingMessage, append_resolutions, preserve_resolutions};
 mod transaction;
 mod verification;
 pub use verification::Verification;
-struct WriteFile {
+pub struct WriteFile {
     name: String,
     old: String,
     new: String,
     conflict: bool,
+    worktree_only: bool,
     explanation: String,
 }
 
@@ -84,6 +89,7 @@ struct SolveSession<'a> {
     pull: Option<&'a str>,
     expected: Option<&'a Status>,
     draft: Vec<String>,
+    trial: Option<Trial<'a>>,
 }
 impl Repository {
     pub fn generate_message(
@@ -93,24 +99,110 @@ impl Repository {
         model: &dyn ModelProvider,
         c: &Cancel,
     ) -> Result<ai::Summary> {
-        let patch = {
-            let _guard = self
-                .lock
-                .lock()
-                .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
-            git_read::verify_commit(&self.git, status)?;
-            ensure!(
-                amend || !status.staged.is_empty(),
-                i18n::ui().no_staged_changes
-            );
-            let patch = self.git.staged_patch(status.head.as_deref(), amend, c)?;
-            git_read::verify_commit(&self.git, status)?;
-            patch
-        };
-        let result = ai::summarize(model, &patch, &|| c.cancelled())?;
+        self.generate_with_rules(status, amend, &Default::default(), model, c)
+    }
+    pub fn generate_with_rules(
+        &self,
+        status: &Status,
+        amend: bool,
+        rules: &ai_core::rules::CommitRules,
+        model: &dyn ModelProvider,
+        c: &Cancel,
+    ) -> Result<ai::Summary> {
+        let prepared = self.prepare_message(status, amend, rules, c)?;
+        let result = prepared.generate(model, &|| c.cancelled())?;
         git_read::verify_commit(&self.git, status)?;
         ensure!(!c.cancelled(), i18n::ui().generation_stopped);
         Ok(result)
+    }
+
+    pub fn prepare_message(
+        &self,
+        status: &Status,
+        amend: bool,
+        rules: &ai_core::rules::CommitRules,
+        c: &Cancel,
+    ) -> Result<ai::Prepared> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
+        git_read::verify_commit(&self.git, status)?;
+        ensure!(
+            amend || !status.staged.is_empty(),
+            i18n::ui().no_staged_changes
+        );
+        let git = self.git.clone();
+        let stop = c.clone();
+        let rules = rules.clone();
+        let prepared = self
+            .git
+            .staged_patch(status.head.as_deref(), amend, c, move |stream| {
+                let mut remaining = 64 * 1024 * 1024usize;
+                let mut reads = 256usize;
+                ai::prepare_stream(
+                    stream,
+                    &rules,
+                    |id| {
+                        if stop.cancelled() {
+                            return None;
+                        }
+                        if rules.full_analysis {
+                            return git.local_blob(id, ai::WORKBOOK_BYTES, &stop).ok();
+                        }
+                        if remaining == 0 {
+                            return None;
+                        }
+                        reads = reads.checked_sub(1)?;
+                        let data = git
+                            .local_blob(id, remaining.min(ai::WORKBOOK_BYTES), &stop)
+                            .ok()?;
+                        remaining = remaining.checked_sub(data.len())?;
+                        Some(data)
+                    },
+                    &|| stop.cancelled(),
+                )
+            })?;
+        self.verify_message(status, c)?;
+        Ok(prepared)
+    }
+    pub fn analyze_message(
+        &self,
+        analysis: &mut ai::Analysis,
+        access: RepoAccess,
+        model: &dyn ModelProvider,
+        c: &Cancel,
+        progress: &mut impl FnMut(ai::AnalysisProgress),
+    ) -> Result<ai::Summary> {
+        let mut library = lookup::Library::for_commit(self, access, analysis.context_policy(), c);
+        analysis.run_with_context(
+            model,
+            &|| c.cancelled(),
+            progress,
+            Some(&mut |term| {
+                let q = ai::Query {
+                    search: Some(term.to_owned()),
+                    read: None,
+                    version: None,
+                    start: 0,
+                    progress: None,
+                };
+                let mut data = library.query(&q)?;
+                loop {
+                    let text = serde_json::to_string(&data)?;
+                    if text.len() <= 12_000 {
+                        return Ok(text);
+                    }
+                    data.pop();
+                }
+            }),
+        )
+    }
+    pub fn verify_message(&self, status: &Status, c: &Cancel) -> Result<()> {
+        ensure!(!c.cancelled(), i18n::ui().generation_stopped);
+        git_read::verify_commit(&self.git, status)?;
+        ensure!(!c.cancelled(), i18n::ui().generation_stopped);
+        Ok(())
     }
     pub fn active_pull(&self) -> Option<String> {
         if !self.pull_pending() {
@@ -129,10 +221,12 @@ impl Repository {
         let path = safe_path(self.path(), &file.path)?;
         let meta = path.symlink_metadata()?;
         ensure!(
-            meta.is_file()
-                && meta.len() <= limits::FILE_BYTES as u64
-                && !meta.permissions().readonly(),
-            i18n::ui().manual_resolution_needed
+            meta.is_file() && !meta.permissions().readonly(),
+            i18n::ui().ai_file_unwritable
+        );
+        ensure!(
+            meta.len() <= limits::FILE_BYTES as u64,
+            i18n::ui().file_exceeds_read_limit
         );
         let disk = fs::read_to_string(path)?;
         ensure!(!ai::sensitive(&disk), i18n::ui().sensitive_or_binary_file);
@@ -146,7 +240,9 @@ impl Repository {
                 data.len() <= limits::FILE_BYTES,
                 i18n::ui().file_exceeds_read_limit
             );
-            Ok(String::from_utf8(data)?)
+            let text = String::from_utf8(data)?;
+            ensure!(!ai::sensitive(&text), i18n::ui().sensitive_or_binary_file);
+            Ok(text)
         };
         Ok(Input {
             file: file.clone(),
@@ -212,21 +308,28 @@ impl Repository {
                 c,
             )?);
         }
+        ensure!(
+            status.unmerged.len() == status.conflicts,
+            i18n::ui().ai_snapshot_changed
+        );
         for f in &status.unmerged {
-            if !lookup::allowed(&f.path) || ignored.contains(&f.path) {
-                continue;
-            }
+            let stopped = |reason: &str| i18n::fmt!(round_stop, f.path, reason);
+            ensure!(
+                lookup::allowed(&f.path) && !ignored.contains(&f.path),
+                stopped(i18n::ui().ai_conflict_path)
+            );
             if c.cancelled() {
                 bail!(i18n::ui().ai_processing_stopped)
             }
-            if let Ok(data) = self.conflict_input(f, c) {
-                budget += data.disk.len() + data.objects.iter().map(String::len).sum::<usize>();
-                ensure!(
-                    budget <= limits::INPUT_BYTES,
-                    i18n::ui().conflict_input_too_large_resolve_manually
-                );
-                inputs.push(data);
-            }
+            let data = self
+                .conflict_input(f, c)
+                .map_err(|e| anyhow::anyhow!(stopped(&e.to_string())))?;
+            budget += data.disk.len() + data.objects.iter().map(String::len).sum::<usize>();
+            ensure!(
+                budget <= limits::INPUT_BYTES,
+                stopped(i18n::ui().conflict_input_too_large_resolve_manually)
+            );
+            inputs.push(data);
         }
         Ok(Round {
             pull,
@@ -257,7 +360,10 @@ impl Repository {
             i18n::ui().ai_snapshot_changed
         );
         for f in &round.inputs {
-            ensure!(self.disk_matches(f)?, i18n::ui().ai_snapshot_changed)
+            ensure!(
+                self.disk_matches(f)?,
+                i18n::fmt!(round_stop, f.file.path, i18n::ui().ai_snapshot_changed)
+            )
         }
         if let Some(state) = &round.pull
             && !state.restoring()
@@ -371,6 +477,7 @@ impl Repository {
                 pull: Some(id),
                 expected: None,
                 draft: vec![],
+                trial: None,
             },
             model,
             c,
@@ -392,6 +499,7 @@ impl Repository {
             pull,
             expected: Some(expected),
             draft: vec![],
+            trial: None,
         };
         let result = self.solve_rounds(&mut session, model, c, progress, checks);
         ConflictReport {
@@ -412,7 +520,7 @@ impl Repository {
         let mut steps = BTreeSet::new();
         let mut usage = ai::Usage::default();
         let started = std::time::Instant::now();
-        for _ in 0..limits::MAX_ROUNDS {
+        for index in 0..limits::MAX_ROUNDS {
             let round = self.round(session, c)?;
             session.expected = None;
             let (phase, sides) = round.phase();
@@ -425,7 +533,22 @@ impl Repository {
                 i18n::ui().no_progress_resolving_conflicts_stopped
             );
             let report = |s: String| progress(format!("{phase} · {s}"));
+            let observer = session.trial.as_ref().map(|t| t.observer);
+            let event = |e| {
+                if let Some(f) = observer {
+                    f(e)
+                }
+            };
+            event(ConflictActivity::Round(
+                index + 1,
+                round.inputs.len(),
+                phase,
+            ));
             let mut library = lookup::Library::new(self, &round, c);
+            if let Some(t) = &session.trial {
+                library.access = t.access;
+                library.source = t.source;
+            }
             let files = round
                 .inputs
                 .iter()
@@ -442,34 +565,49 @@ impl Repository {
                 progress: &report,
                 usage: &mut usage,
             };
-            let mut plan = solver.solve(&files, |q| library.query(q))?;
-            let mut writes = library.repairs(&plan.edits)?;
+            let mut plan = solver.solve_observed(
+                &files,
+                |q| {
+                    let results = library.query(q)?;
+                    for r in &results {
+                        event(ConflictActivity::Lookup(r.path.clone()))
+                    }
+                    Ok(results)
+                },
+                |v| event(ConflictActivity::File(v)),
+            )?;
+            ensure!(
+                plan.resolved.len() == files.len() && plan.explanations.len() == files.len(),
+                i18n::ui().ai_conflict_incomplete
+            );
+            let mut writes = Vec::new();
             for ((input, result), explanation) in round
                 .inputs
                 .iter()
                 .zip(plan.resolved)
                 .zip(plan.explanations)
             {
-                if let Some(new) = result {
-                    writes.push(WriteFile {
-                        name: input.file.path.clone(),
-                        old: input.disk.clone(),
-                        new,
-                        conflict: true,
-                        explanation,
-                    });
-                }
+                let new = result.with_context(|| {
+                    i18n::fmt!(
+                        round_stop,
+                        input.file.path,
+                        i18n::ui().ai_conflict_incomplete
+                    )
+                })?;
+                writes.push(WriteFile {
+                    name: input.file.path.clone(),
+                    old: input.disk.clone(),
+                    new,
+                    conflict: true,
+                    worktree_only: false,
+                    explanation,
+                });
             }
-            for file in &round.status.unmerged {
-                if !round
-                    .inputs
-                    .iter()
-                    .any(|input| input.file.path == file.path)
-                {
-                    plan.notes
-                        .push(i18n::fmt!(manual_review_required, file.path));
-                }
+            let repairs = library.repairs(&plan.edits)?;
+            for w in &repairs {
+                event(ConflictActivity::Related(w.name.clone()))
             }
+            writes.extend(repairs);
             report(i18n::ui().checking_scope_and_file_contents.into());
             if !writes.is_empty() {
                 ensure!(
@@ -477,16 +615,46 @@ impl Repository {
                     i18n::ui().project_validation_required
                 );
                 let result = checks.run(self, &round, &writes, plan.verify, c, &report)?;
+                report(result.clone());
                 plan.notes.push(result);
             }
-            let (more, summary) = self.apply_round(
-                &round,
-                &writes,
-                &library,
-                &plan.notes,
-                &mut session.draft,
-                c,
-            )?;
+            let dry = session
+                .trial
+                .as_ref()
+                .is_some_and(|t| std::ptr::eq(t.source, self));
+            let (more, summary) = if dry {
+                // The last (or only) step needs no Git mutation to produce a preview.
+                library.check(&BTreeSet::new())?;
+                (false, plan.notes.join(" · "))
+            } else {
+                let result = self.apply_round(
+                    &round,
+                    &writes,
+                    &library,
+                    &plan.notes,
+                    &mut session.draft,
+                    c,
+                )?;
+                if session.trial.is_some() && rehearsal::manual_rebase(&round) {
+                    (self.advance_preview_rebase()?, result.1)
+                } else {
+                    result
+                }
+            };
+            let summary = if session.trial.is_some() {
+                plan.notes.join(" · ")
+            } else {
+                summary
+            };
+            if let Some(t) = &mut session.trial {
+                ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+                t.rounds.push(PlannedRound::new(
+                    &round,
+                    writes,
+                    plan.notes,
+                    library.dependencies(),
+                ));
+            }
             history.push(format!("{phase} · {summary}"));
             if !more {
                 let metering = if usage.metered == usage.requests {

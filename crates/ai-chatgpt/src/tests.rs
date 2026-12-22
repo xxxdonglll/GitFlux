@@ -144,3 +144,30 @@ fn streamed_conflict_can_reread_a_snapshot_without_native_tools() {
         "新内容\n"
     )
 }
+
+#[test]
+fn temporary_failure_distinguishes_limits_from_quota_and_rejections() {
+    use ai_core::TemporaryFailure;
+    for code in [408, 429, 503] {
+        let e = failure_with_delay(code, &Value::Null, Some(17));
+        assert_eq!(
+            e.downcast_ref::<TemporaryFailure>().unwrap().delay,
+            Duration::from_secs(17)
+        );
+    }
+    for code in [400, 401, 403] {
+        assert!(!failure(code, &Value::Null).is::<TemporaryFailure>());
+    }
+    for code in [
+        "insufficient_quota",
+        "subscription_sharing_usage_limit_exceeded",
+    ] {
+        assert!(!failure(429, &json!({"error":{"code":code}})).is::<TemporaryFailure>())
+    }
+    assert_eq!(TemporaryFailure::retry_after("12"), Some(12));
+    assert_eq!(
+        TemporaryFailure::retry_after("Wed, 21 Oct 2015 07:28:00 GMT"),
+        Some(0)
+    );
+    assert_eq!(TemporaryFailure::retry_after("invalid"), None);
+}

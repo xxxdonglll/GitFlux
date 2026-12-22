@@ -20,7 +20,9 @@ notify.workspace = true
 tempfile.workspace = true
 ring.workspace = true
 regex = "1"
+similar = "2.7"
 
 [dev-dependencies]
+zip.workspace = true
 ai-chatgpt.workspace = true
 platform.workspace = true

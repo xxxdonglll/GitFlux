@@ -143,6 +143,9 @@ impl Desktop {
         }
         if let Some(form) = &self.form {
             if key == "escape" {
+                if self.close_conflict(w, cx) {
+                    return true;
+                }
                 self.stop_key_test();
                 self.cancel_settings_preview(w, cx);
                 self.cancel_sync_dialog();
@@ -194,10 +197,7 @@ impl Desktop {
                 let tabs = ::settings::TABS;
                 let at = tabs.iter().position(|(p, _)| *p == self.options.tab);
                 if let Some(i) = cycle(tabs.len(), at, m.shift) {
-                    self.options.tab = tabs[i].0;
-                    self.enter_ai_panel(w, cx);
-                    self.focus.focus(w, cx);
-                    cx.notify()
+                    self.select_options_tab(tabs[i].0, w, cx);
                 }
                 return true;
             }
@@ -268,7 +268,9 @@ impl Desktop {
         if key == "f6" && !m.control {
             let mut panes = vec![self.focus.clone()];
             if self.page == Page::Home {
-                panes.push(self.repo_filter.read(cx).focus_handle(cx));
+                if self.has_local_repositories() {
+                    panes.push(self.repo_filter.read(cx).focus_handle(cx));
+                }
             } else {
                 match self.page {
                     Page::Files => {

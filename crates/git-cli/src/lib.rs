@@ -156,6 +156,78 @@ impl Git {
             config: RepoConfig { path, executable },
         }
     }
+    /// Independent Git metadata for a local rehearsal. Only existing objects
+    /// are borrowed. In particular, no worktree registration, hooks or remote.
+    pub fn rehearsal(&self, dir: &Path) -> Result<Self> {
+        let g = Self::new(dir, &self.config.executable);
+        let format = self.text(&["rev-parse", "--show-object-format"])?;
+        ensure!(
+            matches!(format.trim(), "sha1" | "sha256"),
+            i18n::ui().invalid_object_list
+        );
+        g.write(
+            &[
+                "init",
+                "--template=",
+                "-b",
+                "preview",
+                &format!("--object-format={}", format.trim()),
+            ],
+            None,
+        )?;
+        let objects = self.common_dir().join("objects");
+        let name = objects.to_str().context(i18n::ui().invalid_destination)?;
+        ensure!(!name.contains(['\n', '\r']), i18n::ui().invalid_destination);
+        std::fs::create_dir_all(g.git_dir().join("objects/info"))?;
+        std::fs::write(
+            g.git_dir().join("objects/info/alternates"),
+            format!("{name}\n"),
+        )?;
+        let hooks = g.git_dir().join("disabled-hooks");
+        g.write(
+            &[
+                "config",
+                "core.hooksPath",
+                hooks.to_str().context(i18n::ui().invalid_destination)?,
+            ],
+            None,
+        )?;
+        for (key, val) in [
+            ("commit.gpgSign", "false"),
+            ("rerere.enabled", "false"),
+            ("gc.auto", "0"),
+            ("maintenance.auto", "false"),
+            ("core.fsmonitor", "false"),
+        ] {
+            g.write(&["config", key, val], None)?;
+        }
+        for key in [
+            "user.name",
+            "user.email",
+            "core.autocrlf",
+            "core.eol",
+            "core.filemode",
+            "merge.conflictStyle",
+            "core.ignorecase",
+        ] {
+            if let Ok(value) = self.text(&["config", "--get", key]) {
+                g.write(&["config", key, value.trim_end()], None)?;
+            }
+        }
+        // Preserve packed refs too, without copying config, credentials or .git links.
+        let refs = self.query(
+            &[
+                "for-each-ref",
+                "--format=%(objectname) %(refname)",
+                "refs/heads",
+                "refs/gitflux/pull",
+            ],
+            &Cancel::default(),
+            16 * 1024 * 1024,
+        )?;
+        std::fs::write(g.git_dir().join("packed-refs"), refs)?;
+        Ok(g)
+    }
     pub fn dir(&self) -> &Path {
         &self.config.path
     }
@@ -284,9 +356,6 @@ impl Git {
             "-c",
             "i18n.logOutputEncoding=UTF-8",
         ]);
-        if matches!(op, "diff" | "show") {
-            c.args(["-c", "core.bigFileThreshold=8m"]);
-        }
         if read {
             c.env("GIT_OPTIONAL_LOCKS", "0").args([
                 "-c",
@@ -340,12 +409,31 @@ impl Git {
         cap: usize,
         env: &[(&str, &str)],
     ) -> Result<Vec<u8>> {
+        let mut command = self.command(cancel.is_some(), args[0]);
+        if matches!(args[0], "diff" | "show") {
+            command.args(["-c", "core.bigFileThreshold=8m"]);
+        }
+        command.envs(env.iter().copied());
+        Self::run_reader(command, args, data, cancel, move |stdout| {
+            let out = read_capped(stdout, cap)?;
+            ensure!(out.len() <= cap, OutputTooLarge);
+            Ok((out, ()))
+        })
+        .map(|(bytes, _)| bytes)
+    }
+    // Streaming consumers use the same restricted process, cancellation and error handling.
+    fn run_reader<T: Send + 'static>(
+        mut command: Command,
+        args: &[&str],
+        data: Option<&[u8]>,
+        cancel: Option<&Cancel>,
+        consume: impl FnOnce(std::process::ChildStdout) -> Result<(Vec<u8>, T)> + Send + 'static,
+    ) -> Result<(Vec<u8>, T)> {
         ensure!(
             !cancel.is_some_and(Cancel::cancelled),
             i18n::ui().read_canceled
         );
-        let mut command = self.command(cancel.is_some(), args[0]);
-        command.envs(env.iter().copied());
+
         // Restrict literal matching to commands receiving our pathspecs. A blanket
         // override breaks the internal cleanup performed by "stash push -u".
         if matches!(
@@ -387,7 +475,7 @@ impl Git {
         let mut child = launch::spawn(&mut command, i18n::ui().git_launch_error)?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
-        let read = thread::spawn(move || read_capped(stdout, cap));
+        let read = thread::spawn(move || consume(stdout));
         let err = thread::spawn(move || read_capped(stderr, 512 * 1024));
         let sent = if let Some(input) = data {
             child.stdin.take().unwrap().write_all(input)
@@ -409,13 +497,12 @@ impl Git {
         } else {
             child.wait()?
         };
-        let out = read
+        let (out, value) = read
             .join()
             .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_git_output))??;
         let diag = err
             .join()
             .map_err(|_| anyhow::anyhow!(i18n::ui().cannot_read_git_errors))??;
-        ensure!(out.len() <= cap, OutputTooLarge);
         let conflict = (args.contains(&"--no-index") || matches!(args[0], "merge-tree" | "grep"))
             && status.code() == Some(1);
         if !status.success() && !conflict {
@@ -431,7 +518,7 @@ impl Git {
             ));
         }
         sent?;
-        Ok(out)
+        Ok((out, value))
     }
 }
 

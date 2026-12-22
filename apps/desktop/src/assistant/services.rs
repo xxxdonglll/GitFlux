@@ -101,6 +101,9 @@ impl Desktop {
         };
         if *choice != Some(service) {
             *choice = Some(service);
+            if purpose == Purpose::Description {
+                self.invalidate_description()
+            }
             self.save_session();
         }
     }

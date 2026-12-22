@@ -8,15 +8,46 @@
 
 **简体中文**　·　[English](README.en.md)
 
-按行拆分提交，让 **ChatGPT 或 DeepSeek** 起草提交说明、协助解决冲突，并记下每个文件的处理方式。
+按行暂存代码，用 **ChatGPT 或 DeepSeek** 生成提交说明。合并有冲突时，先看 AI 的解决方案，再决定是否应用。
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.3][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.20.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
-![GitFlux 中文界面。search.rs 同时出现在已暂存和未暂存列表中，右侧显示已暂存的分页调整，下方可用 DeepSeek 生成提交说明。](docs/showcase/files.png)
+| 在 GitFlux 里 | 你可以这样做 |
+| --- | --- |
+| **AI 自动生成提交说明** | 从暂存改动起草说明，查看哪些文件已分析，核对后再提交。 |
+| **AI 自动解决冲突** | 隔离预演多轮合并，逐文件审阅差异。确认前可随时放弃，保留原冲突。 |
+| **快速浏览大仓库** | 扫描工作区时就能查看历史。百万提交仓库刷新已加载的 2 万条记录，中位耗时 **377 ms**。[历史实测](#大仓库性能) |
+| **快速撤销提交** | 逐条撤销未推送的提交，代码回到暂存区，未暂存的修改保持原样。 |
+
+![GitFlux 文件状态页。search.rs 同时包含已暂存和未暂存的修改，右侧展示选中部分的差异。](docs/showcase/files.png)
+
+## 让 AI 写清这次提交改了什么
+
+同一个 `search.rs` 里，分页调整已经暂存，输入防抖的修改还在工作区。点「AI 生成说明」，GitFlux 以拟提交的差异为准。AI 可以按读取权限查阅相关代码，背景信息只用于理解本次改动。
+
+- **智能平衡**默认生成简短说明。遇到跨文件改动，可切换到**完整分析**，在汇总前补齐遗漏的可分析差异。完整分析会增加耗时和 Token 消耗。
+- **分析详情**显示当前阶段、等待时间、文件覆盖和可用的 Token 用量。临时请求失败后自动重试一次，仍失败可在当前会话中继续。
+- **独立设置**允许为提交说明和冲突处理分别选择服务。可以使用中文界面生成英文说明。对常规 Excel 配置表，GitFlux 在本地比较后只发送摘要。
+
+## AI 自动解决冲突，应用前逐项检查
+
+假设两个分支分别把每页条数改成 32 和 16。AI 可以结合共同基线、调用方和测试检查影响，在隔离环境中预演解决方案。需要连做多轮变基时，你可以看到当前轮次、文件和最新反馈。
+
+![GitFlux 对照 main 和 feature/compact 的分页改动。](docs/showcase/conflict.png)
+
+**确认前，原仓库保留冲突现场。** 查看每个文件的差异、修改原因和关联改动，再选择「确认应用全部」。也可以停止并接手，继续手动解决。必要内容无法完整读取或验证失败时，自动合并会停止。
+
+> AI 功能可选。仓库读取权限在「设置 → AI」中调整。「设置 → 排除规则」只影响提交说明，默认列表为空。未排除的凭据可能随差异或背景发送。处理冲突时可能发送完整文件、三方版本和未提交代码。[查看数据范围与恢复机制](docs/guide.md#生成说明和处理冲突)
+
+## 快速撤销未推送的提交
+
+发现漏了一个文件？点击「撤销上次提交」，核对分支和提交编号后确认。原改动回到暂存区，补上漏掉的文件即可重新提交。GitFlux 会恢复原提交说明并保留手写草稿，也能从历史备份恢复原提交。
+
+可以连续撤销多条本地提交。GitFlux 通过本地远端跟踪引用判断提交是否已推送，有远端时请先抓取最新记录。[查看撤销与恢复步骤](docs/guide.md#撤销与整理本地提交)
 
 ## 大仓库性能
 
@@ -71,31 +102,11 @@ Windows x64 · [v0.19.3][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </details>
 
-## 让 AI 写清这次提交改了什么
-
-同一个 `search.rs` 里，分页调整已经暂存，输入防抖的修改还留在工作区。**AI 为这次提交起草说明时，只会看到已暂存的差异。** 大段变更可以分段归纳，已有的手写草稿也会保留。
-
-- **按任务选 AI**　提交说明和冲突处理分别记住上次使用的服务，支持 ChatGPT 订阅和 DeepSeek API。
-- **用团队的语言写提交**　界面与 AI 输出独立设置。用中文查看差异，也能生成英文提交说明和冲突解决记录。
-- **连续审阅**　按行或区块暂存时，文件列表和当前差异保持可见，直到新内容就绪。
-
-## 冲突解决后，留下可复核的记录
-
-两个分支分别把每页条数改成 32 和 16。除了对照双方差异，AI 还能结合共同基线，按需查找调用方、定义和测试，帮助判断改动会影响哪些代码。
-
-![GitFlux 并排展示 main 和 feature/compact 对分页大小与结果上限的不同修改，顶部显示 DeepSeek 冲突处理入口。](docs/showcase/conflict.png)
-
-手动合并、变基、遴选或回滚遇到文本冲突时，GitFlux 暂存通过检查的解决结果，逐文件记录处理方式。**你可以复核差异、编辑说明，再决定何时继续。** 恢复本地修改或应用贮藏时，记录会追加到当前仓库的提交草稿。
-
-> AI 功能可选。生成说明会向所选服务发送拟提交差异。处理冲突还可能发送冲突文件全文、三方版本和关联代码，包括未提交的修改。[查看数据范围与恢复机制](docs/guide.md#生成说明和处理冲突)
-
 ## 跨分支追溯代码，保留当前工作进度
 
 可以沿一行代码追溯到原始提交，临时查看其他分支上的提交后回到原列表。切换仓库时，每个仓库各自保留本次会话的提交草稿。
 
 ![GitFlux 的分支图、标签和提交列表。选中的提交把搜索结果上限从 80 提高到 120，下方同步显示代码差异。](docs/showcase/history.png)
-
-**撤销未推送的提交**　改动回到暂存区，未暂存的工作仍保留。原提交有历史备份，可恢复到新分支。
 
 **[保存 Git 凭据](docs/guide.md#为当前仓库保存-git-凭据)**　点击仓库工具栏右侧的钥匙即可为当前仓库保存凭据。手动拉取、获取或推送时遇到登录问题，保存凭据后即可继续。若推送可能已生效，GitFlux 会核对远端结果，避免重复推送。
 
@@ -106,13 +117,17 @@ Windows x64 · [v0.19.3][release] · [SHA-256][sums] · [MIT](LICENSE)
 - **可选 AI 接入**　ChatGPT 和 DeepSeek 共用一套接口，提交说明和冲突处理可以分别选择服务。浏览历史、查看差异和暂存都在本地完成。
 
 <details>
-<summary><strong>更多界面</strong>　AI 服务与输出语言、外观与差异、软件更新</summary>
+<summary><strong>更多界面</strong>　欢迎页、排除规则、AI 设置、外观与更新</summary>
 
-![AI 设置中可选 ChatGPT 订阅或 DeepSeek，当前输出语言为 English。](docs/showcase/ai.png)
+![GitFlux v0.20.0 欢迎页提供添加、克隆和创建仓库三个入口。](docs/showcase/welcome.png)
+
+![排除规则页可切换分析模式、添加规则并在本地预览。](docs/showcase/rules.png)
+
+![AI 设置中的仓库读取权限、服务商和原始思考强度档位。](docs/showcase/ai.png)
 
 ![中文界面的外观与差异设置，支持主题预览和按仓库配置。](docs/showcase/settings.png)
 
-![GitFlux v0.19.0 的软件更新页，包含 GitHub 项目入口。](docs/showcase/software-update.png)
+![GitFlux 的软件更新页，包含 GitHub 项目入口。](docs/showcase/software-update.png)
 
 </details>
 
@@ -124,7 +139,7 @@ Windows x64 · [v0.19.3][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.3
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.20.0
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/SHA256SUMS.txt

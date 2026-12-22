@@ -17,11 +17,17 @@ fn validate_status(status: u16, retry: Option<u64>) -> Result<()> {
         200 => Ok(()),
         401 | 403 => bail!(i18n::ui().deepseek_auth_failed),
         402 => bail!(i18n::ui().insufficient_deepseek_balance),
-        429 => match retry {
-            Some(n) => bail!(i18n::fmt!(deepseek_rate_limit_retry_in_seconds, n)),
-            None => bail!(i18n::ui().deepseek_rate_limit_retry_later),
-        },
-        500..=599 => bail!(i18n::ui().deepseek_unavailable_retry_later),
+        429 => Err(TemporaryFailure::error(
+            match retry {
+                Some(n) => i18n::fmt!(deepseek_rate_limit_retry_in_seconds, n),
+                None => i18n::ui().deepseek_rate_limit_retry_later.to_string(),
+            },
+            retry,
+        )),
+        408 | 500..=599 => Err(TemporaryFailure::error(
+            i18n::ui().deepseek_unavailable_retry_later,
+            retry,
+        )),
         _ => bail!(i18n::fmt!(deepseek_request_failed_http, status)),
     }
 }
@@ -69,7 +75,7 @@ impl DeepSeek {
                 let delay = res
                     .headers()
                     .get("retry-after")
-                    .and_then(|h| h.to_str().ok()?.parse().ok());
+                    .and_then(|h| TemporaryFailure::retry_after(h.to_str().ok()?));
                 validate_status(res.status().as_u16(), delay)?;
                 let mut buf = Vec::new();
                 while let Some(chunk) = res.chunk().await.map_err(request_error)? {
@@ -103,7 +109,9 @@ impl EntitlementProvider for DeepSeek {
 }
 fn request_error(e: reqwest::Error) -> anyhow::Error {
     if e.is_timeout() {
-        anyhow::anyhow!(i18n::ui().deepseek_timed_out_retry_or_reduce)
+        TemporaryFailure::error(i18n::ui().deepseek_timed_out_retry_or_reduce, None)
+    } else if e.is_connect() || e.is_body() || e.is_request() || e.is_decode() {
+        TemporaryFailure::error(i18n::ui().deepseek_network_error, None)
     } else {
         anyhow::anyhow!(i18n::ui().deepseek_network_error)
     }
@@ -186,6 +194,24 @@ mod tests {
             DeepSeek::new(Secret::new("synthetic".into()).unwrap(), Profile::default())
                 .access(&|| true)
                 .is_err()
+        );
+    }
+}
+
+#[test]
+fn retry_only_transient_deepseek_statuses() {
+    for status in [408, 429, 502] {
+        let e = validate_status(status, Some(3)).unwrap_err();
+        assert_eq!(
+            e.downcast_ref::<TemporaryFailure>().unwrap().delay,
+            Duration::from_secs(3)
+        );
+    }
+    for status in [400, 401, 402, 403] {
+        assert!(
+            !validate_status(status, None)
+                .unwrap_err()
+                .is::<TemporaryFailure>()
         );
     }
 }

@@ -72,6 +72,7 @@ impl Desktop {
                 Panel::Tools => "square-check",
                 Panel::Repository => "refresh-cw",
                 Panel::Ai => "sparkles",
+                Panel::CommitRules => "list-filter",
                 Panel::Updates => "download",
             };
             let active = o.tab == tab;
@@ -94,10 +95,7 @@ impl Desktop {
                 .child(icon(glyph, 15., if active { p.link } else { p.muted }))
                 .child(title);
             tabs = tabs.child(item.on_click(cx.listener(move |s, _, w, cx| {
-                s.options.tab = tab;
-                s.enter_ai_panel(w, cx);
-                s.focus.focus(w, cx);
-                cx.notify()
+                s.select_options_tab(tab, w, cx);
             })))
         }
         let hint = |t: &'static str| div().text_color(rgb(palette().muted)).child(t);
@@ -116,19 +114,55 @@ impl Desktop {
                             .child(heading),
                     )
                     .child(flex())
-                    .when_some(self.repo.as_ref(), |r, g| {
-                        r.child(
-                            ellipsis(repo_title(g.path()))
-                                .max_w(px(225.))
-                                .text_size(px(12.))
-                                .text_color(rgb(p.muted)),
-                        )
-                    }),
+                    .when_some(
+                        self.repo
+                            .as_ref()
+                            .filter(|_| !matches!(o.tab, Panel::Ai | Panel::CommitRules)),
+                        |r, g| {
+                            r.child(
+                                ellipsis(repo_title(g.path()))
+                                    .max_w(px(225.))
+                                    .text_size(px(12.))
+                                    .text_color(rgb(p.muted)),
+                            )
+                        },
+                    ),
             );
         match o.tab {
+            Panel::CommitRules => body = body.child(self.rules_panel(form, cx)),
             Panel::Ai => {
+                use ai_core::RepoAccess::{All, Git, Workspace};
+                let t = i18n::ui();
+                let mut levels = row().gap(px(5.)).flex_wrap();
+                for (id, label, access) in [
+                    ("scope-git", t.ai_scope_git, Git),
+                    ("scope-work", t.ai_scope_work, Workspace),
+                    ("scope-all", t.ai_scope_all, All),
+                ] {
+                    levels = levels.child(choice(id, label, access == o.access).on_click(
+                        cx.listener(move |s, _, _, cx| {
+                            s.options.access = access;
+                            cx.notify();
+                        }),
+                    ));
+                }
                 body = body
                     .child(self.language_picker(true))
+                    .child(divider())
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t.ai_scope_title),
+                    )
+                    .child(hint(t.ai_scope_hint))
+                    .child(levels)
+                    .child(hint(match o.access {
+                        Git => t.ai_scope_index,
+                        Workspace => t.ai_scope_disk,
+                        All => t.ai_scope_ignored,
+                    }))
+                    .child(hint(t.ai_rules_warning).text_color(rgb(p.warning)))
+                    .child(divider())
                     .child(self.connection_panel(form, cx))
             }
             Panel::Updates => body = body.child(self.updates_panel(cx)),
@@ -373,7 +407,14 @@ impl Desktop {
             .child(
                 row().flex_1().min_h_0().child(tabs).child(
                     div()
-                        .id(("option-body", o.tab as usize))
+                        .id((
+                            "option-body",
+                            if o.tab == Panel::CommitRules && o.rules.preview.is_some() {
+                                TABS.len()
+                            } else {
+                                o.tab as usize
+                            },
+                        ))
                         .flex_1()
                         .min_w_0()
                         .h_full()

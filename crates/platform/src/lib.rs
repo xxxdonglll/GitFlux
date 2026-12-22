@@ -18,6 +18,8 @@ pub struct Preferences {
     pub language: i18n::Language,
     pub ai_language: i18n::Language,
     pub ai: AiPreferences,
+    pub ai_access: ai_core::RepoAccess,
+    pub commit_rules: ai_core::rules::CommitRules,
     pub display: Display,
     pub projects: std::collections::BTreeMap<PathBuf, Project>,
     pub tools: Tools,
@@ -103,6 +105,83 @@ fn ai_settings_are_global_and_legacy_files_keep_their_preferences() {
     assert_eq!(restored.ai, prefs.ai);
     assert!(restored.trusted(Path::new("example")));
     assert_eq!(restored.theme, ThemePreference::Light);
+}
+
+#[test]
+fn commit_filter_migration_only_removes_identifiable_presets() {
+    use ai_core::rules::{Action, CommitRules, Rule};
+    assert!(CommitRules::default().rules.is_empty());
+    for json in [
+        "{}",
+        r#"{"commit_rules":{}}"#,
+        r#"{"commit_rules":{"rules":[]}}"#,
+    ] {
+        let prefs: Preferences = serde_json::from_str(json).unwrap();
+        assert_eq!(prefs.commit_rules, CommitRules::default());
+    }
+    let rule = |pattern: &str, action| Rule {
+        pattern: pattern.into(),
+        action,
+        enabled: true,
+        content: false,
+    };
+    let mut presets = vec![
+        rule("*.meta", Action::Stats),
+        rule("*.prefab", Action::AutoCompact),
+        rule("*.unity", Action::AutoCompact),
+        rule("*.g.cs", Action::AutoCompact),
+        rule("**/Generated/**", Action::AutoCompact),
+    ];
+    let load = |rules: Vec<Rule>| {
+        let old = CommitRules {
+            capacity_kb: 127,
+            full_analysis: true,
+            rules,
+        };
+        let json = serde_json::to_vec(&old).unwrap();
+        let settings: CommitRules = serde_json::from_slice(&json).unwrap();
+        assert!(settings.full_analysis);
+        assert_eq!(settings.capacity_kb, 127);
+        settings.rules
+    };
+    assert!(load(presets.clone()).is_empty());
+    for r in &mut presets {
+        r.enabled = false;
+    }
+    assert!(load(presets.clone()).is_empty());
+    let mut custom = vec![
+        rule("*.key", Action::Exclude),
+        rule("*.meta", Action::Stats),
+        rule("*.unity", Action::Compact),
+        Rule {
+            content: true,
+            ..rule("private", Action::Exclude)
+        },
+    ];
+    let saved = load([custom.clone(), presets.clone()].concat());
+    assert_eq!(saved, custom);
+    assert_eq!(load(saved), custom);
+    presets[0] = rule("*.meta", Action::Exclude);
+    presets[1] = rule("*.changed", Action::Compact);
+    custom.extend_from_slice(&presets[..2]);
+    assert_eq!(load(custom.clone()), custom);
+    assert_eq!(load(presets), custom[4..]);
+}
+
+#[test]
+fn commit_mode_does_not_widen_legacy_rules_or_reset_capacity() {
+    use ai_core::rules::Action;
+    let mut prefs: Preferences=serde_json::from_str(r#"{"commit_rules":{"capacity_kb":127,"rules":[{"enabled":true,"content":false,"pattern":"*.unity","action":"Compact"}]}}"#).unwrap();
+    assert_eq!(prefs.ai_access, ai_core::RepoAccess::Git);
+    prefs.ai_access = ai_core::RepoAccess::All;
+    assert!(!prefs.commit_rules.full_analysis);
+    prefs.commit_rules.full_analysis = true;
+    let restored: Preferences =
+        serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+    assert_eq!(restored.ai_access, ai_core::RepoAccess::All);
+    assert!(restored.commit_rules.full_analysis);
+    assert_eq!(restored.commit_rules.capacity_kb, 127);
+    assert_eq!(restored.commit_rules.rules[0].action, Action::Compact);
 }
 
 #[test]

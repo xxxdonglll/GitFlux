@@ -1,0 +1,372 @@
+use super::*;
+use repo_session::{ConflictPreview, PreviewOptions};
+fn preview(f: &Fixture, model: &dyn ModelProvider, c: &Cancel) -> anyhow::Result<ConflictPreview> {
+    f.repo.preview_conflicts(
+        &f.repo.status(c)?,
+        f.repo.active_pull().as_deref(),
+        PreviewOptions {
+            access: Default::default(),
+            model,
+            checks: &Default::default(),
+            cancel: c,
+            observer: &|_| {},
+        },
+    )
+}
+fn snapshot(f: &Fixture) -> (String, String, Vec<u8>, Vec<u8>) {
+    let p = f.repo.path();
+    (
+        git(p, &["rev-parse", "HEAD"]),
+        git(p, &["ls-files", "-s"]),
+        fs::read(p.join("base")).unwrap(),
+        fs::read(p.join(".git/gitflux-pull.json")).unwrap(),
+    )
+}
+fn rebase() -> Fixture {
+    let f = fixture();
+    change(f.repo.path(), "first\n");
+    change(f.repo.path(), "second\n");
+    change(&f.peer, "remote\n");
+    send(&f);
+    let SyncOutcome::Diverged(d) = run(&f.repo, pull()).unwrap() else {
+        panic!()
+    };
+    let d = f.repo.preview_pull_rebase(d, &Cancel::default()).unwrap();
+    assert!(f.repo.integrate(&d, Integration::Rebase).is_err());
+    f
+}
+#[test]
+fn two_round_confirmation() {
+    let f = rebase();
+    let before = snapshot(&f);
+    let calls = Mutex::new(0);
+    let preview = preview(
+        &f,
+        &Fake(|_: &str| {
+            assert_eq!(snapshot(&f), before);
+            let mut n = calls.lock().unwrap();
+            *n += 1;
+            answer(if *n == 1 { "one" } else { "two" })
+        }),
+        &Cancel::default(),
+    )
+    .unwrap();
+    assert_eq!(preview.rounds(), 2);
+    assert!(preview.diff(0, 0).unwrap().contains("+one"));
+    assert_eq!(snapshot(&f), before);
+    f.repo.apply_conflict_preview(preview).result.unwrap();
+    assert_eq!(git(f.repo.path(), &["show", "HEAD:base"]), "two");
+    assert_eq!(*calls.lock().unwrap(), 2);
+}
+#[test]
+fn stopped_second_round_preserves_first() {
+    let f = rebase();
+    let c = Cancel::default();
+    let before = snapshot(&f);
+    let calls = Mutex::new(0);
+    let result = preview(
+        &f,
+        &Fake(|_: &str| {
+            let mut n = calls.lock().unwrap();
+            *n += 1;
+            if *n == 2 {
+                c.cancel()
+            }
+            answer("one")
+        }),
+        &c,
+    );
+    assert!(result.is_err());
+    assert_eq!(*calls.lock().unwrap(), 2);
+    assert_eq!(snapshot(&f), before);
+}
+#[test]
+fn restore_and_discard() {
+    let f = two_stage_fixture();
+    let before = snapshot(&f);
+    let model = Fake(|s: &str| {
+        answer(if s.contains("margin=5") {
+            "width=40;height=30;margin=5;"
+        } else {
+            "width=40;height=30;margin=1;"
+        })
+    });
+    let plan = preview(&f, &model, &Cancel::default()).unwrap();
+    assert_eq!(plan.rounds(), 2);
+    drop(plan);
+    assert_eq!(snapshot(&f), before);
+    let plan = preview(&f, &model, &Cancel::default()).unwrap();
+    f.repo.apply_conflict_preview(plan).result.unwrap();
+    assert!(!f.repo.pull_pending());
+    assert!(
+        fs::read_to_string(f.repo.path().join("base"))
+            .unwrap()
+            .contains("margin=5")
+    );
+}
+#[test]
+fn stale_preview_protects_manual_changes() {
+    let f = two_stage_fixture();
+    let before = snapshot(&f);
+    let plan = preview(&f, &Fake(|_: &str| answer("merged")), &Cancel::default()).unwrap();
+    let p = f.repo.path();
+    fs::write(p.join("base"), "manual").unwrap();
+    assert!(f.repo.apply_conflict_preview(plan).result.is_err());
+    assert_eq!(git(p, &["ls-files", "-s"]), before.1);
+    assert_eq!(fs::read_to_string(p.join("base")).unwrap(), "manual");
+}
+
+#[test]
+fn commit_exploration_obeys_all_three_scopes_and_exclusions() {
+    use ai_core::{
+        RepoAccess::*,
+        rules::{Action, CommitRules, Rule},
+    };
+    let f = fixture();
+    let p = f.repo.path();
+    fs::write(p.join("caller.cs"), "ProbeName index-version\n").unwrap();
+    fs::write(p.join("private.cs"), "ProbeName blocked-rule\n").unwrap();
+    fs::write(p.join("hidden.cs"), "ProbeName internal-note\n").unwrap();
+    fs::write(
+        p.join("credentials.txt"),
+        "ProbeName token=private-fixture\n",
+    )
+    .unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-m", "caller introduced"]);
+    fs::write(p.join("caller.cs"), "ProbeName disk-version\n").unwrap();
+    fs::write(p.join("scratch.cs"), "ProbeName untracked-version\n").unwrap();
+    fs::write(p.join(".git/info/exclude"), "ignored.cs\n").unwrap();
+    fs::write(p.join("ignored.cs"), "ProbeName ignored-version\n").unwrap();
+    fs::write(p.join("base"), "staged-evidence\n").unwrap();
+    git(p, &["add", "base"]);
+    let c = Cancel::default();
+    let status = f.repo.status(&c).unwrap();
+    for (access, full, key) in [
+        (Git, false, "ProbeName"),
+        (Workspace, false, "ProbeName"),
+        (All, true, "ProbeName"),
+        (Git, true, "history:caller.cs"),
+        (Git, false, "branch:main:caller.cs"),
+        (Git, true, "branches"),
+    ] {
+        let mut rules = CommitRules {
+            full_analysis: full,
+            ..Default::default()
+        };
+        for (pattern, content) in [
+            ("private.cs", false),
+            ("internal-note", true),
+            ("token=", true),
+        ] {
+            rules.rules.push(Rule {
+                pattern: pattern.into(),
+                content,
+                enabled: true,
+                action: Action::Exclude,
+            });
+        }
+        let prepared = f.repo.prepare_message(&status, false, &rules, &c).unwrap();
+        let mut job = ai::Analysis::new(prepared).unwrap();
+        let calls = Mutex::new(0);
+        let model = Fake(|s: &str| {
+            let mut n = calls.lock().unwrap();
+            *n += 1;
+            assert!(s.contains("staged-evidence"));
+            assert!(
+                !s.contains("internal-note")
+                    && !s.contains("blocked-rule")
+                    && !s.contains("private-fixture")
+            );
+            if *n == 1 {
+                return serde_json::json!({"repository":key}).to_string();
+            }
+            if key.starts_with("history:") {
+                assert!(s.contains("caller introduced"));
+            } else if key == "branches" {
+                assert!(s.contains("main"));
+            } else if key.starts_with("branch:") {
+                assert!(s.contains("index-version"));
+                assert!(!s.contains("disk-version"));
+            } else {
+                assert_eq!(s.contains("index-version"), access == Git, "{s}");
+                assert_eq!(s.contains("disk-version"), access != Git, "{s}");
+                assert_eq!(s.contains("untracked-version"), access != Git, "{s}");
+                assert_eq!(s.contains("ignored-version"), access == All, "{s}");
+            }
+            subject()
+        });
+        let out = f
+            .repo
+            .analyze_message(&mut job, access, &model, &c, &mut |_| {})
+            .unwrap();
+        assert_eq!(out.requests, 2);
+        assert_eq!(out.report.len(), 1);
+        assert_eq!(out.report[0].path, "base");
+    }
+}
+
+#[test]
+fn feedback_and_extra_edits_are_previewed_without_staging_manual_work() {
+    let f = fixture();
+    let p = f.repo.path();
+    git(p, &["switch", "-c", "topic"]);
+    change(p, "fn PartnerOpen() { remote(); }\n");
+    git(p, &["switch", "main"]);
+    change(p, "fn PartnerOpen() { local(); }\n");
+    let merged = Command::new("git")
+        .current_dir(p)
+        .args(["merge", "topic"])
+        .output()
+        .unwrap();
+    assert!(!merged.status.success());
+    fs::write(p.join("ui.txt"), "manual\nPartnerOpen();\n").unwrap();
+    let c = Cancel::default();
+    let feedback = Mutex::new(vec![]);
+    let model = caller_fix();
+    let before = git(p, &["ls-files", "-s"]);
+    let plan = f
+        .repo
+        .preview_conflicts(
+            &f.repo.status(&c).unwrap(),
+            None,
+            PreviewOptions {
+                access: ai_core::RepoAccess::Workspace,
+                model: &model,
+                checks: &Default::default(),
+                cancel: &c,
+                observer: &|event| {
+                    if let repo_session::ConflictActivity::File(ai::FileProgress::Feedback(s)) =
+                        event
+                    {
+                        feedback.lock().unwrap().push(s)
+                    }
+                },
+            },
+        )
+        .unwrap();
+    assert_eq!(feedback.into_inner().unwrap(), ["Checking UI"]);
+    assert_eq!(plan.files().count(), 2);
+    assert_eq!(git(p, &["ls-files", "-s"]), before);
+    assert!(plan.diff(0, 1).unwrap().contains("+PartnerOpen(id);"));
+    assert!(
+        fs::read_to_string(p.join("ui.txt"))
+            .unwrap()
+            .contains("PartnerOpen();")
+    );
+    f.repo.apply_conflict_preview(plan).result.unwrap();
+    assert_eq!(
+        fs::read_to_string(p.join("ui.txt")).unwrap(),
+        "manual\nPartnerOpen(id);\n"
+    );
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "base");
+}
+
+#[test]
+fn manual_rebase_advances_only_after_confirmation() {
+    let f = fixture();
+    let p = f.repo.path();
+    git(p, &["switch", "-c", "topic"]);
+    change(p, "incoming\n");
+    git(p, &["switch", "main"]);
+    change(p, "first\n");
+    change(p, "second\n");
+    let result = Command::new("git")
+        .current_dir(p)
+        .args(["rebase", "topic"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let index = git(p, &["ls-files", "-s"]);
+    let model = Fake(|s: &str| {
+        answer(if s.contains("second") {
+            "merged-two"
+        } else {
+            "merged-one"
+        })
+    });
+    let plan = preview(&f, &model, &Cancel::default()).unwrap();
+    assert_eq!(plan.rounds(), 2);
+    assert_eq!(head, git(p, &["rev-parse", "HEAD"]));
+    assert_eq!(index, git(p, &["ls-files", "-s"]));
+    f.repo.apply_conflict_preview(plan).result.unwrap();
+    assert_eq!(git(p, &["show", "HEAD:base"]), "merged-two");
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+}
+#[test]
+fn failed_later_round_does_not_advance_source_or_change_message() {
+    let f = rebase();
+    let p = f.repo.path();
+    let original = snapshot(&f);
+    let msg = fs::read(p.join(".git/rebase-merge/message")).unwrap();
+    let calls = Mutex::new(0);
+    let model = Fake(|_: &str| {
+        let mut n = calls.lock().unwrap();
+        *n += 1;
+        if *n == 1 {
+            answer("trial")
+        } else {
+            serde_json::json!({"answers":[{"id":1,"text":null,"reason":"requires input"}]})
+                .to_string()
+        }
+    });
+    assert!(preview(&f, &model, &Cancel::default()).is_err());
+    assert_eq!(*calls.lock().unwrap(), 2);
+    assert_eq!(snapshot(&f), original);
+    assert_eq!(msg, fs::read(p.join(".git/rebase-merge/message")).unwrap());
+}
+fn caller_fix() -> impl ModelProvider {
+    let calls = Mutex::new(0);
+    Fake(move |s: &str| {
+        let mut n = calls.lock().unwrap();
+        *n += 1;
+        match *n {
+            1 => serde_json::json!({"search":"PartnerOpen","progress":"Checking UI"}),
+            2 => {
+                let v: serde_json::Value = serde_json::from_str(s).unwrap();
+                let r = &v["related"]["results"][0];
+                assert_eq!(r["path"], "ui.txt");
+                assert_eq!(r["editable"], true);
+                serde_json::json!({
+                    "answers": [{
+                        "id": 1, "text": "fn PartnerOpen(id) { local(); remote(); }",
+                        "reason": "Combined both"
+                    }],
+                    "edits": [{
+                        "source": 1, "file": r["file"], "symbol": "PartnerOpen",
+                        "old": "PartnerOpen();", "new": "PartnerOpen(id);"
+                    }]
+                })
+            }
+            3 => serde_json::json!({"ok":true,"reason":"Checks passed"}),
+            _ => panic!(),
+        }
+        .to_string()
+    })
+}
+
+#[test]
+fn rebase_carries_the_related_fix_with_an_auto_merged_caller() {
+    let f = fixture();
+    let p = f.repo.path();
+    git(p, &["switch", "-c", "topic"]);
+    change(p, "fn PartnerOpen() { remote(); }\n");
+    git(p, &["switch", "main"]);
+    fs::write(p.join("ui.txt"), "PartnerOpen();\n").unwrap();
+    git(p, &["add", "ui.txt"]);
+    change(p, "fn PartnerOpen() { local(); }\n");
+    let result = Command::new("git")
+        .current_dir(p)
+        .args(["rebase", "topic"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let plan = preview(&f, &caller_fix(), &Cancel::default()).unwrap();
+    assert_eq!(plan.files().count(), 2);
+    assert_eq!(git(p, &["show", ":ui.txt"]), "PartnerOpen();");
+    assert!(plan.diff(0, 1).unwrap().contains("+PartnerOpen(id);"));
+    f.repo.apply_conflict_preview(plan).result.unwrap();
+    assert_eq!(git(p, &["show", "HEAD:ui.txt"]), "PartnerOpen(id);");
+    assert!(git(p, &["status", "--porcelain"]).is_empty());
+}

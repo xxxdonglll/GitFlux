@@ -159,6 +159,7 @@ impl Desktop {
     }
     pub(crate) fn cancel_settings_preview(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.form.as_ref().is_some_and(|f| f.id == "settings") {
+            self.options.rules.close_preview();
             self.preview_language(self.prefs.language, w, cx);
             self.cancel_theme_preview(cx);
         }
@@ -216,9 +217,6 @@ impl Desktop {
             for (field, text) in form.fields.iter().zip(placeholders()) {
                 field.update(cx, |state, cx| state.set_placeholder(text, w, cx));
             }
-        }
-        if let Some(pickers) = &mut self.options.selectors {
-            pickers.refresh_efforts(&pickers.current.clone(), w, cx);
         }
         self.probe_tools(cx);
         if timings::enabled() {

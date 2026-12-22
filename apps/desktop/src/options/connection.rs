@@ -25,7 +25,7 @@ pub(super) struct Selectors {
     model: Entity<Picker>,
     effort: Entity<Picker>,
     triggers: [FocusHandle; 3],
-    pub(super) current: String,
+    current: String,
     draft: native::AiPreferences,
     account: Entity<Picker>,
     accounts: Vec<ai_chatgpt::Account>,
@@ -34,25 +34,12 @@ pub(super) struct Selectors {
     access: Option<Access>,
 }
 
-// Localize the native ID without turning one provider level into another.
+// Display the exact ID that the selected model exposes, in every UI language.
 fn effort_choices(model: &ModelInfo) -> Vec<Choice> {
     model
         .efforts
         .iter()
-        .map(|&id| {
-            let title = match id {
-                "none" => i18n::ui().close,
-                "minimal" => i18n::ui().minimal,
-                "low" => i18n::ui().low,
-                "medium" => i18n::ui().medium,
-                "high" => i18n::ui().high,
-                "xhigh" => i18n::ui().extra_high,
-                "max" => i18n::ui().maximum,
-                "default" => i18n::ui().model_default,
-                other => other,
-            };
-            Choice(id.into(), title.into())
-        })
+        .map(|&id| Choice(id.into(), id.into()))
         .collect()
 }
 
@@ -155,7 +142,7 @@ impl Selectors {
         }
     }
 
-    pub(super) fn refresh_efforts(&mut self, id: &str, w: &mut Window, cx: &mut Context<Desktop>) {
+    fn refresh_efforts(&mut self, id: &str, w: &mut Window, cx: &mut Context<Desktop>) {
         let Some(info) = self
             .access
             .as_ref()
@@ -487,26 +474,42 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelInfo, Profile, effort_choices};
+    use super::{ModelInfo, Profile, SelectItem, effort_choices};
     #[test]
-    fn labels_keep_native_ids_including_a_real_medium_level() {
+    fn reasoning_choices_keep_the_exact_provider_labels_and_order() {
         let deepseek = Profile::models();
         for model in &deepseek {
             let items = effort_choices(model);
             assert_eq!(
                 items.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(),
-                ["关闭", "低", "高", "最高"]
+                ["none", "low", "high", "max"]
             );
             assert_eq!(items[2].0, "high");
         }
         let other = ModelInfo {
             id: "example".into(),
             name: "Example".into(),
-            efforts: vec!["low", "medium", "high"],
+            efforts: vec!["low", "medium", "high", "xhigh", "max"],
             default_effort: "medium",
         };
-        let items = effort_choices(&other);
-        assert_eq!((items[1].0.as_str(), items[1].1.as_str()), ("medium", "中"));
+        for levels in [
+            other.efforts.clone(),
+            vec![ai_chatgpt::DEFAULT, "minimal", "high"],
+            vec!["xhigh", "high", "none"],
+        ] {
+            let model = ModelInfo {
+                id: "chatgpt".into(),
+                name: "ChatGPT".into(),
+                default_effort: levels[0],
+                efforts: levels,
+            };
+            let items = effort_choices(&model);
+            assert_eq!(items.len(), model.efforts.len());
+            for (item, &id) in items.iter().zip(&model.efforts) {
+                assert_eq!(item.value(), id);
+                assert_eq!(item.title().as_str(), id);
+            }
+        }
         assert_eq!(
             other.selected_effort("deepseek-flash", Some("high")),
             Some("medium")

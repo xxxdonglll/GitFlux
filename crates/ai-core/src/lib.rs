@@ -1,5 +1,15 @@
 //! Only the adapter can request a credential. A model never receives Git handles.
 pub mod limits;
+pub mod rules;
+
+/// Maximum scope of extra evidence for all local repositories.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RepoAccess {
+    #[default]
+    Git,
+    Workspace,
+    All,
+}
 use anyhow::{Result, ensure};
 use zeroize::Zeroizing;
 
@@ -93,4 +103,47 @@ pub trait ModelProvider: Send + Sync {
         96 * 1024
     }
     fn generate(&self, req: Request<'_>, stop: &Stop<'_>) -> Result<Response>;
+    /// Signal the start of a streamed response, without exposing incomplete
+    /// JSON, unverified edits or private reasoning to the application.
+    fn generate_observed(
+        &self,
+        req: Request<'_>,
+        stop: &Stop<'_>,
+        _receiving: &dyn Fn(),
+    ) -> Result<Response> {
+        self.generate(req, stop)
+    }
+}
+
+/// Only generation callers opt into retries. Never include response bodies.
+#[derive(Debug)]
+pub struct TemporaryFailure {
+    pub delay: std::time::Duration,
+    message: String,
+}
+impl std::fmt::Display for TemporaryFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for TemporaryFailure {}
+impl TemporaryFailure {
+    pub fn error(message: impl ToString, seconds: Option<u64>) -> anyhow::Error {
+        Self {
+            message: message.to_string(),
+            delay: std::time::Duration::from_secs(seconds.unwrap_or(2)),
+        }
+        .into()
+    }
+    pub fn retry_after(value: &str) -> Option<u64> {
+        let value = value.trim();
+        if let Ok(n) = value.parse() {
+            return Some(n);
+        }
+        let when = httpdate::parse_http_date(value).ok()?;
+        let wait = when
+            .duration_since(std::time::SystemTime::now())
+            .unwrap_or_default();
+        Some(wait.as_secs() + u64::from(wait.subsec_nanos() != 0))
+    }
 }

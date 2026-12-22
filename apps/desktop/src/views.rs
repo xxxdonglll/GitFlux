@@ -147,28 +147,195 @@ impl Desktop {
         }
         popup
     }
-    fn home_view(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn has_local_repositories(&self) -> bool {
+        !self.prefs.recent.is_empty() || !self.prefs.bookmarks.is_empty()
+    }
+
+    fn welcome(&self, short: bool, cx: &mut Context<Self>) -> Div {
+        let t = i18n::ui();
+        let p = palette();
+        let mut actions = row().w_full().items_stretch().gap(px(12.));
+        for (id, title, desc) in [
+            (
+                "open",
+                t.add_existing_repository,
+                t.choose_a_local_working_folder,
+            ),
+            (
+                "clone",
+                t.clone_repository,
+                t.get_a_local_copy_from_a_remote,
+            ),
+            (
+                "create",
+                t.create_repository,
+                t.initialize_git_in_an_empty_folder,
+            ),
+        ] {
+            let cmd = self.commands.get(id).unwrap();
+            let primary = id == "open";
+            let card = col()
+                .id(id)
+                .flex_1()
+                .p(px(if short { 10. } else { 16. }))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgb(if primary { p.link } else { p.border }))
+                .bg(rgb(if primary { p.tint } else { p.panel }))
+                .child(
+                    row()
+                        .child(icon(cmd.icon, 21., p.link))
+                        .child(flex())
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(p.muted))
+                                .child(cmd.shortcut.to_uppercase().replace('-', "+")),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(if short { 4. } else { 12. }))
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .when(!short, |d| {
+                    d.child(
+                        div()
+                            .mt(px(4.))
+                            .text_size(px(12.))
+                            .text_color(rgb(p.muted))
+                            .child(desc),
+                    )
+                });
+            actions = actions.child(self.command_link(id, card, cx));
+        }
+
+        col()
+            .gap(px(if short { 12. } else { 30. }))
+            .flex_shrink_0()
+            .child(
+                row()
+                    .gap(px(16.))
+                    .child(img(Arc::clone(&APP_ICON)).size(px(48.)))
+                    .child(
+                        col()
+                            .gap(px(2.))
+                            .child(
+                                row()
+                                    .gap(px(12.))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_size(px(28.))
+                                            .child("GitFlux"),
+                                    )
+                                    .child(
+                                        div()
+                                            .rounded(px(5.))
+                                            .px(px(7.))
+                                            .py(px(2.))
+                                            .bg(rgb(p.tint))
+                                            .text_color(rgb(p.link))
+                                            .text_size(px(12.))
+                                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .text_color(rgb(p.muted))
+                                    .child(t.home_tagline),
+                            ),
+                    ),
+            )
+            .child(actions)
+    }
+
+    fn home_features(compact: bool, short: bool) -> Div {
+        let t = i18n::ui();
+        let p = palette();
+        let features = [
+            ("sparkles", t.home_ai, t.home_ai_hint),
+            ("git-merge", t.home_conflict, t.home_conflict_hint),
+            ("zap", t.home_speed, t.home_speed_hint),
+            ("undo-2", t.home_undo, t.home_undo_hint),
+        ];
+        let mut section = col()
+            .mt(px(if short { 12. } else { 28. }))
+            .gap(px(if short { 10. } else { 22. }))
+            .flex_shrink_0()
+            .child(divider());
+        for group in features.chunks(if compact { 4 } else { 2 }) {
+            let mut line = row().items_start().gap(px(if compact { 10. } else { 32. }));
+            for &(glyph, title, hint) in group {
+                let marker = div()
+                    .flex_shrink_0()
+                    .when(!compact, |d| d.rounded(px(8.)).bg(rgb(p.tint)).p(px(9.)))
+                    .child(icon(glyph, if compact { 15. } else { 18. }, p.link));
+                let entry = row()
+                    .items_start()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(if compact { 6. } else { 12. }))
+                    .child(marker)
+                    .child(
+                        col()
+                            .flex_1()
+                            .gap(px(5.))
+                            .child(
+                                div()
+                                    .text_size(px(if compact { 12. } else { 15. }))
+                                    .text_color(rgb(if compact { p.muted } else { p.text }))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .when(!compact, |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(p.muted))
+                                        .child(hint),
+                                )
+                            }),
+                    );
+                line = line.child(entry);
+            }
+            section = section.child(line);
+        }
+        section
+    }
+
+    fn home_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
+        let populated = self.has_local_repositories();
+        let short = w.viewport_size().height < px(610.);
         let mut panel = col()
             .w_full()
             .max_w(px(920.))
             .flex_shrink_0()
-            .pt(px(36.))
-            .px(px(50.))
-            .child(
+            .py(px(if short { 12. } else { 34. }))
+            .px(px(40.));
+        if populated {
+            panel = panel.child(
                 row()
                     .gap(px(12.))
                     .child(icon("folders", 24., palette().link))
                     .text_size(px(23.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(i18n::ui().local_repositories),
-            )
-            .child(div().h(px(12.)))
-            .child(
-                div()
-                    .w(px(280.))
-                    .child(Input::new(&self.repo_filter).cleanable(true)),
-            )
-            .child(div().h(px(16.)));
+                    .child(i18n::ui().local_repositories)
+                    .child(flex())
+                    .child(
+                        div()
+                            .w(px(280.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::NORMAL)
+                            .child(Input::new(&self.repo_filter).cleanable(true)),
+                    ),
+            );
+        } else {
+            panel = panel.child(self.welcome(short, cx));
+        }
         let query = self.repo_query.as_str();
         let mut n = 0usize;
         for (pinned, label, paths) in [
@@ -259,7 +426,7 @@ impl Desktop {
                 n += 1;
             }
         }
-        if n == 0 && !query.is_empty() {
+        if populated && n == 0 && !query.is_empty() {
             panel = panel.child(
                 div()
                     .p(px(18.))
@@ -267,49 +434,7 @@ impl Desktop {
                     .child(i18n::ui().no_matching_repositories),
             );
         }
-        if self.prefs.recent.is_empty() && self.prefs.bookmarks.is_empty() {
-            for (id, title, desc) in [
-                (
-                    "open",
-                    i18n::ui().add_existing_repository,
-                    i18n::ui().choose_a_local_working_folder,
-                ),
-                (
-                    "clone",
-                    i18n::ui().clone_repository,
-                    i18n::ui().get_a_local_copy_from_a_remote,
-                ),
-                (
-                    "create",
-                    i18n::ui().create_repository,
-                    i18n::ui().initialize_git_in_an_empty_folder,
-                ),
-            ] {
-                let cmd = self.commands.get(id).unwrap();
-                panel = panel.child(
-                    self.command_link(
-                        id,
-                        row()
-                            .id(id)
-                            .gap(px(15.))
-                            .h(px(70.))
-                            .px(px(14.))
-                            .border_t_1()
-                            .border_color(rgb(palette().border))
-                            .child(icon(cmd.icon, 22., palette().link))
-                            .child(
-                                col()
-                                    .gap(px(4.))
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                                    .child(div().text_color(rgb(palette().muted)).child(desc)),
-                            )
-                            .child(flex())
-                            .child(icon("chevron-right", 16., palette().muted)),
-                        cx,
-                    ),
-                );
-            }
-        }
+        panel = panel.child(Self::home_features(populated, short));
         flex().w_full().bg(rgb(palette().surface)).child(
             div()
                 .id("home-scroll")
@@ -922,7 +1047,7 @@ impl Render for Desktop {
             self.keys_state.confirm = false;
         }
         let body = if self.page == Page::Home {
-            self.home_view(cx)
+            self.home_view(w, cx)
         } else {
             row()
                 .flex_1()

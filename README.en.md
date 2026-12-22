@@ -8,15 +8,46 @@
 
 [简体中文](README.md)　·　**English**
 
-Stage by line. **ChatGPT or DeepSeek** can draft commit messages, resolve conflicts and document the result.
+Stage individual lines and let **ChatGPT or DeepSeek** draft your commit message. Preview AI conflict resolutions before applying them to your repository.
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.19.3][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.20.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
-![GitFlux shows search.rs in both panes. The diff shows the staged pagination changes, with DeepSeek available to draft a commit message.](docs/showcase/en/files.png)
+| In GitFlux | What you can do |
+| --- | --- |
+| **AI commit messages** | Review a draft based on the proposed changes and see which files the model examined. |
+| **AI conflict resolution** | Preview multiple rounds in isolation. Check every diff or discard the preview and keep the original conflicts. |
+| **Large repositories** | Read history while the working tree is scanned. Refreshing 20,000 loaded entries in a million-commit repository took **377 ms** at the median in [earlier benchmarks](#performance-on-large-repositories). |
+| **Undo local commits** | Step back one unpushed commit at a time. Your changes return to staging and unstaged edits stay intact. |
+
+![The file view shows staged and unstaged edits in search.rs and a diff for the selected changes.](docs/showcase/en/files.png)
+
+## Draft a message from the changes you staged
+
+Two edits share `search.rs`. The pagination change is staged and the debounce change is still in the working tree. Generate a draft for the pagination change. Depending on your access settings, the model can read related code for context.
+
+- **Balanced** is the default for concise drafts. **Full analysis** checks for missed eligible changes before combining the results. It takes more time and uses more tokens.
+- **Progress and coverage** show the current stage, elapsed time, files covered and token usage when available. GitFlux retries a transient failure once. You can resume in the same session if it fails again.
+- **Choose a provider for each task.** Set the AI output language independently of the interface. For supported Excel workbooks, GitFlux compares sheets locally and sends summaries only.
+
+## Review AI conflict resolutions before applying them
+
+One branch sets the page size to 32. The other sets it to 16. The model can check the common base, callers and tests before proposing a resolution. Track the current round, file and latest activity as GitFlux rehearses a multi-step rebase in isolation.
+
+![The conflict view compares pagination changes on main and feature/compact.](docs/showcase/en/conflict.png)
+
+**Your original conflicts stay in place until you approve the result.** Inspect each diff, its rationale and any related edits. Apply all changes together or discard the preview and take over manually. Automatic resolution stops if required content cannot be read in full or validation fails.
+
+> AI is optional. Choose repository access in Settings → AI. Exclusion rules apply only to commit messages and start empty. Diffs and context may contain credentials. Resolving conflicts can send entire files, the base, both sides and uncommitted code to your provider. [Data scope and recovery details (Chinese)](docs/guide.md#生成说明和处理冲突)
+
+## Undo unpushed commits
+
+Forgot a file? Choose **Undo last commit** and confirm the branch and commit ID. Stage the missing file and commit again. GitFlux restores the message, preserves handwritten drafts and keeps a history backup of the original commit.
+
+Undo multiple local commits one at a time. GitFlux checks local remote-tracking references to determine whether a commit was pushed. Fetch first if you have a remote. [Undo and recovery guide (Chinese)](docs/guide.md#撤销与整理本地提交)
 
 ## Performance on large repositories
 
@@ -71,31 +102,11 @@ A diff with 1,000 added lines appeared in **67 ms** in the 10k-file repo. After 
 
 </details>
 
-## A message that matches the commit
-
-Two edits share `search.rs`. The pagination changes are staged. The new debounce interval is still in the working tree. **The AI draft covers only the staged changes.** GitFlux can summarize large diffs in sections and keeps your handwritten draft intact.
-
-- **Choose a provider per task.** GitFlux supports ChatGPT subscriptions and the DeepSeek API. It remembers separate choices for commit messages and conflict resolution.
-- **Write in your team’s language.** Set the interface and AI output languages independently. Review code in Chinese and keep commit messages and resolution notes in English.
-- **Keep your place.** When you stage lines or hunks, the file list and current diff stay visible until the new data is ready.
-
-## Review how each conflict was resolved
-
-One branch sets the page size to 32. The other sets it to 16. GitFlux shows both versions side by side. For text conflicts, AI can check the common base and look up callers, definitions and tests to see how a change affects other code.
-
-![The conflict view compares pagination limits on main and feature/compact. The toolbar offers to resolve the conflict with DeepSeek.](docs/showcase/en/conflict.png)
-
-During a manual merge, rebase, cherry-pick or revert, GitFlux stages resolutions that pass its checks and records what changed in each file. **Review the diff, edit the notes and decide when to continue.** When applying a stash or restoring local edits, GitFlux appends the notes to the current repository’s commit draft.
-
-> AI is optional. Message generation sends the proposed diff to your provider. Conflict resolution may also send complete files, the base and both sides of a conflict, and related code, including uncommitted changes. [Data scope and recovery details (Chinese)](docs/guide.md#生成说明和处理冲突)
-
 ## Trace changes across large repositories
 
 Trace a line to its original commit, inspect a commit on another branch and return to your place. Each repository keeps its own commit draft while you switch projects during a session.
 
 ![GitFlux shows branches, tags and commit history above the selected diff, which raises the search result limit from 80 to 120.](docs/showcase/en/history.png)
-
-**Undo unpushed commits.** Changes return to the staging area, your unstaged edits stay intact, and a backup lets you recover the original commit on a new branch.
 
 **Save Git credentials.** Use the key on the repository toolbar to save credentials for the current repository. If a manual pull, fetch or push needs a sign-in, save your credentials to continue. If the push may already have succeeded, GitFlux checks the remote to avoid sending it twice.
 
@@ -106,13 +117,17 @@ Trace a line to its original commit, inspect a commit on another branch and retu
 - **Optional AI providers.** A common interface lets you choose ChatGPT or DeepSeek separately for commit messages and conflicts. Browsing history, reviewing diffs and staging files stay local.
 
 <details>
-<summary><strong>More screenshots</strong> · AI providers and output language, appearance and diffs, updates</summary>
+<summary><strong>More screenshots</strong> · Welcome, exclusion rules, AI settings, appearance and updates</summary>
 
-![AI settings with ChatGPT subscription and DeepSeek options and a separate output language.](docs/showcase/en/ai.png)
+![GitFlux v0.20.0 welcome screen with actions for opening, cloning and creating repositories.](docs/showcase/en/welcome.png)
+
+![Exclusion rules, analysis modes and local preview.](docs/showcase/en/rules.png)
+
+![AI repository access and provider settings.](docs/showcase/en/ai.png)
 
 ![Appearance and diff settings in English with theme previews and repository overrides.](docs/showcase/en/settings.png)
 
-![GitFlux v0.19.0 update settings with a link to the GitHub project.](docs/showcase/en/software-update.png)
+![GitFlux update settings with a link to the GitHub project.](docs/showcase/en/software-update.png)
 
 </details>
 
@@ -124,7 +139,7 @@ Repository operations require [Git for Windows](https://git-scm.com/download/win
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/GitFlux-0.19.3-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.19.3
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.19.3/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/GitFlux-0.20.0-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.20.0
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.20.0/SHA256SUMS.txt

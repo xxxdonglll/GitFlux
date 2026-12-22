@@ -11,6 +11,9 @@ pub(super) struct Stream {
     tokens: Option<u64>,
 }
 impl Stream {
+    pub fn receiving(&self) -> bool {
+        !self.text.is_empty()
+    }
     pub fn complete(&self) -> bool {
         self.completed
     }
@@ -88,8 +91,14 @@ impl Stream {
         Ok(())
     }
     pub fn finish(self) -> Result<Response> {
+        if !self.completed {
+            return Err(ai_core::TemporaryFailure::error(
+                i18n::ui().chatgpt_network_error,
+                None,
+            ));
+        }
         ensure!(
-            self.completed && !self.text.trim().is_empty(),
+            !self.text.trim().is_empty(),
             i18n::ui().invalid_chatgpt_response
         );
         Ok(Response {

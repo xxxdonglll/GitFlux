@@ -1,3 +1,3 @@
-选择「文件 → 添加本地仓库…」或按 Ctrl+O，即可打开已有的 Git 仓库。欢迎页也可使用。
+AI 生成说明可查看进度和覆盖范围。冲突先隔离预演，确认后应用。请检查 AI 读取权限与排除规则。
 
-Choose File → Add local repository… or press Ctrl+O to open an existing Git repository, even from the welcome screen.
+Track AI commit drafts and preview conflict fixes before applying. Review AI access and exclusions.

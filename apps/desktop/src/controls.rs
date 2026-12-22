@@ -449,6 +449,9 @@ impl Desktop {
         .detach();
     }
     pub(super) fn accept(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.form.as_ref().is_some_and(|f| f.id == "ai-conflict") {
+            return;
+        }
         if self
             .form
             .as_ref()
@@ -655,6 +658,9 @@ impl Desktop {
     }
     pub fn modal(&self, cx: &mut Context<Self>) -> Div {
         let form = self.form.as_ref().unwrap();
+        if form.id == "ai-conflict" {
+            return self.conflict_modal(cx);
+        }
         if form.id == "settings" {
             return self.options_modal(form, cx);
         }
@@ -699,6 +705,9 @@ impl Desktop {
                         })
                     } else {
                         form.prompt.clone()
+                    })
+                    .when(form.id == "ai-candidate", |d| {
+                        d.child(self.candidate_report(cx))
                     }),
             );
         if let Some(FormAction::Continue { editor, .. }) = &form.action {
@@ -907,6 +916,9 @@ impl Desktop {
             return;
         }
         if k.key == "escape" {
+            if self.close_conflict(w, cx) {
+                return;
+            }
             if self.reading
                 && self.context.is_none()
                 && self.form.is_none()

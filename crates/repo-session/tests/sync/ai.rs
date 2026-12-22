@@ -1,8 +1,12 @@
 use super::*;
 #[path = "context.rs"]
 mod context;
+#[path = "coverage.rs"]
+mod coverage;
 #[path = "manual.rs"]
 mod manual;
+#[path = "rehearsal.rs"]
+mod rehearsal;
 use ai_core::{ModelProvider, Request, Response, Stop};
 use std::sync::Mutex;
 struct Fake<F>(F);
@@ -128,7 +132,13 @@ fn live_chatgpt_synthetic_only() -> anyhow::Result<()> {
     let summary = f
         .repo
         .generate_message(&f.repo.status(&c)?, false, &model, &c)?;
-    assert!(!summary.message.is_empty() && summary.omitted.is_empty());
+    assert!(
+        !summary.message.is_empty()
+            && summary
+                .report
+                .iter()
+                .all(|d| d.coverage != ai::Coverage::Skipped)
+    );
     println!("Staged message verified");
     let f = two_stage_fixture();
     solve(&f, &model)?;
@@ -148,7 +158,7 @@ fn live_chatgpt_synthetic_only() -> anyhow::Result<()> {
     Ok(())
 }
 #[test]
-fn only_staged_secrets_excluded_and_stale_answers_discarded() {
+fn default_includes_all_staged_text_and_discards_stale_answers() {
     let f = fixture();
     let p = f.repo.path();
     fs::write(p.join("base"), "STAGED").unwrap();
@@ -166,7 +176,7 @@ fn only_staged_secrets_excluded_and_stale_answers_discarded() {
                 assert!(
                     input.contains("STAGED")
                         && !input.contains("UNSTAGED")
-                        && !input.contains("PRIVATE")
+                        && input.contains("PRIVATE")
                 );
                 fs::write(p.join("base"), "STILL UNSTAGED").unwrap();
                 subject()
@@ -174,7 +184,13 @@ fn only_staged_secrets_excluded_and_stale_answers_discarded() {
             &c,
         )
         .unwrap();
-    assert_eq!(out.omitted.len(), 1);
+    assert_eq!(
+        out.report
+            .iter()
+            .filter(|d| d.coverage == ai::Coverage::Full)
+            .count(),
+        2
+    );
     assert_eq!(out.message, "更新功能\n\n只包含暂存内容");
     assert!(
         f.repo
@@ -380,7 +396,7 @@ fn two_rebase_rounds_and_cancellation() {
     );
     assert_eq!(fs::read(p.join("base")).unwrap(), before);
     let calls = Mutex::new(0);
-    solve(
+    let failed = solve(
         &f,
         &Fake(|s: &str| {
             let mut i = calls.lock().unwrap();
@@ -390,8 +406,19 @@ fn two_rebase_rounds_and_cancellation() {
                 serde_json::json!({"answers":[{"id":1,"text":"part one","reason":"第一轮保留新接口"}]}).to_string()
             } else {
                 assert!(s.contains("second") && s.contains("part one"));
-                serde_json::json!({"answers":[{"id":1,"text":"done","reason":"第二轮合入校验"}]}).to_string()
+                serde_json::json!({"answers":[{"id":1,"text":null,"reason":"待检查"}]}).to_string()
             }
+        }),
+    );
+    assert!(failed.unwrap_err().to_string().contains("base"));
+    assert!(git(p, &["log", "-1", "--format=%B"]).contains("第一轮保留新接口"));
+    assert_eq!(git(p, &["show", "HEAD:base"]), "part one");
+    assert_eq!(f.repo.status(&Cancel::default()).unwrap().conflicts, 1);
+    solve(
+        &f,
+        &Fake(|_: &str| {
+            serde_json::json!({"answers":[{"id":1,"text":"done","reason":"第二轮合入校验"}]})
+                .to_string()
         }),
     )
     .unwrap();

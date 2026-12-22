@@ -52,6 +52,8 @@ enum Reply {
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
+    #[serde(default, skip_serializing)]
+    pub progress: Option<String>,
     pub search: Option<String>,
     pub read: Option<usize>,
     pub version: Option<String>,
@@ -73,6 +75,11 @@ pub struct Usage {
     pub tokens: u64,
     pub bytes: usize,
     pub metered: usize,
+}
+pub enum FileProgress {
+    Reading(String),
+    Solved(String, String),
+    Feedback(String),
 }
 pub struct ResolutionPlan {
     pub resolved: Vec<Option<String>>,
@@ -266,9 +273,12 @@ impl Solver<'_> {
         );
         self.usage.requests += 1;
         self.usage.bytes += data.len();
-        let raw = self
-            .model
-            .generate(Request { instruction, data }, self.stop)?;
+        (self.progress)(i18n::fmt!(ai_waiting_request, self.usage.requests));
+        let raw =
+            self.model
+                .generate_observed(Request { instruction, data }, self.stop, &|| {
+                    (self.progress)(i18n::ui().ai_receiving.into())
+                })?;
         check(self.stop)?;
         if let Some(n) = raw.tokens {
             self.usage.tokens = self.usage.tokens.saturating_add(n);
@@ -280,7 +290,15 @@ impl Solver<'_> {
     pub fn solve(
         &mut self,
         files: &[ConflictText<'_>],
+        lookup: impl FnMut(&Query) -> Result<Vec<Related>>,
+    ) -> Result<ResolutionPlan> {
+        self.solve_observed(files, lookup, |_| {})
+    }
+    pub fn solve_observed(
+        &mut self,
+        files: &[ConflictText<'_>],
         mut lookup: impl FnMut(&Query) -> Result<Vec<Related>>,
+        activity: impl Fn(FileProgress),
     ) -> Result<ResolutionPlan> {
         let mut plan = ResolutionPlan {
             resolved: vec![None; files.len()],
@@ -293,12 +311,11 @@ impl Solver<'_> {
         let mut prepared = Vec::new();
         for (i, f) in files.iter().enumerate() {
             check(self.stop)?;
-            let Some(p) = parts(f) else {
-                plan.notes
-                    .push(i18n::fmt!(unsupported_conflict_content, f.path));
-                continue;
-            };
-            let data = self.context(i + 1, f, &p)?;
+            activity(FileProgress::Reading(f.path.to_owned()));
+            let p = parts(f).with_context(|| i18n::fmt!(unsupported_conflict_content, f.path))?;
+            let data = self
+                .context(i + 1, f, &p)
+                .map_err(|e| anyhow::anyhow!(i18n::fmt!(round_stop, f.path, e)))?;
             prepared.push((i, p, data));
         }
         let many = files.len() >= GROUP_AT;
@@ -323,6 +340,7 @@ impl Solver<'_> {
                 end += 1
             }
             let batch = &mut prepared[start..end];
+            activity(FileProgress::Reading(files[batch[0].0].path.to_owned()));
             (self.progress)(i18n::fmt!(merging, end, total, files[batch[0].0].path));
             let body = batch
                 .iter()
@@ -337,15 +355,33 @@ impl Solver<'_> {
                     serde_json::to_string(&json!({"queries":queries,"results":evidence}))?;
                 let request =
                     format!(r#"{{"sides":{sides},"files":[{body}],"related":{context}}}"#);
-                let q = match self.ask(
-                    i18n::output_language().catalog().ai_output_resolve,
-                    &request,
-                )? {
+                let mut q = match self
+                    .ask(
+                        i18n::output_language().catalog().ai_output_resolve,
+                        &request,
+                    )
+                    .map_err(|e| {
+                        anyhow::anyhow!(i18n::fmt!(
+                            round_stop,
+                            batch
+                                .iter()
+                                .map(|(i, _, _)| files[*i].path)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            e
+                        ))
+                    })? {
                     Reply::Complete(out) => break (out, request),
                     Reply::Lookup(q) => q,
                 };
+                if let Some(s) = q.progress.take() {
+                    let note = validate::detail(&s);
+                    if !note.is_empty() {
+                        activity(FileProgress::Feedback(note))
+                    }
+                }
                 ensure!(
-                    queries.len() < 8
+                    queries.len() < 32
                         && !queries.contains(&q)
                         && q.search.is_some() != q.read.is_some()
                         && q.start <= 1_000_000,
@@ -353,7 +389,7 @@ impl Solver<'_> {
                 );
                 if let Some(s) = &q.search {
                     ensure!(
-                        (2..=120).contains(&s.trim().len())
+                        (2..=200).contains(&s.trim().len())
                             && !s.chars().any(char::is_control)
                             && !sensitive(s)
                             && q.version.is_none(),
@@ -391,10 +427,10 @@ impl Solver<'_> {
             let mut verify = answer.verify;
             let mut require_test = answer.require_test;
             for (i, p, _) in batch.iter_mut() {
-                let ans = by_file
-                    .remove(&(*i + 1))
-                    .context(i18n::ui().invalid_ai_response)?;
                 let file = &files[*i];
+                let ans = by_file.remove(&(*i + 1)).with_context(|| {
+                    i18n::fmt!(round_stop, file.path, i18n::ui().invalid_ai_response)
+                })?;
                 verify |= validate::risky(p, &ans);
                 require_test |= validate::conversion(p, &ans);
                 for edit in answer.edits.iter().filter(|e| e.source == *i + 1) {
@@ -409,10 +445,22 @@ impl Solver<'_> {
                     );
                 }
                 let explanation = explain(p, &ans);
-                plan.resolved[*i] = replace(file, std::mem::take(p), ans, &mut plan.notes)?;
-                if plan.resolved[*i].is_some() {
-                    plan.explanations[*i] = explanation;
+                plan.resolved[*i] = replace(file, std::mem::take(p), ans, &mut plan.notes)
+                    .map_err(|e| anyhow::anyhow!(i18n::fmt!(round_stop, file.path, e)))?;
+                if plan.resolved[*i].is_none() {
+                    // Discard all proposals, including related edits. Do not
+                    // spend another request on a round that cannot be applied.
+                    if files.len() == 1 && answer.edits.is_empty() {
+                        return Ok(plan);
+                    }
+                    anyhow::bail!(i18n::fmt!(
+                        round_stop,
+                        file.path,
+                        i18n::ui().ai_conflict_incomplete
+                    ))
                 }
+                activity(FileProgress::Solved(file.path.into(), explanation.clone()));
+                plan.explanations[*i] = explanation;
             }
             ensure!(by_file.is_empty(), i18n::ui().invalid_ai_response);
             for e in &answer.edits {
@@ -487,6 +535,9 @@ pub fn resolve(
     file: &ConflictText<'_>,
     stop: &Stop<'_>,
 ) -> Result<Option<String>> {
+    if parts(file).is_none() {
+        return Ok(None);
+    }
     let mut solver = Solver {
         model,
         stop,

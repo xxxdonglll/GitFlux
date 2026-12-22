@@ -55,7 +55,9 @@ pub fn run<T>(stop: &Stop<'_>, work: impl Future<Output = Result<T>>) -> Result<
 }
 pub fn network(e: reqwest::Error) -> anyhow::Error {
     if e.is_timeout() {
-        anyhow::anyhow!(i18n::ui().chatgpt_timed_out_retry_later)
+        ai_core::TemporaryFailure::error(i18n::ui().chatgpt_timed_out_retry_later, None)
+    } else if e.is_connect() || e.is_body() || e.is_request() || e.is_decode() {
+        ai_core::TemporaryFailure::error(i18n::ui().chatgpt_network_error, None)
     } else {
         anyhow::anyhow!(i18n::ui().chatgpt_network_error)
     }
@@ -75,7 +77,15 @@ pub async fn send(builder: RequestBuilder) -> Result<reqwest::Response> {
     let res = builder.send().await.map_err(network)?;
     let status = res.status().as_u16();
     if status != 200 {
-        return Err(failure(status, &read(res).await.unwrap_or_default()));
+        let delay = res
+            .headers()
+            .get("retry-after")
+            .and_then(|v| ai_core::TemporaryFailure::retry_after(v.to_str().ok()?));
+        return Err(failure_with_delay(
+            status,
+            &read(res).await.unwrap_or_default(),
+            delay,
+        ));
     }
     Ok(res)
 }

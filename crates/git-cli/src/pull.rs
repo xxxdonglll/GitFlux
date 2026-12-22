@@ -54,15 +54,47 @@ impl Git {
         };
         self.write(&["-c", "merge.conflictStyle=diff3", "rebase", step], None)
     }
-    pub fn staged_patch(&self, head: Option<&str>, amend: bool, c: &Cancel) -> Result<Vec<u8>> {
+    /// Read an exact, local Git blob without checkout filters or a lazy fetch.
+    pub fn local_blob(&self, id: &str, cap: usize, c: &Cancel) -> Result<Vec<u8>> {
+        ensure!(
+            matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()),
+            i18n::ui().invalid_object_list
+        );
+        self.run_with_env(
+            &["cat-file", "blob", id],
+            None,
+            Some(c),
+            cap,
+            &[("GIT_NO_LAZY_FETCH", "1")],
+        )
+    }
+
+    pub fn staged_patch<T: Send + 'static>(
+        &self,
+        head: Option<&str>,
+        amend: bool,
+        c: &Cancel,
+        consume: impl FnOnce(std::io::BufReader<std::process::ChildStdout>) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<T> {
         let mut args = vec![
             "diff",
             "--cached",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--patch",
+            "--output-indicator-new=+",
+            "--output-indicator-old=-",
+            "--output-indicator-context= ",
             "--ita-invisible-in-index",
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
             "--find-renames",
+            "--submodule=short",
+            "--ignore-submodules=none",
             "--unified=3",
             "--src-prefix=a/",
             "--dst-prefix=b/",
@@ -87,7 +119,15 @@ impl Git {
             args.push(h)
         }
         args.push("--");
-        self.query(&args, c, crate::limits::PULL_PATHS)
+        // A staged snapshot is streamed, not a bounded preview. Respect Git's
+        // text/binary detection and attributes without the 8 MiB preview override.
+        let mut command = self.command(true, "diff");
+        command.env("GIT_NO_LAZY_FETCH", "1");
+        Self::run_reader(command, &args, None, Some(c), move |stdout| {
+            let value = consume(std::io::BufReader::with_capacity(64 * 1024, stdout))?;
+            Ok((Vec::new(), value))
+        })
+        .map(|(_, value)| value)
     }
     pub fn tracked_snapshot(&self) -> Result<Option<String>> {
         let id = self.text(&["stash", "create", "GitFlux pull"])?;

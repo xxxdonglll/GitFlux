@@ -65,7 +65,9 @@ pub(super) fn apply(
     ensure!(!writes.is_empty(), i18n::ui().no_safe_result_to_write);
     let staging = writes
         .iter()
-        .filter(|w| w.conflict || !round.pull.as_ref().is_some_and(Pull::restoring))
+        .filter(|w| {
+            w.conflict || (!w.worktree_only && !round.pull.as_ref().is_some_and(Pull::restoring))
+        })
         .map(|w| Change::from_path(w.name.clone(), 'M', Side::Worktree))
         .collect::<Vec<_>>();
     ensure!(!staging.is_empty(), i18n::ui().related_conflict_unresolved);
