@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.22.1 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/SHA256SUMS.txt) · [ChatGPT 和 DeepSeek 实测](../plans/ai-conflict-agent/live-022.md)
+
+1. 检查同一文件出现多个冲突时，预览和提交说明逐点记录双方改动、最终处理和理由。核对多轮变基中的同名文件与各轮提交相符。
+2. 检查缺少说明、重复路径和空泛结论时，相关文件保留冲突。确认其他已解决项可单独应用，手动接手后可恢复到应用前及拉取前。
+3. 核对主分支通过检查的提交与 v0.22.1 标签一致。演练安装版和便携版升级、回滚与卸载。核验五项附件、下载地址、摘要和公开更新通道签名。
+
 ## 0.22.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/SHA256SUMS.txt) · [拉取恢复验证](../architecture/pull-recovery-validation.md) · [本机 Agent 验证范围](../plans/ai-conflict-agent/native-workspace.md)

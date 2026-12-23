@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "ai"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "ai-core",
  "anyhow",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "ai-chatgpt"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "ai",
  "ai-core",
@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "ai-core"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "httpdate",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "ai-deepseek"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "ai",
  "ai-core",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "conflict-agent"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "ai-core",
  "anyhow",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "conflict-sandbox"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "tempfile",
@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "extension-api"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "i18n",
 ]
@@ -2092,7 +2092,7 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "git-cli"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "git-model",
@@ -2110,21 +2110,21 @@ dependencies = [
 
 [[package]]
 name = "git-history"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "git-model",
 ]
 
 [[package]]
 name = "git-model"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "i18n",
 ]
 
 [[package]]
 name = "git-read"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "git-cli",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "gitflux"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "ai",
  "ai-chatgpt",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "gitflux-bench"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "git-cli",
@@ -2192,7 +2192,7 @@ dependencies = [
 
 [[package]]
 name = "gitflux-bootstrap"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -3583,7 +3583,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "history"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "git-history",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5686,7 +5686,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "ai-core",
  "anyhow",
@@ -6220,7 +6220,7 @@ dependencies = [
 
 [[package]]
 name = "refs"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "git-model",
@@ -6258,7 +6258,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remotes"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "git-model",
@@ -6273,7 +6273,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repo-session"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "ai",
  "ai-chatgpt",
@@ -6299,7 +6299,7 @@ dependencies = [
 
 [[package]]
 name = "repositories"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "i18n",
@@ -6830,7 +6830,7 @@ dependencies = [
 
 [[package]]
 name = "settings"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "i18n",
@@ -7046,7 +7046,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stats"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "i18n",
@@ -7694,7 +7694,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "gpui-kit",
 ]
@@ -7782,7 +7782,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "update-core"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "i18n",
@@ -7796,7 +7796,7 @@ dependencies = [
 
 [[package]]
 name = "update-windows"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "i18n",
@@ -7813,7 +7813,7 @@ dependencies = [
 
 [[package]]
 name = "updates"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "i18n",
@@ -8969,7 +8969,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workflows"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "git-model",
@@ -8978,7 +8978,7 @@ dependencies = [
 
 [[package]]
 name = "workspace"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "extension-api",
  "git-model",

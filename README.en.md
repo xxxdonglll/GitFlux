@@ -12,7 +12,7 @@ Stage individual lines and let **ChatGPT or DeepSeek** draft your commit message
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.22.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.22.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -43,7 +43,9 @@ One branch sets the page size to 32. The other sets it to 16. The model can chec
 
 ![The conflict view compares pagination changes on main and feature/compact.](docs/showcase/en/conflict.png)
 
-**Your original conflicts stay in place until you approve the result.** Local Codex or DSH agents can use project tools to inspect Excel and other binary files. These tools run with the agent's own permissions and can send complete worksheets to the model. The built-in fallback handles text only. Review the changes, apply the results you approve and finish any unresolved files manually.
+**Review each conflict before applying changes.** The preview shows what each side changed, the result and the reason for it. GitFlux adds these notes to the corresponding commit, even across multiple rebase steps. If required details are missing, the file stays unresolved. You can apply the other resolved files and finish the rest manually.
+
+Local Codex or DSH agents can use project tools to inspect Excel and other binary files. These tools run with the agent's own permissions and can send complete worksheets to the model. The built-in fallback handles text only.
 
 > AI is optional. Choose repository access in Settings → AI. Exclusion rules apply only to commit messages and start empty. Diffs and context may contain credentials. Resolving conflicts can send entire files, the base, both sides and uncommitted code to your provider. [Data scope and recovery details (Chinese)](docs/guide.md#生成说明和处理冲突)
 
@@ -143,7 +145,7 @@ Repository operations require [Git for Windows](https://git-scm.com/download/win
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/GitFlux-0.22.1-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/GitFlux-0.22.1-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.1
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/SHA256SUMS.txt

@@ -12,7 +12,7 @@
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.22.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.22.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -43,7 +43,9 @@ Windows x64 · [v0.22.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 ![GitFlux 对照 main 和 feature/compact 的分页改动。](docs/showcase/conflict.png)
 
-**确认后由 GitFlux 写回。** 本机 Agent 可以使用自己的工具处理 Excel 和其他非文本文件。点击「应用已解决项」可保留其余冲突，之后手动接手。多轮变基只应用从起点连续核对通过的轮次。GitFlux 会将处理记录追加到对应的提交说明。请注意，本机工具有可能访问预演副本外的文件，放弃预演无法撤销这些外部操作。
+**逐点核对，再确认写回。** 每个冲突点分别列出双方改了什么、最终怎么处理和原因。GitFlux 会将这些记录追加到对应轮次的提交说明。缺少必要说明的文件会保留冲突。点击「应用已解决项」可先应用其他结果，剩余冲突手动接手。多轮变基只应用从起点连续核对通过的轮次。
+
+本机 Agent 可以使用自己的工具处理 Excel 和其他非文本文件。这些工具可能访问预演副本外的文件，放弃预演无法撤销这些外部操作。
 
 > AI 功能可选。仓库读取权限在「设置 → AI」中调整。「设置 → 排除规则」只影响提交说明，默认列表为空。未排除的凭据可能随差异或背景发送。处理冲突时可能发送完整文件、三方版本、未提交代码和脚本解析出的整张表格。[查看数据范围与恢复机制](docs/guide.md#生成说明和处理冲突)
 
@@ -143,7 +145,7 @@ Windows x64 · [v0.22.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/GitFlux-0.22.1-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/GitFlux-0.22.1-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.1
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/SHA256SUMS.txt
