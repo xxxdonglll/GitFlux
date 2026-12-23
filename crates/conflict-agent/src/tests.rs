@@ -538,6 +538,13 @@ fn clean_profile_detection_never_starts_an_untrusted_program() -> Result<()> {
     const CHILD: &str = "GITFLUX_DISCOVERY_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let tmp = tempfile::tempdir()?;
+        // Windows PowerShell expands 8.3 names when creating the test junctions.
+        // Use the same long drive path for the synthetic profile on CI.
+        let full = tmp.path().canonicalize()?;
+        let home = full
+            .to_str()
+            .context("test profile path")?
+            .trim_start_matches(r"\\?\");
         let exe = std::env::current_exe()?;
         let result = std::process::Command::new(exe)
             .args([
@@ -545,11 +552,11 @@ fn clean_profile_detection_never_starts_an_untrusted_program() -> Result<()> {
                 "tests::clean_profile_detection_never_starts_an_untrusted_program",
             ])
             .env(CHILD, "isolated")
-            .env("USERPROFILE", tmp.path())
-            .env("ProgramFiles", tmp.path())
-            .env("PATH", std::env::join_paths([tmp.path(), tmp.path()])?)
-            .env("APPDATA", tmp.path())
-            .env("LOCALAPPDATA", tmp.path())
+            .env("USERPROFILE", home)
+            .env("ProgramFiles", home)
+            .env("PATH", std::env::join_paths([home, home])?)
+            .env("APPDATA", home)
+            .env("LOCALAPPDATA", home)
             .env("DEEPSEEK_API_KEY", "synthetic-key-only")
             .output()?;
         ensure!(
@@ -560,7 +567,12 @@ fn clean_profile_detection_never_starts_an_untrusted_program() -> Result<()> {
         return Ok(());
     }
     let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
-    ensure!(base.parent() == Some(std::env::temp_dir().as_path()));
+    ensure!(
+        base.parent()
+            .context("test profile parent")?
+            .canonicalize()?
+            == std::env::temp_dir().canonicalize()?
+    );
     let mut ai = AiPreferences::default();
     for kind in [Kind::Codex, Kind::Dsh] {
         ensure!(kind.detect(&ai, None)?.is_none());
