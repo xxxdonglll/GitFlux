@@ -1026,6 +1026,7 @@ dependencies = [
  "ai-core",
  "anyhow",
  "conflict-sandbox",
+ "git-model",
  "i18n",
  "platform",
  "repo-session",

@@ -55,6 +55,7 @@
   "agent_stopping": "正在停止本次 Agent 任务…",
   "agent_preparing": "正在准备 Git 预演副本",
   "agent_markers": "仍有冲突标记，需手动解决。",
+  "agent_missing_decisions": "Agent 未逐点说明双方改动、处理结果和理由。请手动核对并处理此文件。",
   "agent_no_note": "Agent 未提供该文件的单独说明，请核对差异。",
   "agent_deleted": "删除",
   "agent_added": "新增",

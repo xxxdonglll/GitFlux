@@ -26,6 +26,14 @@ fn decision(result: &str) -> serde_json::Value {
         "resolution":result,"reason":"先校验可避免分页计数错误"
     })
 }
+fn native_report(name: &str, results: &[&str]) -> String {
+    let files = results
+        .iter()
+        .enumerate()
+        .map(|(i, result)| serde_json::json!({"round":i+1,"path":name,"points":[decision(result)]}))
+        .collect::<Vec<_>>();
+    serde_json::json!({"files":files}).to_string()
+}
 fn answer(s: &str) -> String {
     serde_json::json!({"answers":[{"id":1,"text":s,"decision":decision("先校验再分页")}]})
         .to_string()

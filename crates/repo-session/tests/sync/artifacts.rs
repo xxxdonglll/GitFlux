@@ -193,6 +193,85 @@ fn all_skipped_never_applies() {
 }
 
 #[test]
+fn native_agent_keeps_insufficiently_documented_conflicts_unmerged() {
+    let two = ["base", "right", "left"].map(|s| {
+        format!("{s} width\none\ntwo\nthree\nfour\nfive\nsix\nseven\n{s} limit\n").into_bytes()
+    });
+    let f = conflicting(&[
+        ("ok", two.clone()),
+        ("missing", two),
+        ("generic", text()),
+        ("duplicate", text()),
+        ("same", text()),
+    ]);
+    let p = f.repo.path();
+    let pending = || {
+        git(
+            p,
+            &[
+                "ls-files",
+                "-u",
+                "--",
+                "missing",
+                "generic",
+                "duplicate",
+                "same",
+            ],
+        )
+    };
+    let before = pending();
+    let temp = tempfile::tempdir().unwrap();
+    let c = Cancel::default();
+    let first = decision("保留宽度 1280 和高度 900");
+    let second = decision("将最小值设为 15");
+    let plan = f
+        .repo
+        .preview_native(
+            &f.repo.status(&c).unwrap(),
+            None,
+            repo_session::NativePreviewOptions {
+                workspace: &temp.path().join("agent"),
+                cancel: &c,
+                observer: &|_| {},
+                access: Default::default(),
+                checks: &Default::default(),
+                resume: false,
+            },
+            |dir| {
+                for path in ["ok", "missing", "generic", "duplicate", "same"] {
+                    fs::write(dir.join(path), "joined\n")?;
+                    git(dir, &["add", path]);
+                }
+                let report = json!({"files":[
+                    {"round":2,"path":"same","points":[first]},
+                    {"round":1,"path":"dir/same","points":[first]},
+                    {"round":1,"path":"duplicate","points":[first]},
+                    {"round":1,"path":"duplicate","points":[second]},
+                    {"round":1,"path":"generic","points":[decision("合并双方改动")]},
+                    {"round":1,"path":"missing","points":[first]},
+                    {"round":1,"path":"ok","points":[first,second]}
+                ]});
+                Ok(format!("Checking ok\nGITFLUX_REPORT\n{report}"))
+            },
+        )
+        .unwrap();
+    assert_eq!(plan.skipped().len(), 4);
+    let files = plan.files().collect::<Vec<_>>();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].2, "ok");
+    assert!(files[0].4.starts_with("#1 ") && files[0].4.contains("\n#2 "));
+    let report = f.repo.apply_conflict_preview(plan);
+    report.result.unwrap();
+    assert_eq!(report.draft.len(), 2);
+    assert_eq!(pending(), before);
+    assert_eq!(git(p, &["show", ":ok"]), "joined");
+    let message = fs::read_to_string(p.join(".git/MERGE_MSG")).unwrap();
+    for line in report.draft {
+        assert!(line.starts_with("- ok") && message.contains(&line));
+    }
+}
+
+#[test]
 fn native_agent_mixed_sheet_binary_partial_add_and_delete() {
     let make = workbook;
     let f = conflicting(&[
@@ -225,7 +304,14 @@ fn native_agent_mixed_sheet_binary_partial_add_and_delete() {
         fs::create_dir(dir.join("derived"))?;
         fs::write(dir.join("derived/new.txt"),"11,21,3\n")?;
         git(dir,&["add","--","game.xlsx","keep.txt","export.bytes","derived/new.txt","obsolete.txt"]);
-        Ok("game.xlsx A1 from left, B1 from right, C1 keep larger limit 3\nexport.bytes encoded sheet values\nkeep.txt joined both\nobsolete.txt removed unused copy\nderived/new.txt updated list\nunknown.bytes no schema".into())
+        Ok(json!({"files":[
+            {"round":1,"path":"game.xlsx","points":[decision("A1 from left"),decision("B1 from right"),decision("C1 keep larger limit 3")]},
+            {"round":1,"path":"export.bytes","points":[decision("encoded sheet values")]},
+            {"round":1,"path":"keep.txt","points":[decision("joined both")]},
+            {"round":1,"path":"obsolete.txt","points":[decision("removed unused copy")]},
+            {"round":1,"path":"derived/new.txt","note":"updated list"},
+            {"round":1,"path":"unknown.bytes","note":"no schema"}
+        ]}).to_string())
     }).unwrap();
     assert_eq!(git(p, &["ls-files", "-s"]), before);
     assert_eq!(plan.skipped().len(), 1);
@@ -274,7 +360,7 @@ fn native_agent_resume_preserves_progress_and_stops_on_user_edits() {
         .repo
         .preview_native(&status, None, opts(true), |dir| {
             assert_eq!(git(dir, &["show", ":choose.txt"]), "both");
-            Ok("choose.txt preserve both".into())
+            Ok(native_report("choose.txt", &["preserve both"]))
         })
         .unwrap();
     fs::write(p.join("choose.txt"), "my edit\n").unwrap();

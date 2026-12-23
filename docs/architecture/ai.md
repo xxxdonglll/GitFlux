@@ -430,6 +430,7 @@ Windows x64 离线工作区回归通过 204 项，真实订阅测试跳过 1 项
 - 网络设置按工具单独保存。默认沿用系统设置，用户选择直连后仅给联网的模型进程设置相应服务域名的 `NO_PROXY`。DSH 关闭会话日志上传和遥测，避免系统信息采集尝试启动额外进程。两种模型通道都不向项目验证进程传递登录信息。
 - [本机启动](../../crates/conflict-agent/src/native.rs)从实际安装目录启动，并清理指向其他仓库的 Git 环境变量。每次调用使用独立的 Windows Job，在任务退出时结束所辖进程。GitFlux 在开始前提示可能访问副本外的数据。Agent 的权限取决于其自身配置。独立项目检查保留原有 AppContainer。
 - [预演与核对](../../crates/repo-session/src/assistant/rehearsal/native.rs)从起点准备两份独立 Git 状态。复用原有对象库作为 alternates，分别维护文件、索引、引用和操作现场。Agent 在其中一份处理冲突。另一份使用实际暂存项、提交顺序、作者、标题及逐轮文件树核对可应用范围。只允许连续验证通过的轮次。核对失败时展示原因，已有前缀可供确认。GitFlux 不复制 Agent 的配置、引用和索引回原仓库。
+- [逐点说明](../../crates/repo-session/src/assistant/rehearsal/native/report.rs)按发生冲突的轮次和完整相对路径匹配 [Agent 报告](../../crates/conflict-agent/src/workspace-prompt.txt)。每个解决点复用内置文本流程的四项校验。进度、未解决原因和关联修改不计入冲突点。缺少说明、路径重复、套话或可识别的冲突块未覆盖时，保留该文件的冲突。表格与二进制内容仍需项目验证。
 - [写回](../../crates/repo-session/src/assistant/transaction.rs)对新增、修改及删除分别检查原始状态，按文件备份，再通过 Git 暂存明确路径。发生外部变化时停止。原仓库的 Git 继续操作只在用户确认后执行。
 - [恢复](../../crates/conflict-agent/src/recovery.rs)用 DPAPI 保存程序、凭据来源摘要、范围、基线、重连状态、最终报告和写回起止。副本是本机目录中的普通文件，位于 GitFlux 的 ConflictAgents/previews 下，放弃或成功写回后清理。恢复前重新核对控制文件和原仓库。未发送任务且连接断开时最多重连一次，已发送的任务由用户选择接续。写回中断禁止自动重放。失败的清理只能重试清理。
-- [本机 Agent 验收](../plans/ai-conflict-agent/native-workspace.md)区分模拟协议、真实 Git 操作、实机握手及未测的账号调用。备用文本流程独立保留。
+- [本机 Agent 离线验收](../plans/ai-conflict-agent/native-workspace.md)记录模拟协议、真实 Git 操作和实机握手。[真实账号回归](../plans/ai-conflict-agent/live-022.md)记录双账号的合并、部分应用、变基与恢复结果。备用文本流程独立保留。

@@ -55,6 +55,7 @@
   "agent_stopping": "Stopping this Agent task…",
   "agent_preparing": "Preparing the Git rehearsal copy",
   "agent_markers": "Conflict markers remain. Resolve manually.",
+  "agent_missing_decisions": "The Agent did not explain both changes, the result and the reason for each conflict. Review this file manually.",
   "agent_no_note": "The Agent gave no separate explanation for this file. Review the diff.",
   "agent_deleted": "Deleted",
   "agent_added": "Added",

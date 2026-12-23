@@ -2,6 +2,7 @@
 //! Recreate intervening Git operations on a second copy, never by moving
 //! refs or copying an agent-owned index back into the user's repository.
 use super::*;
+mod report;
 use std::collections::BTreeMap;
 
 pub struct NativePreviewOptions<'a> {
@@ -107,22 +108,6 @@ fn commits(repo: &Repository, from: &str, to: &str) -> Result<Vec<String>> {
     ])?;
     Ok(list.lines().map(str::to_owned).collect())
 }
-fn explanation(report: &str, name: &str, occurrence: usize) -> String {
-    let short = name.rsplit('/').next().unwrap_or(name);
-    let note = |path: &str| {
-        report
-            .lines()
-            .filter(|line| line.contains(path))
-            .nth(occurrence)
-    };
-    note(name)
-        .or_else(|| note(short))
-        .unwrap_or(i18n::ui().agent_no_note)
-        .trim()
-        .chars()
-        .take(800)
-        .collect()
-}
 fn changed_paths(
     verify: &Repository,
     work: &Repository,
@@ -163,9 +148,9 @@ fn edit(
     commit: Option<&str>,
     name: &str,
     conflict: bool,
-    note: String,
+    record: Option<&report::File>,
     c: &Cancel,
-) -> Result<WriteFile> {
+) -> Result<Option<WriteFile>> {
     let old = bytes(verify.path(), name)?;
     let new = if let Some(hash) = commit {
         let info = verify.git.query(
@@ -222,6 +207,16 @@ fn edit(
     let old = old.unwrap_or_default();
     let new = new.unwrap_or_default();
     let mut preview = None;
+    let note = if conflict {
+        let Some(decisions) = record.and_then(|f| f.decisions(&old)) else {
+            return Ok(None);
+        };
+        decisions
+    } else {
+        record
+            .and_then(report::File::note)
+            .unwrap_or_else(|| i18n::ui().agent_no_note.into())
+    };
     let reason = match edit {
         EditKind::Create => format!("{} · {note}", i18n::ui().agent_added),
         EditKind::Delete => format!("{} · {note}", i18n::ui().agent_deleted),
@@ -240,7 +235,7 @@ fn edit(
             ring::digest::digest(&SHA256, &new)
         ));
     }
-    Ok(WriteFile {
+    Ok(Some(WriteFile {
         edit,
         name: name.to_owned(),
         conflict,
@@ -249,7 +244,7 @@ fn edit(
         preview,
         worktree_only: false,
         explanation: reason,
-    })
+    }))
 }
 impl Repository {
     /// A local Agent can read every file in its rehearsal. Bind visible
@@ -358,17 +353,7 @@ impl Repository {
             initial.phase().0,
         ));
         baseline.verify(&self.native_stamp(access, c)?)?;
-        let report = run(workspace)?
-            .lines()
-            .map(|line| {
-                if ai::sensitive(line) {
-                    i18n::ui().agent_private_feedback
-                } else {
-                    line
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let report = report::Notes::parse(&run(workspace)?);
         ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
         observer(ConflictActivity::Status(i18n::ui().agent_review.into()));
         ensure!(
@@ -390,7 +375,6 @@ impl Repository {
         let mut rounds = vec![];
         let mut pos = 0;
         let mut history = vec![];
-        let mut occurrences = BTreeMap::new();
         loop {
             ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
             let round = verify.capture_round(&session, c, Some(access), true)?;
@@ -435,16 +419,21 @@ impl Repository {
                 paths.extend(conflict_paths.iter().cloned());
                 for name in paths {
                     let conflict = conflict_paths.contains(&name);
-                    let count = occurrences.entry(name.clone()).or_insert(0usize);
-                    let note = explanation(&report, &name, *count);
-                    *count += 1;
+                    let record = report.get(rounds.len() + 1, &name);
                     if commit.is_none() && pending.iter().any(|u| u.path == name) {
                         if conflict {
-                            skipped.push((name.clone(), note));
+                            let note = record
+                                .and_then(report::File::note)
+                                .unwrap_or_else(|| i18n::ui().agent_handover.into());
+                            skipped.push((name, note));
                         }
                         continue;
                     }
-                    let mut item = edit(&verify, &work, commit, &name, conflict, note, c)?;
+                    let Some(mut item) = edit(&verify, &work, commit, &name, conflict, record, c)?
+                    else {
+                        skipped.push((name, i18n::ui().agent_missing_decisions.into()));
+                        continue;
+                    };
                     if !conflict && item.old == item.new && item.edit == EditKind::Modify {
                         continue;
                     }
@@ -590,7 +579,7 @@ impl Repository {
             access,
             operation: stamp,
             native: Some(baseline),
-            summary: format!("{}\n\n{}", history.join("\n"), report.trim()),
+            summary: history.join("\n"),
             rounds,
         };
         preview.validate(self, c)?;

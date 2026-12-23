@@ -546,7 +546,10 @@ fn native_agent_advances_independent_rebase_then_confirms_only_verified_rounds()
                     if alter {
                         git(dir, &["commit", "--amend", "-m", "different operation"]);
                     }
-                    Ok("base first round\nbase second round\nbase third round".into())
+                    Ok(native_report(
+                        "base",
+                        &["first round", "second round", "third round"],
+                    ))
                 },
             )
             .unwrap();
@@ -646,7 +649,10 @@ fn native_agent_scope_rehearses_only_visible_layers_and_detects_changed_dependen
                     assert_eq!(root.join("secret.tmp").exists(), access == All);
                     fs::write(root.join("base"), "both\n")?;
                     git(root, &["add", "base"]);
-                    Ok("base combined both edits".into())
+                    Ok(native_report(
+                        "base",
+                        &["replace local and remote placeholders with both"],
+                    ))
                 },
             )
             .unwrap();
@@ -688,7 +694,7 @@ fn native_agent_restores_unstaged_layer_without_duplicate_commit() {
             |dir| {
                 fs::write(dir.join("base"), "combined\n")?;
                 git(dir, &["add", "base"]);
-                Ok("base restored both edits".into())
+                Ok(native_report("base", &["restored both edits"]))
             },
         )
         .unwrap();

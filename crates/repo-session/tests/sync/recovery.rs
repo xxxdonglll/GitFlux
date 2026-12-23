@@ -328,7 +328,10 @@ fn separate_confirmations_keep_both_rebase_positions() {
                         .output()?;
                     assert!(!cont.status.success());
                 }
-                Ok("base first round\nbase second round\nbase third round".into())
+                Ok(native_report(
+                    "base",
+                    &["first round", "second round", "third round"],
+                ))
             },
         )
         .unwrap();

@@ -247,6 +247,7 @@ fn detailed_notes() -> Result<()> {
 fn pointer(n: u8) -> String {
     format!("version https://git-lfs.github.com/spec/v1\noid sha256:{n:064x}\nsize 200\n")
 }
+mod native_pull;
 mod resilience;
 
 fn rebase(assets: usize) -> Result<Fixture> {
