@@ -12,7 +12,7 @@
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.21.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.22.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -20,6 +20,8 @@ Windows x64 · [v0.21.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 | --- | --- |
 | **AI 自动生成提交说明** | 从暂存改动起草说明，查看哪些文件已分析，核对后再提交。 |
 | **AI 自动解决冲突** | 本机 Agent 在 Git 副本里预演，逐文件审阅差异，确认后可只应用已解决的部分。 |
+| **拉取冲突恢复** | 在[历史备份](docs/guide.md#恢复拉取前或应用-ai-结果前的状态)里查看差异，回到拉取前或某次应用 AI 结果前。 |
+| **子模块管理** | 在[侧栏](docs/guide.md#子模块)查看状态，打开、初始化或更新子模块。 |
 | **快速浏览大仓库** | 扫描工作区时就能查看历史。百万提交仓库刷新已加载的 2 万条记录，中位耗时 **377 ms**。[历史实测](#大仓库性能) |
 | **快速撤销提交** | 逐条撤销未推送的提交，代码回到暂存区，未暂存的修改保持原样。 |
 
@@ -141,7 +143,7 @@ Windows x64 · [v0.21.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.21.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.0
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/SHA256SUMS.txt

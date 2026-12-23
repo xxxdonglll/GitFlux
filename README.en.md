@@ -12,14 +12,16 @@ Stage individual lines and let **ChatGPT or DeepSeek** draft your commit message
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.21.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.22.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
 | In GitFlux | What you can do |
 | --- | --- |
 | **AI commit messages** | Review a draft based on the proposed changes and see which files the model examined. |
-| **AI conflict resolution** | Preview multiple rounds in isolation. Check every diff or discard the preview and keep the original conflicts. |
+| **AI conflict resolution** | Review changes in a separate Git copy. Apply resolved items and finish the remaining conflicts manually. |
+| **Pull conflict recovery** | Compare changes and restore the state before a pull or before applying a particular AI result. |
+| **Submodules** | Check status, open, initialize and update submodules from the sidebar. |
 | **Large repositories** | Read history while the working tree is scanned. Refreshing 20,000 loaded entries in a million-commit repository took **377 ms** at the median in [earlier benchmarks](#performance-on-large-repositories). |
 | **Undo local commits** | Step back one unpushed commit at a time. Your changes return to staging and unstaged edits stay intact. |
 
@@ -141,7 +143,7 @@ Repository operations require [Git for Windows](https://git-scm.com/download/win
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/GitFlux-0.21.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.21.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/GitFlux-0.22.0-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.0
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/SHA256SUMS.txt

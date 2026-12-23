@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.22.0 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.0/SHA256SUMS.txt) · [拉取恢复验证](../architecture/pull-recovery-validation.md) · [本机 Agent 验证范围](../plans/ai-conflict-agent/native-workspace.md)
+
+1. 检查拉取备份的进度和取消，按分支查看拉取前及应用 AI 结果前的恢复点。核对已推送或无法核实推送状态时的只读保护，以及恢复前的工作备份。
+2. 检查本机 Agent 发现、登录来源、交互和部分应用。用 Windows 短路径和常规临时目录复测用户目录联接。核对子模块操作与普通历史备份清理范围。
+3. 确认主分支检查通过后将同一提交标为 v0.22.0。演练安装版和便携版升级、回滚与卸载。复核五项附件、下载地址、摘要和公开更新通道签名。
+
 ## 0.21.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.21.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.21.0/SHA256SUMS.txt) · [冲突 Agent 实测](../plans/ai-conflict-agent/implementation.md#逐点提交说明复测)
