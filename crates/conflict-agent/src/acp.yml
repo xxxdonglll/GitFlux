@@ -24,6 +24,8 @@
     retryPolicy:
       mode: normal
       maxRetries: 0
+- id: llm-pi-ai
+  disabled: true
 - id: tool-plugin-manager
   disabled: true
 - id: tool-bash

@@ -281,6 +281,11 @@ pub enum Action {
         name: String,
         expected: String,
     },
+    /// Only the history backup IDs shown when the user confirmed, never a wildcard.
+    DeleteBackups {
+        repository: PathBuf,
+        expected: Vec<String>,
+    },
     SetUpstream {
         branch: String,
         remote_ref: String,

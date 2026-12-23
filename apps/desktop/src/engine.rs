@@ -106,12 +106,14 @@ impl Desktop {
         self.stop_key_test();
         self.ai = Default::default();
         self.undo.cancel();
+        self.recovery = Default::default();
         self.schedule = None;
         self.author_line = None;
         self.history_labels = Default::default();
         self.branch_trees = Default::default();
         self.external = None;
         self.workflow = None;
+        self.modules = Default::default();
         self.identity = None;
         if let Some(t) = self.sync.task.take() {
             t.cancel()
@@ -291,6 +293,7 @@ impl Desktop {
                 };
                 s.history_view = s.prefs.views.get(&root).copied().unwrap_or_default();
                 s.repo = Some(repo);
+                s.check_recovery_on_open(cx);
                 s.apply_display(cx);
                 s.schedule_auto(cx);
                 s.branch_filter = if s.history_view.current {
@@ -429,6 +432,12 @@ impl Desktop {
                 if s.updating_index {
                     s.busy = false;
                     s.updating_index = false;
+                }
+                // Folder-only notifications coalesce into a full status read
+                // after the quiet period. Avoid scanning the entire index twice.
+                // Even a failed status read must allow module errors and retry.
+                if !matches!(&r, Ok((_, true, ..))) {
+                    s.refresh_submodules(cx);
                 }
                 match r {
                     Ok((result, partial, pull, message, rows)) => {

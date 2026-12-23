@@ -10,6 +10,8 @@ use std::{
 use tempfile::TempDir;
 #[path = "sync/ai.rs"]
 mod ai_pull;
+#[path = "sync/pull_progress.rs"]
+mod pull_progress;
 fn git(root: &Path, args: &[&str]) -> String {
     let result = Command::new("git")
         .current_dir(root)

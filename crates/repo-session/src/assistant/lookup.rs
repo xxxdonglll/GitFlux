@@ -475,52 +475,6 @@ impl<'a> Library<'a> {
         }
         Ok(())
     }
-    /// Match the catalog before reading a byte. Never accept a model-supplied OS path.
-    pub(super) fn snapshot(&mut self, name: &str) -> Result<(Vec<u8>, bool)> {
-        self.catalog()?;
-        let id = self.paths.get(name).context(i18n::ui().file_unavailable)?;
-        ensure!(self.permits(name, ""), i18n::ui().file_unavailable);
-        let disk = self.access != RepoAccess::Git;
-        let data = if disk {
-            let repo = if id.is_empty() {
-                self.source
-            } else {
-                self.repo
-            };
-            let path = safe_path(repo.path(), name)?;
-            let mut parent = path.parent();
-            while let Some(p) = parent.filter(|p| *p != repo.path()) {
-                ensure!(!p.join(".git").try_exists()?, i18n::ui().file_unavailable);
-                parent = p.parent()
-            }
-            let meta = path.symlink_metadata()?;
-            ensure!(
-                meta.is_file() && meta.len() <= limits::FILE_BYTES as u64,
-                i18n::ui().file_unavailable
-            );
-            fs::read(path)?
-        } else {
-            self.repo.git.local_blob(id, limits::FILE_BYTES, self.c)?
-        };
-        if let Ok(text) = std::str::from_utf8(&data)
-            && !text.contains('\0')
-        {
-            ensure!(self.permits(name, text), i18n::ui().file_unavailable)
-        }
-        Ok((data, disk))
-    }
-    pub(super) fn names(&mut self, pattern: &str, start: usize) -> Result<Vec<String>> {
-        self.catalog()?;
-        let key = pattern.to_lowercase();
-        Ok(self
-            .paths
-            .keys()
-            .filter(|p| p.to_lowercase().contains(&key))
-            .skip(start)
-            .take(100)
-            .cloned()
-            .collect())
-    }
     pub fn dependencies(&self) -> Vec<(String, Vec<u8>)> {
         self.cache
             .values()
@@ -569,6 +523,7 @@ impl<'a> Library<'a> {
                 next = next.replace('\n', "\r\n");
             }
             writes.push(WriteFile {
+                edit: EditKind::Modify,
                 name: doc.name.clone(),
                 old: doc.raw.as_bytes().to_vec(),
                 new: next.into_bytes(),

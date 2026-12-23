@@ -165,7 +165,7 @@ DeepSeek 适配器固定连接 `https://api.deepseek.com`。通过 `GET /models`
 | --- | --- | --- | --- |
 | 生成说明 | 经筛选的暂存差异、变更类型与必要路径、授权背景 | 查询、标题、正文要点 | 仓库和暂存快照、草稿版本、输入法状态 |
 | 文本冲突 | 本轮冲突块编号、共同基线、双方片段和必要上下文 | 查询、各编号对应的替换文本、关联修复，或明确无法解决 | 编号完整且唯一、无越界内容、无残留冲突、操作和文件快照仍匹配 |
-| 非文本冲突 | 可用版本的元数据、授权背景、隔离脚本输出 | 查询、分析和验证脚本、逐项处理说明，或转交手动处理 | 重新读取候选结果，额外检查工作簿，确认操作和文件快照仍匹配 |
+| 非文本冲突 | 本机 Agent 的预演副本及其权限允许读取的材料 | 项目工具、脚本和逐项说明 | 检查暂存结果、文件摘要和仓库快照。业务含义须另行复核 |
 
 ### 什么时候停止
 
@@ -396,7 +396,7 @@ Windows x64 离线工作区回归通过 204 项，真实订阅测试跳过 1 项
 
 ## 12. 全局仓库读取权限与隔离预演
 
-[设置](../../apps/desktop/src/options/panel.rs)通过全局 `Preferences.ai_access` 保存权限。旧设置缺少该字段时采用 `RepoAccess::Git`。切换权限会使已有提交分析任务失效。服务商接收应用准备的文本，包括按需读取的脚本输出。非文本文件的脚本由应用在隔离环境中执行。
+[设置](../../apps/desktop/src/options/panel.rs)通过全局 `Preferences.ai_access` 保存权限。旧设置缺少该字段时采用 `RepoAccess::Git`。切换权限会使已有提交分析任务失效。内置方案仅发送文本。本机 Agent 可按自身权限运行项目工具或脚本，服务商可能收到输出中的完整表格。
 
 [查阅模块](../../crates/repo-session/src/assistant/lookup.rs)支持符号和路径搜索、当前操作双方版本、文件历史及本地分支的文件版本。默认读取索引，工作区档包含未暂存和未跟踪文本，全部文件档再加入被忽略的文件。两种用途均检查路径边界和文件类型。提交说明使用本次分析的用户规则，冲突处理使用独立凭据保护。历史与分支材料只读。
 
@@ -410,24 +410,26 @@ Windows x64 离线工作区回归通过 204 项，真实订阅测试跳过 1 项
 
 ## 13. 非文本冲突与部分应用
 
-[候选管理](../../crates/repo-session/src/assistant/planning.rs)按原始字节保留冲突快照，先合并能识别冲突块的文本，再尝试工作簿和其他文件。工作簿排在其他二进制文件之前，方便后续生成物查阅已验证的源表。单项失败保留在接手清单，同一文件中的所有冲突都解决后才允许写回。用户确认前不改变原仓库。仍有未解决项时不推进到下一轮。用户确认后，应用结果并按冲突点记录，保留无关暂存内容。
+[本机 Agent](../../crates/repo-session/src/assistant/rehearsal/native.rs)使用预演副本中的索引和文件字节处理冲突。它可以按自身权限查找生成规则和调用本机工具。二进制预览展示文件大小变化、说明和结果摘要。提交前应使用项目工具核实公式、格式和导出结果。
 
-[冲突说明](../../features/ai/src/conflict/decision.rs)要求每个已解决点分别提供左侧变化、右侧变化、实际处理和判断依据。文本按原始冲突块编号排序，工作簿和其他二进制文件按位置或记录标识区分。表格布局稳定时，独立检查器还核对双方都改过且结果不同的单元格是否都有对应说明。说明缺项、包含敏感数据或仅写常见的选边套话时禁止使用该候选。文本批次允许一次补正，仍需通过全部内容和关联修改检查。每个点保存为一条完整的列表项，重新生成提交说明时沿用已应用的记录。
+[内置备用方案](../../crates/repo-session/src/assistant/planning.rs)仅处理带冲突标记的可合并文本。二进制文件、LFS 指针和不支持的冲突保留在待处理清单，不交给模型执行脚本。其他独立文本仍可继续分析。所有文件均跳过时无法应用。
 
-[非文本文件工具](../../crates/repo-session/src/assistant/artifacts.rs)按仓库权限列举、检索、读取和附加快照。模型通过 JSON 请求运行 Python 并另行验证候选。脚本操作内存中的字节，不能请求任意宿主命令或指定写回路径。每次使用新的无网络授权 Windows AppContainer 和受限 Job，禁止子进程，限时 45 秒、内存 512 MiB。取消或超时会关闭 Job。若无法创建隔离环境，保留该文件并提示用户。模型可读取脚本输出，注意私有数据。
-
-桌面预演单个版本上限为 32 MiB，单轮输入总上限为 256 MiB。每个非文本文件最多 32 次模型动作，共用会话预算。工作簿另外由独立脚本重读，核对工作表、共有数据、公式、样式及嵌入内容。检查无法证明业务选择正确，需人工核对预览。Git LFS 指针、缺少必要输入、无法复现的专用生成器或整体验证失败均可能需要人工接手。
+用户确认前不改动原仓库。确认应用部分结果时只写入验证通过的文件，保留未解决文件的原始索引阶段及无关暂存内容。仍有冲突时不继续下一轮。后续提交说明沿用已经应用的解决记录。见[混合冲突回归测试](../../crates/repo-session/tests/sync/artifacts.rs)。
 
 ## 14. 本地冲突 Agent
 
 [桌面冲突窗口](../../apps/desktop/src/assistant/conflict.rs)按用途选择服务。提交说明继续使用原有的服务绑定。冲突任务优先调用 [conflict-agent](../../crates/conflict-agent/src/lib.rs)。只有用户确认切换后才能进入同一服务商的内置适配器。
 
-- [传输](../../crates/conflict-agent/src/protocol.rs)为每个结构化请求打开新会话。Codex 接收 App Server stdio 消息，DSH 使用 ACP v1。只采集当前会话的最终答案和可用的用量通知，不在活动栏写入推理、工具参数或原始错误。未报告用量时保留未知状态。取消先通知对应会话，然后关闭本任务的 Job。
-- [凭据选择](../../crates/conflict-agent/src/auth.rs)先检查独立 Codex 登录或显式的 DSH 环境密钥。仅固定 SHA-256 的版本可复用当前 Windows 用户默认目录中的本机登录。Codex 通过 [App Server 临时授权](https://developers.openai.com/codex/app-server/)接收当前访问令牌和账号标识，不复制刷新令牌。DSH 从[本地凭据文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/credentials.md)中只选取 DeepSeek 官方签发的账号和设备记录，写入受限的临时目录。发送内容前通过 ACP 选定并复核账号模型，如果 DSH 暂时只列出官方 API 模型，先关闭空会话并刷新一次。仍缺账号模型时阻止发送。首次启动与断线重连均核对实际加载的凭据和预演时的账号标识。
-- [安装程序](../../crates/conflict-agent/src/install.rs)优先复用已核验的本机版本。仅通过 HTTPS 下载，读取空闲上限 30 秒，整个下载上限 600 秒。校验通过后才发布文件。
+- [传输](../../crates/conflict-agent/src/protocol.rs)使用 Codex App Server stdio 或 DSH ACP v1。工作会话传递目标和预演路径，保留原生工具与审批配置。试运行只发送固定测试请求。工作会话等待用户或运行工具时无固定 300 秒期限。启动与协议握手仍有超时。
+- [交互](../../crates/conflict-agent/src/protocol/interaction.rs)按当前会话和轮次核对请求，在原 RPC 上返回同一请求编号。桌面线程仅持有一次性答复通道。原始审批参数仅随当前问题展示，活动区接收公开消息及工具状态。
+- [本地发现](../../crates/conflict-agent/src/discovery.rs)优先采用手动指定的程序。自动查找时，在可信候选中优先匹配上次通过试运行的指纹。按路径组件检查本地固定盘和仓库边界，只解析目标位于已知安装目录的联接。Codex 可以通过固定指纹或本机缓存验证的 [OpenAI 签名](../../crates/conflict-agent/src/publisher.rs)核验来源。签名与版本均不代表模型已通过测试。
+- [DSH 运行组件](../../crates/conflict-agent/src/node.rs)支持独立程序、npm 包和 [DeepSeek Harness 的桌面入口](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/cli/dsh.cmd)。启动脚本仅用于定位，不会执行。npm 使用 Node.js 和包内入口，桌面版使用 Electron 和打包的 CLI。核验指纹时同时覆盖程序、文件相对路径和运行依赖。每次启动前重新核验实际安装。无法确认来源的新版本需要用户明确授权，旧的手动信任记录不自动获得本机登录权限。
+- [凭据选择](../../crates/conflict-agent/src/auth.rs)默认复用本机登录。检测时只查文件元数据和环境变量存在性。尊重 `CODEX_HOME`、`DSH_HOME`。启动前核对授权身份。Codex 通过 `account/read` 确认登录类型。DSH 通过 ACP 复核账号模型，遇到只有 API 模型的目录时关闭空会话并刷新一次。仅在用户明确选择后使用独立 Codex 授权或 DSH 环境密钥。
+- [旧安装识别](../../crates/conflict-agent/src/legacy.rs)只保留原有目录和已知程序指纹，用于识别此前安装的文件。Agent 的安装和更新由用户自行管理。
+- [试运行](../../crates/conflict-agent/src/trial.rs)在空工作目录内发送固定消息，依次核对登录、启动、握手、模型回复和最终程序状态。面板显示阶段、耗时和结果。错误详情只使用本地定义的协议方法、已知类别、结束状态和数字错误码。
 - 网络设置按工具单独保存。默认沿用系统设置，用户选择直连后仅给联网的模型进程设置相应服务域名的 `NO_PROXY`。DSH 关闭会话日志上传和遥测，避免系统信息采集尝试启动额外进程。两种模型通道都不向项目验证进程传递登录信息。
-- [Windows 隔离](../../crates/conflict-sandbox/src/job.rs)给模型进程一个全新的目录、受限句柄、独立的不可见桌面及单进程 Job。工具在空目录中工作，按既有结构化接口向 GitFlux 申请材料。只有模型进程具备互联网客户端能力。项目验证与内置 Python 使用其他无网络授权的 AppContainer。DSH 的[配置覆盖](../../crates/conflict-agent/src/acp.yml)禁用原生文件、命令和 Web 工具。会话存储使用指向任务目录的临时设备别名，避免为 DSH 开放卷根。
-- [临时目录](../../crates/conflict-agent/src/windows.rs)和持久配置分开定位。Windows 的已知文件夹可能展开启动器传入的 `USERPROFILE`。进程配置与令牌对应的用户目录不同时，使用后者的 `AppData/Local` 创建一次性运行目录。安装、独立登录和预演记录仍依照指定的 `LOCALAPPDATA`，本机 Agent 登录仍从当前配置选择。
-- [恢复](../../crates/conflict-agent/src/recovery.rs)使用当前 Windows 用户的 DPAPI 加密记录。按 HEAD、索引、Git 操作和冲突原文分别记录摘要，按类别提示恢复失败原因。早期版本只存一份汇总摘要，遇到这种记录时需放弃旧预演。程序指纹、账号标识、读取档位、语言、检查器路径、操作记录、索引及冲突文件组成恢复基线。每次响应绑定本次完整请求的摘要，只能按顺序重用。断线与无法解析的回复共用一次自动恢复机会，重试前重新核对仓库。回复仍经过现有冲突验证。应用阶段记录各轮的开始和完成，无法判断时交给用户核对。清理失败时保留原任务锁供用户重试，已标记放弃的记录不能再用于预演。
-- [产物校验](../../crates/repo-session/src/assistant/artifacts.rs)核对 Excel 工作表、固定布局下的单方改动、公式和样式。其他二进制格式加测同长度损坏样本，并核对项目检查器重新生成的字节。无法验证的候选保留为手动处理。
-- [正式发布前的验收缺口](../plans/ai-conflict-agent/implementation.md)按工具区分离线验证、模拟和真实账号测试。
+- [本机启动](../../crates/conflict-agent/src/native.rs)从实际安装目录启动，并清理指向其他仓库的 Git 环境变量。每次调用使用独立的 Windows Job，在任务退出时结束所辖进程。GitFlux 在开始前提示可能访问副本外的数据。Agent 的权限取决于其自身配置。独立项目检查保留原有 AppContainer。
+- [预演与核对](../../crates/repo-session/src/assistant/rehearsal/native.rs)从起点准备两份独立 Git 状态。复用原有对象库作为 alternates，分别维护文件、索引、引用和操作现场。Agent 在其中一份处理冲突。另一份使用实际暂存项、提交顺序、作者、标题及逐轮文件树核对可应用范围。只允许连续验证通过的轮次。核对失败时展示原因，已有前缀可供确认。GitFlux 不复制 Agent 的配置、引用和索引回原仓库。
+- [写回](../../crates/repo-session/src/assistant/transaction.rs)对新增、修改及删除分别检查原始状态，按文件备份，再通过 Git 暂存明确路径。发生外部变化时停止。原仓库的 Git 继续操作只在用户确认后执行。
+- [恢复](../../crates/conflict-agent/src/recovery.rs)用 DPAPI 保存程序、凭据来源摘要、范围、基线、重连状态、最终报告和写回起止。副本是本机目录中的普通文件，位于 GitFlux 的 ConflictAgents/previews 下，放弃或成功写回后清理。恢复前重新核对控制文件和原仓库。未发送任务且连接断开时最多重连一次，已发送的任务由用户选择接续。写回中断禁止自动重放。失败的清理只能重试清理。
+- [本机 Agent 验收](../plans/ai-conflict-agent/native-workspace.md)区分模拟协议、真实 Git 操作、实机握手及未测的账号调用。备用文本流程独立保留。

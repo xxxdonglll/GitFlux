@@ -1,5 +1,5 @@
 //! Preview the checked-out assets and gitlinks before starting a transfer.
-use super::{Cancel, Git, Transfer};
+use super::{Cancel, Git, Transfer, submodules::Modules};
 use anyhow::{Context, Result, bail, ensure};
 use git_model::Workflow;
 use serde::Deserialize;
@@ -20,11 +20,7 @@ struct Inventory {
 #[derive(PartialEq, Eq, Clone)]
 enum Contents {
     Lfs(Vec<Asset>),
-    Modules {
-        current: String,
-        expected: String,
-        config: Vec<u8>,
-    },
+    Modules(Modules),
 }
 #[derive(PartialEq, Eq, Clone)]
 pub struct WorkflowPlan {
@@ -36,13 +32,13 @@ impl WorkflowPlan {
     pub fn kind(&self) -> Workflow {
         match self.items {
             Contents::Lfs(_) => Workflow::Lfs,
-            Contents::Modules { .. } => Workflow::Submodules,
+            Contents::Modules(_) => Workflow::Submodules,
         }
     }
     pub fn count(&self) -> usize {
         match &self.items {
             Contents::Lfs(files) => files.len(),
-            Contents::Modules { current, .. } => current.lines().count(),
+            Contents::Modules(list) => list.entries.len(),
         }
     }
     pub fn pending(&self) -> usize {
@@ -51,9 +47,7 @@ impl WorkflowPlan {
                 .iter()
                 .filter(|f| !f.checkout || !f.downloaded)
                 .count(),
-            Contents::Modules { current, .. } => {
-                current.lines().filter(|s| !s.starts_with(' ')).count()
-            }
+            Contents::Modules(list) => list.entries.iter().filter(|m| m.pending()).count(),
         }
     }
     pub fn dirty(&self) -> bool {
@@ -74,27 +68,12 @@ impl WorkflowPlan {
                     )
                 })
                 .collect(),
-            Contents::Modules {
-                current, expected, ..
-            } => current
-                .lines()
-                .zip(expected.lines())
-                .filter(|(s, _)| !s.starts_with(' '))
+            Contents::Modules(list) => list
+                .entries
+                .iter()
+                .filter(|m| list.selected.is_some() || m.pending() || m.dirty)
                 .take(6)
-                .map(|(s, t)| {
-                    let (id, path) = s[1..].split_once(' ').unwrap_or_default();
-                    let target = t[1..].split_once(' ').unwrap_or_default().0;
-                    format!(
-                        "{}  {} → {}",
-                        path,
-                        if s.starts_with('-') {
-                            i18n::ui().uninitialized
-                        } else {
-                            id.get(..12).unwrap_or(id)
-                        },
-                        target.get(..12).unwrap_or(target)
-                    )
-                })
+                .map(|m| m.description())
                 .collect(),
         }
     }
@@ -102,6 +81,12 @@ impl WorkflowPlan {
 
 impl Git {
     pub fn workflow_plan(&self, kind: Workflow, c: &Cancel) -> Result<WorkflowPlan> {
+        self.plan_for(kind, None, c)
+    }
+    pub fn submodule_plan(&self, path: &str, c: &Cancel) -> Result<WorkflowPlan> {
+        self.plan_for(Workflow::Submodules, Some(path), c)
+    }
+    fn plan_for(&self, kind: Workflow, selected: Option<&str>, c: &Cancel) -> Result<WorkflowPlan> {
         let read = |args: &[&str]| self.query(args, c, 32 * 1024 * 1024);
         let head = String::from_utf8(
             read(&["rev-parse", "--verify", "HEAD"])
@@ -122,64 +107,9 @@ impl Git {
                 Contents::Lfs(parsed.files.unwrap_or_default())
             }
             Workflow::Submodules => {
-                let config = self.dir().join(".gitmodules");
-                ensure!(
-                    config
-                        .symlink_metadata()
-                        .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024),
-                    i18n::ui().no_usable_gitmodules_in_this_repository
-                );
-                let config = std::fs::read(config)?;
-                let state = read(&[
-                    "status",
-                    "--porcelain=v2",
-                    "-z",
-                    "--ignore-submodules=none",
-                    "--untracked-files=no",
-                ])?;
-                for line in state.split(|b| *b == 0) {
-                    if line.starts_with(b"u ") {
-                        dirty = true
-                    }
-                    if line.starts_with(b"1 ") || line.starts_with(b"2 ") {
-                        let sub = line.split(|b| *b == b' ').nth(2).unwrap_or_default();
-                        if (sub.len() == 4
-                            && sub[0] == b'S'
-                            && (&sub[2..] != b".." || line[3] == b'D'))
-                            || line.ends_with(b" .gitmodules")
-                        {
-                            dirty = true
-                        }
-                    }
-                }
-                let list = |cached: bool| -> Result<String> {
-                    let mut args = vec!["submodule", "status", "--recursive"];
-                    if cached {
-                        args.push("--cached")
-                    }
-                    let data =
-                        String::from_utf8(read(&args).context(i18n::ui().submodule_read_error)?)?;
-                    ensure!(
-                        data.lines().all(|s| matches!(
-                            s.as_bytes().first(),
-                            Some(b' ' | b'+' | b'-' | b'U')
-                        )),
-                        i18n::ui().unsupported_submodule_status_format
-                    );
-                    Ok(data)
-                };
-                let current = list(false)?;
-                let expected = list(true)?;
-                ensure!(
-                    current.lines().count() == expected.lines().count(),
-                    i18n::ui().submodule_list_changed_check_again
-                );
-                dirty |= current.lines().any(|s| s.starts_with('U'));
-                Contents::Modules {
-                    current,
-                    expected,
-                    config,
-                }
+                let list = self.modules(selected, c)?;
+                dirty = list.blocked;
+                Contents::Modules(list)
             }
         };
         Ok(WorkflowPlan { head, items, dirty })
@@ -189,33 +119,23 @@ impl Git {
         ensure!(!plan.dirty(), i18n::ui().submodule_status_changed);
         ensure!(plan.count() > 0, i18n::ui().nothing_to_process);
         let c = Cancel::default();
+        let selected = match &plan.items {
+            Contents::Modules(list) => list.selected.as_deref(),
+            Contents::Lfs(_) => None,
+        };
         ensure!(
-            self.workflow_plan(plan.kind(), &c)? == *plan,
+            self.plan_for(plan.kind(), selected, &c)? == *plan,
             i18n::ui().workflow_target_changed
         );
-        match plan.kind() {
-            Workflow::Lfs => {
+        match &plan.items {
+            Contents::Lfs(_) => {
                 self.transmit(&["lfs", "pull"], t, i18n::ui().pull_git_lfs_objects)
                     .context(i18n::ui().lfs_pull_incomplete)?;
             }
-            Workflow::Submodules => {
-                self.transmit(
-                    &[
-                        "submodule",
-                        "update",
-                        "--init",
-                        "--recursive",
-                        "--checkout",
-                        "--progress",
-                    ],
-                    t,
-                    i18n::ui().update_submodules_recursively,
-                )
-                .context(i18n::ui().submodule_update_incomplete)?;
-            }
+            Contents::Modules(list) => list.update(self, t)?,
         }
         t.begin(i18n::ui().rechecking_repository_status)?;
-        let after = self.workflow_plan(plan.kind(), &c)?;
+        let after = self.plan_for(plan.kind(), selected, &c)?;
         ensure!(
             after.head == plan.head,
             i18n::ui().parent_commit_changed_check_again
@@ -236,14 +156,9 @@ impl Git {
                 );
                 Ok(i18n::fmt!(verified_lfs_files_and_objects, after.count()))
             }
-            (
-                Contents::Modules { config, .. },
-                Contents::Modules {
-                    config: updated, ..
-                },
-            ) => {
+            (Contents::Modules(old), Contents::Modules(new)) => {
                 ensure!(
-                    config == updated && !after.dirty && after.pending() == 0,
+                    old.matches_targets(new) && !after.dirty && after.pending() == 0,
                     i18n::ui().submodule_mismatch
                 );
                 Ok(i18n::fmt!(verified_submodules, after.count()))

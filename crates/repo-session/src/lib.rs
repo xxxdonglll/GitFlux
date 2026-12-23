@@ -1,7 +1,7 @@
 //! Per-worktree facade. No GPUI entities may cross the worker boundary.
 use anyhow::{Result, ensure};
 use git_cli::Git;
-pub use git_cli::{Cancel, MissingGit, WorkflowPlan};
+pub use git_cli::{Cancel, MissingGit, Submodule, WorkflowPlan};
 pub use git_history::Graph;
 use git_model::{Action, Change, Details, HistoryPage, Query, Refs, Status};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -15,13 +15,15 @@ pub use git_cli::{
 pub use tools::ToolInputs;
 mod assistant;
 pub use assistant::{
-    ConflictActivity, ConflictPreview, ConflictReport, PendingMessage, PreviewOptions,
-    Verification, append_resolutions, preserve_resolutions,
+    ConflictActivity, ConflictPreview, ConflictReport, NativePreviewOptions, PendingMessage,
+    PreviewOptions, Verification, append_resolutions, preserve_resolutions,
 };
 mod preview;
 mod pull;
 mod recent_history;
+mod recovery;
 pub use recent_history::TabHistory;
+pub use recovery::{RecoveryGroup, RecoveryPlan, RecoveryPoint, RetentionPlan};
 mod scope;
 mod sync;
 pub use git_cli::{Divergence, Progress, SyncOutcome, SyncPlan, Transfer};
@@ -58,6 +60,15 @@ fn affects_history(p: &Path) -> bool {
 }
 
 impl Repository {
+    pub fn submodules(&self, c: &Cancel) -> Result<Vec<Submodule>> {
+        self.git.submodules(c)
+    }
+    pub fn submodule_root(&self, path: &str, c: &Cancel) -> Result<std::path::PathBuf> {
+        self.git.submodule_root(path, c)
+    }
+    pub fn submodule_plan(&self, path: &str, c: &Cancel) -> Result<WorkflowPlan> {
+        self.git.submodule_plan(path, c)
+    }
     pub fn workflow_plan(&self, kind: git_model::Workflow, c: &Cancel) -> Result<WorkflowPlan> {
         self.git.workflow_plan(kind, c)
     }
@@ -308,6 +319,8 @@ impl Repository {
                 for path in e.paths {
                     if let Ok(p) = path.strip_prefix(&dot) {
                         if p.starts_with("objects")
+                            || p.starts_with("gitflux-recovery")
+                            || p.starts_with("refs/gitflux/recovery")
                             || (p.starts_with("logs") && !affects_history(p))
                             || p.extension().is_some_and(|v| v == "lock")
                         {

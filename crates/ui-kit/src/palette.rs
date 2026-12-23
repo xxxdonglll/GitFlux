@@ -96,7 +96,7 @@ const LIGHT: Palette = Palette {
     head: 0x006c66,
     uncommitted: 0xf2faf9,
     lanes: [
-        0x00857b, 0x8865cb, 0xcc8432, 0x467ed0, 0xb9427b, 0x269e65, 0x49869d, 0xd35640, 0x845197,
+        0x006c66, 0x6942ad, 0x885712, 0x2a5ba6, 0x9e2863, 0x186843, 0x24617b, 0xaa3c2a, 0x78418b,
     ],
 };
 const DARK: Palette = Palette {
@@ -216,6 +216,18 @@ mod tests {
     #[test]
     fn text_remains_readable_on_both_palettes() {
         for p in [&DARK, &LIGHT] {
+            // Reference badges use the graph node color over a 0x10 alpha tint.
+            for fg in p.lanes {
+                for bg in [p.row_active, p.surface, p.hover] {
+                    let mut tinted = 0;
+                    for shift in [0, 8, 16] {
+                        let a = (fg >> shift) & 255;
+                        let b = (bg >> shift) & 255;
+                        tinted |= ((a * 16 + b * 239 + 127) / 255) << shift;
+                    }
+                    assert!(contrast(fg, tinted) >= 4.5, "{fg:x} on {tinted:x}");
+                }
+            }
             for (fg, bg) in [
                 (p.text, p.surface),
                 (p.muted, p.panel),

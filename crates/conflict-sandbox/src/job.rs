@@ -99,6 +99,7 @@ pub fn launch(
     cmd: &mut [u16],
     env: &[u16],
     network: bool,
+    diagnostics: Option<&io::PipeWriter>,
 ) -> Result<(Process, io::PipeWriter, io::PipeReader)> {
     ensure!(
         cmd.last() == Some(&0) && env.ends_with(&[0, 0]),
@@ -114,8 +115,11 @@ pub fn launch(
     let private = desktop(&name, &container).context("private desktop")?;
     let (input, tx) = io::pipe()?;
     let (rx, output) = io::pipe()?;
-    let err = fs::OpenOptions::new().write(true).open("NUL")?;
-    let handles = [inherit(&input)?, inherit(&output)?, inherit(&err)?];
+    let output_err = match diagnostics {
+        Some(pipe) => inherit(pipe)?,
+        None => inherit(&fs::OpenOptions::new().write(true).open("NUL")?)?,
+    };
+    let handles = [inherit(&input)?, inherit(&output)?, output_err];
     let fds = handles.each_ref().map(AsRawHandle::as_raw_handle);
     // SAFETY: attribute values, aligned storage, command line and SID all
     // outlive CreateProcessW. Attach the job before the first instruction.
@@ -248,7 +252,7 @@ pub fn validate(
     let env = wide(format!(
         "APPDATA={root}\0LOCALAPPDATA={root}\0PATH={system}\\System32\0SystemRoot={system}\0TEMP={root}\0TMP={root}\0USERPROFILE={root}\0windir={system}\0"
     ));
-    let (process, tx, mut rx) = launch(copy, copy, &program, &mut cmd, &env, false)?;
+    let (process, tx, mut rx) = launch(copy, copy, &program, &mut cmd, &env, false, None)?;
     drop(tx);
     let drain = std::thread::spawn(move || io::copy(&mut rx, &mut io::sink()));
     let start = Instant::now();

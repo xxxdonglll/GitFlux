@@ -502,7 +502,7 @@ impl Git {
                 let behind = n
                     .next()
                     .context(i18n::ui().cannot_determine_remote_branch)??;
-                t.integrating()?;
+                t.prepare_pull()?;
                 if behind == 0 {
                     return Ok(SyncOutcome::Complete(i18n::fmt!(
                         local_branch_ahead_by_no_pull_needed,
@@ -510,15 +510,18 @@ impl Git {
                     )));
                 }
                 if ahead > 0 || defer_fast_forward {
+                    let work = self.tracked_snapshot()?;
+                    t.check_pull()?;
                     return Ok(SyncOutcome::Diverged(Divergence {
                         plan: Box::new(p.clone()),
                         fetched,
                         ahead,
                         behind,
                         preview: None,
-                        work: self.tracked_snapshot()?,
+                        work,
                     }));
                 }
+                t.integrating()?;
                 self.write(
                     &[
                         "merge",

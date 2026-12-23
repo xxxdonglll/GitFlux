@@ -1,7 +1,7 @@
 //! Bound work and disk use independently for each conflict operation.
 use std::time::Duration;
 pub const FILE_BYTES: usize = 8 * 1024 * 1024;
-pub const ARTIFACT_BYTES: usize = 32 * 1024 * 1024;
+pub const PREVIEW_FILE_BYTES: usize = 32 * 1024 * 1024;
 pub const INPUT_BYTES: usize = 256 * 1024 * 1024;
 pub const BATCH_FILES: usize = 32;
 pub const MAX_ROUNDS: usize = 32;

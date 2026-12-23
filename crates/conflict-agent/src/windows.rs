@@ -1,6 +1,8 @@
 //! Model transport only. Project tools run in separate, offline jobs.
 use super::*;
-use conflict_sandbox::{check, job, wide};
+#[cfg(test)]
+use conflict_sandbox::job;
+use conflict_sandbox::{check, wide};
 use std::io;
 use windows_sys::Win32::Storage::FileSystem::*;
 use zeroize::Zeroizing;
@@ -103,6 +105,7 @@ pub(super) fn cleanup_alias(dir: &Path) {
         });
     }
 }
+#[cfg(test)]
 impl SessionRoot {
     fn new(dir: &Path) -> Result<Self> {
         let name = dir
@@ -152,10 +155,72 @@ impl Drop for SessionRoot {
         }
     }
 }
+// Never surface or store stderr (paths, login details, prompts). Keep only a
+// bounded diagnostic category in memory for failures before initialize.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub(super) enum StartupIssue {
+    Path,
+    Components,
+}
+fn startup_issue(input: &[u8]) -> Option<StartupIssue> {
+    let has = |needle: &[u8]| input.windows(needle.len()).any(|part| part == needle);
+    if has(b"failed to canonicalize CODEX_HOME") || has(b"EPERM: operation not permitted, realpath")
+    {
+        Some(StartupIssue::Path)
+    } else if has(b"Error: Cannot find module") || has(b"Error [ERR_MODULE_NOT_FOUND]") {
+        Some(StartupIssue::Components)
+    } else {
+        None
+    }
+}
+pub(super) fn drain(mut pipe: io::PipeReader) -> std::sync::mpsc::Receiver<StartupIssue> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut buf = Zeroizing::new([0u8; 4096]);
+        let mut used = 0;
+        while let Ok(n) = pipe.read(&mut buf[used..]) {
+            if n == 0 {
+                break;
+            }
+            used += n;
+            if let Some(issue) = startup_issue(&buf[..used]) {
+                let _ = tx.try_send(issue);
+                break;
+            }
+            let start = used.saturating_sub(64);
+            buf.copy_within(start..used, 0);
+            used -= start;
+        }
+        drop(tx);
+        let _ = io::copy(&mut pipe, &mut io::sink());
+    });
+    rx
+}
+
+#[cfg(test)]
 pub struct Process {
+    _startup: std::sync::Mutex<std::sync::mpsc::Receiver<StartupIssue>>,
     _job: job::Process,
     _alias: Option<SessionRoot>,
 }
+pub(super) fn diagnose(
+    startup: &std::sync::Mutex<std::sync::mpsc::Receiver<StartupIssue>>,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    if !error.is::<protocol::Disconnected>() {
+        return error;
+    }
+    let issue = startup
+        .lock()
+        .ok()
+        .and_then(|rx| rx.recv_timeout(std::time::Duration::from_millis(150)).ok());
+    match issue {
+        Some(StartupIssue::Path) => anyhow!(i18n::ui().agent_home_blocked),
+        Some(StartupIssue::Components) => anyhow!(i18n::ui().agent_runtime_missing),
+        None => error,
+    }
+}
+#[cfg(test)]
 pub fn launch(
     dir: &Path,
     kind: Kind,
@@ -172,12 +237,14 @@ pub fn launch(
     let local = dir.to_str().context("agent directory")?;
     let system = std::env::var("SystemRoot")?;
     let local_profile = system_local()?;
+    let desktop = kind == Kind::Dsh && dir.join(discovery::DESKTOP_EXE).is_file();
     let mut env = Zeroizing::new(Vec::<u16>::new());
     for name in [
         "APPDATA",
         "CODEX_HOME",
         "DEEPSEEK_API_KEY",
         "DSH_HOME",
+        "ELECTRON_RUN_AS_NODE",
         "HOME",
         "LOCALAPPDATA",
         "NARB_DISABLE_NATIVE_CACHE",
@@ -192,6 +259,8 @@ pub fn launch(
         let v = match name {
             "SystemRoot" | "windir" => &system,
             "NARB_DISABLE_NATIVE_CACHE" => "1",
+            "ELECTRON_RUN_AS_NODE" if desktop => "1",
+            "ELECTRON_RUN_AS_NODE" => continue,
             "NO_PROXY" => {
                 if !network || !direct {
                     continue;
@@ -223,21 +292,64 @@ pub fn launch(
         env.push(0);
     }
     env.push(0);
-    let exe = dir.join(kind.exe());
+    let node = kind == Kind::Dsh && dir.join("node.exe").is_file();
+    if node {
+        let container = format!(
+            "GitFlux.Conflict.{}",
+            dir.file_name()
+                .context("agent directory")?
+                .to_string_lossy()
+        );
+        fs::create_dir_all(dir.join("Packages").join(container).join("AC/Temp"))?;
+        // Use the installed CLI's public carrier entry. The standalone shim
+        // calls realpath on the drive root, outside the AppContainer.
+        fs::write(dir.join("launch.mjs"), include_bytes!("node-launch.mjs"))?;
+    }
+    let exe = dir.join(if desktop {
+        discovery::DESKTOP_EXE
+    } else if node {
+        "node.exe"
+    } else {
+        kind.exe()
+    });
     let cwd = dir.join("workspace");
     let mut cmd = wide(match kind {
         Kind::Codex => {
             r#"codex.exe app-server --listen stdio:// --disable apps --disable plugins --disable shell_tool --disable shell_snapshot --disable multi_agent -c web_search=\"disabled\" -c cli_auth_credentials_store=\"file\" -c check_for_update_on_startup=false"#
         }
+        Kind::Dsh if desktop => {
+            r#""DeepSeek Harness.exe" --expose-internals ../resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile acp --patch ../home/acp.yml"#
+        }
+        Kind::Dsh if node => {
+            "node.exe --preserve-symlinks --preserve-symlinks-main ../launch.mjs --profile acp --patch ../home/acp.yml"
+        }
         Kind::Dsh => "dsh.exe --profile acp --patch ../home/acp.yml",
     });
-    let (job, tx, rx) = job::launch(dir, &cwd, &exe, &mut cmd, &env, network)?;
+    let (err, stderr) = io::pipe()?;
+    let (job, tx, rx) = job::launch(dir, &cwd, &exe, &mut cmd, &env, network, Some(&stderr))?;
     Ok((
         Process {
+            _startup: std::sync::Mutex::new(drain(err)),
             _job: job,
             _alias: alias,
         },
         tx,
         rx,
     ))
+}
+
+#[test]
+fn diagnostic_pipe_categorizes_split_messages_without_returning_private_text() -> Result<()> {
+    let (r, mut w) = io::pipe()?;
+    let rx = drain(r);
+    w.write_all(b"private message: failed to canon")?;
+    w.write_all(b"icalize CODEX_HOME path, account, details")?;
+    drop(w);
+    assert_eq!(rx.recv()?, StartupIssue::Path);
+    assert_eq!(
+        startup_issue(b"Error [ERR_MODULE_NOT_FOUND] private path"),
+        Some(StartupIssue::Components)
+    );
+    assert_eq!(startup_issue(b"client disconnected user@example.org"), None);
+    Ok(())
 }

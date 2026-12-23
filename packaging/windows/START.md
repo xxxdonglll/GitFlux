@@ -14,7 +14,7 @@ AI is optional. Choose repository access in Settings → AI. Review Settings →
 
 For conflicts, configure Codex (ChatGPT) or DSH (DeepSeek) under Settings → AI. Supported versions can use your local sign-in. If DEEPSEEK_API_KEY is set, DSH uses that key. Switching to the built-in provider requires confirmation and may use a different account. The preview and commit message explain each side’s change, the final result and the reason for each resolved point.
 
-AI conflict resolution uses separate checks and may send complete files, both sides, the base and related code, including uncommitted work. GitFlux includes Python and Excel tools. Isolated script output, including complete tables, may be sent to the model. Review the preview before applying verified results and resolve remaining files manually. Discarding the preview keeps your original conflicts intact. Only use these features where your project allows it.
+AI conflict resolution uses separate checks and may send complete files, both sides, the base and related code, including uncommitted work. Local Codex and DSH agents may use their own permissions to run project tools or scripts and send results, including complete tables, to the model. The built-in fallback handles text only. Review the preview before applying verified results and resolve remaining files manually. Discarding the preview keeps your original conflicts intact. Only use these features where your project allows it.
 
 ## 界面与输出语言
 
@@ -53,7 +53,7 @@ AI conflict resolution uses separate checks and may send complete files, both si
 - 在「设置 → AI」选择全局仓库读取权限。在「设置 → 排除规则」配置提交说明的分析模式、路径和敏感内容规则。默认没有排除项，生成说明时不会自动过滤凭据。发送前可在本地预览范围。冲突处理有独立检查。
 - AI 在隔离环境预演冲突。预览和提交说明逐点列出左侧改动、右侧改动、最终处理和理由。点击「确认应用全部」前可停止或放弃，原仓库保留原有冲突和手动修改。若确认后 Git 操作中断，请先检查历史及文件状态。
 - 拉取发生冲突时，点击「AI 自动解决」可连续处理分支整合与恢复本地修改两个阶段的冲突。无法还原部分暂存时，该文件会回到未暂存列表。推送前请复核结果并测试。
-- 内置 Python 和 Excel 工具可在隔离环境尝试处理非文本冲突。脚本输出（可能含完整表格）会按需发送给模型。确认应用后，剩余冲突请在原仓库手动处理。
+- 本机 Codex 或 DSH 可按自身权限运行脚本或项目工具处理非文本冲突。内置备用方案仅处理文本。脚本输出（可能含完整表格）会按需发送给模型。确认应用后，剩余冲突请在原仓库手动处理。
 - 生成说明时发送筛选后的拟提交差异和按权限查阅的背景。解决冲突时会向所选服务商发送冲突文件全文、共同基线、双方版本和按需检索的关联代码，可能包含未提交修改。大文件会分段读取，可能增加费用或套餐用量。只在允许发送代码的项目中使用。ChatGPT 额度不足时仅提示并停止请求。
 - AI 可修复直接相关的调用方。整合提交时，关联修复随本次整合提交。恢复本地修改时，新增的关联修复留在未暂存列表。
 - 在「设置 → 仓库与同步」信任仓库后，可单独指定仓库外的验证程序和 UnityYAMLMerge.exe。本机 Agent 在预演时另行询问是否运行，内置方案沿用保存的授权，留空关闭。缺少必要验证时保留冲突。

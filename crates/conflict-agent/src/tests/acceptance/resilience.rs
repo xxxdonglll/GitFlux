@@ -171,6 +171,10 @@ fn restart_rejects_each_changed_input_before_replay() -> Result<()> {
         let r = Recovery::default();
         let t = i18n::ui();
         let program = Program {
+            runtime: crate::discovery::Runtime {
+                alternate: true,
+                ..Default::default()
+            },
             kind: if case == "provider" {
                 Kind::Codex
             } else {

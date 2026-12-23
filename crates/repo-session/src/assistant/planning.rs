@@ -65,19 +65,23 @@ pub(super) fn collect(
         out.skip(path, why, event)
     }
     let mut texts = Vec::new();
-    let mut binary = Vec::new();
     let sides = round.phase().1;
     for f in &round.inputs {
         if let Some(text) = f.text(sides) {
             texts.push((f, text))
         } else if preview {
-            binary.push(f)
+            let reason = if f.has_pointer() {
+                i18n::ui().ai_lfs_manual
+            } else {
+                i18n::ui().fallback_text_only
+            };
+            out.skip(&f.file.path, reason, event)
         } else {
             bail!(i18n::fmt!(unsupported_conflict_content, f.file.path))
         }
     }
     let mut unity_checked = false;
-    let mut verify = round.inputs.len() >= ai::GROUP_AT;
+    let mut verify = texts.len() >= ai::GROUP_AT;
     let mut need_tests = false;
     // Keep the model's normal cross-file reasoning. Only isolate a failed group.
     let mut batches = Vec::new();
@@ -124,6 +128,7 @@ pub(super) fn collect(
             {
                 let Some(text) = value.take() else { continue };
                 let w = WriteFile {
+                    edit: EditKind::Modify,
                     name: f.file.path.clone(),
                     old: f.disk.clone(),
                     new: text.into_bytes(),
@@ -183,28 +188,6 @@ pub(super) fn collect(
             event(ConflictActivity::Related(w.name.clone()))
         }
         out.writes.extend(repairs);
-    }
-    // Let generated data consume previously validated source candidates.
-    binary.sort_by_key(|f| !f.file.path.to_ascii_lowercase().ends_with(".xlsx"));
-    for f in binary {
-        let name = &f.file.path;
-        event(ConflictActivity::File(ai::FileProgress::Reading(
-            name.clone(),
-        )));
-        match artifacts::solve(f, round, &mut out, library, solver, event).and_then(|file| {
-            unity_checked |= checks.asset(library.repo, f, &file, c, solver.progress)?;
-            Ok(file)
-        }) {
-            Ok(file) => {
-                event(ConflictActivity::File(ai::FileProgress::Solved(
-                    name.clone(),
-                    file.explanation.clone(),
-                )));
-                out.writes.push(file);
-            }
-            Err(e) if !(solver.stop)() => out.skip(name, &e.to_string(), event),
-            Err(e) => return Err(e),
-        }
     }
     ensure!(!(solver.stop)(), i18n::ui().ai_processing_stopped);
     (solver.progress)(i18n::ui().checking_scope_and_file_contents.into());

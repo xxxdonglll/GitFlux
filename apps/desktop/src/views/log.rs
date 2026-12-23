@@ -1,6 +1,31 @@
 use super::*;
 use crate::navigation::HISTORY_ROW as ROW;
-fn graph(data: Arc<git_history::Row>, width: f32, lanes: usize, merge: bool) -> impl IntoElement {
+fn lane_color(index: usize) -> u32 {
+    let colors = &palette().lanes;
+    colors[index % colors.len()]
+}
+
+fn reference_icon(label: &str, local: bool) -> &'static str {
+    if label.starts_with("tag: ") {
+        "tag"
+    } else if label == "HEAD" || label.starts_with("HEAD -> ") {
+        "check"
+    } else if label == "refs/stash" {
+        "archive"
+    } else if !local && label.contains('/') {
+        "cloud"
+    } else {
+        "git-branch"
+    }
+}
+
+fn graph(
+    data: Arc<git_history::Row>,
+    width: f32,
+    lanes: usize,
+    merge: bool,
+    tint: u32,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, w, _| {
@@ -12,7 +37,7 @@ fn graph(data: Arc<git_history::Row>, width: f32, lanes: usize, merge: bool) -> 
                 (&data.bottom, mid, bounds.bottom()),
             ] {
                 for edge in segments {
-                    let color = rgb(palette().lanes[edge.color % palette().lanes.len()]);
+                    let color = rgb(lane_color(edge.color));
                     if edge.a == edge.b {
                         // Most visible edges are straight. Avoid tessellating a path
                         // and resolve both ends to the same physical row boundary.
@@ -43,11 +68,11 @@ fn graph(data: Arc<git_history::Row>, width: f32, lanes: usize, merge: bool) -> 
                 if merge {
                     rgb(palette().surface)
                 } else {
-                    rgb(palette().lanes[data.color % palette().lanes.len()])
+                    rgb(tint)
                 },
                 px(if merge { 2.5 } else { 1. }),
                 if merge {
-                    rgb(palette().lanes[data.color % palette().lanes.len()])
+                    rgb(tint)
                 } else {
                     rgb(palette().surface)
                 },
@@ -107,6 +132,7 @@ impl Desktop {
         let (c, layout) = &self.timeline.rows[i];
         let selected =
             self.timeline.selected == Some(i) || self.compare_base.as_ref() == Some(&c.id);
+        let tint = lane_color(layout.color);
         let mut line = row()
             .id(("commit", i))
             .w_full()
@@ -142,6 +168,7 @@ impl Desktop {
                         width,
                         self.timeline.lanes,
                         c.parents.len() > 1,
+                        tint,
                     )),
             );
         let mut msg = row()
@@ -155,15 +182,7 @@ impl Desktop {
         let mut refs = c.refs.split(", ").filter(|t| !t.is_empty()).peekable();
         let badged = refs.peek().is_some();
         for tag in refs.by_ref().take(if cols.refs > 0. { 2 } else { 1 }) {
-            let tagtype = if tag.starts_with("tag: ") {
-                palette().tag
-            } else if self.refs.branch_info.contains_key(tag) && tag.contains('/') {
-                palette().branch
-            } else if tag.contains('/') && !tag.starts_with("HEAD -> ") {
-                palette().remote
-            } else {
-                palette().head
-            };
+            let glyph = reference_icon(tag, self.refs.branch_info.contains_key(tag));
             labels = labels.child(
                 row()
                     .gap(px(4.))
@@ -171,18 +190,10 @@ impl Desktop {
                     .rounded(px(5.))
                     .max_w(px(144.))
                     .h(px(20.))
-                    .bg(rgba((tagtype << 8) | 0x1c))
-                    .child(icon(
-                        if tag.starts_with("tag: ") {
-                            "tag"
-                        } else {
-                            "git-branch"
-                        },
-                        11.,
-                        tagtype,
-                    ))
+                    .bg(rgba((tint << 8) | 0x10))
+                    .child(icon(glyph, 11., tint))
                     .text_size(px(11.))
-                    .text_color(rgb(tagtype))
+                    .text_color(rgb(tint))
                     .child(ellipsis(
                         tag.trim_start_matches("HEAD -> ")
                             .trim_start_matches("tag: ")
@@ -777,5 +788,38 @@ impl Desktop {
                     .child(self.splitter(3, cx))
                     .child(self.diff_panel(w, cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Columns, lane_color, palette, reference_icon};
+
+    #[test]
+    fn lane_identity_survives_merge_and_paging_in_both_layouts() {
+        let commit = |id: &str, parents: &[&str]| git_model::Commit {
+            id: id.to_owned(),
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut graph = git_history::Graph::default();
+        let merge = graph.advance(&commit("merge", &["local", "remote"]));
+        let first = graph.advance(&commit("local", &["base"]));
+        let next = graph.clone().advance(&commit("remote", &["base"]));
+        assert_eq!(lane_color(merge.color), lane_color(first.color));
+        assert_ne!(lane_color(first.color), lane_color(next.color));
+        assert_eq!(lane_color(next.color), lane_color(merge.bottom[1].color));
+        assert_eq!(lane_color(0), lane_color(palette().lanes.len()));
+        assert_eq!(Columns::new(620., 2).refs, 0.);
+        assert!(Columns::new(1400., 2).refs > 0.);
+        for (label, local, icon) in [
+            ("HEAD -> topic/dev", false, "check"),
+            ("topic/dev", true, "git-branch"),
+            ("origin/topic/dev", false, "cloud"),
+            ("tag: v1", false, "tag"),
+            ("refs/stash", false, "archive"),
+        ] {
+            assert_eq!(reference_icon(label, local), icon);
+        }
     }
 }

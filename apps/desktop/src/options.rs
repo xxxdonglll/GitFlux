@@ -26,6 +26,7 @@ enum Field {
     Remote,
     AiCheck,
     UnityMerge,
+    RecoveryCount,
     ApiKey,
 }
 
@@ -42,6 +43,7 @@ pub(super) struct Options {
     bound: bool,
     checking: bool,
     pub(super) saving: bool,
+    retention: Option<repo_session::RetentionPlan>,
     remove_key: bool,
     key_test: Cancel,
     feedback: String,
@@ -138,6 +140,11 @@ impl Desktop {
             remote,
             project.ai_check.display().to_string(),
             project.unity_merge.display().to_string(),
+            self.repo
+                .as_ref()
+                .and_then(|r| r.recovery_limit().ok())
+                .unwrap_or(3)
+                .to_string(),
             String::new(),
         ]
         .into_iter()
@@ -302,6 +309,50 @@ impl Desktop {
     }
 
     pub(super) fn save_options(&mut self, form: Form, cx: &mut Context<Self>) {
+        let retention = if let Some(repo) = &self.repo {
+            let plan = (|| -> Result<_> {
+                let n = form.fields[RecoveryCount as usize]
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| anyhow!(i18n::ui().recovery_positive))?;
+                if n == repo.recovery_limit()? {
+                    return Ok(None);
+                }
+                Ok(Some(repo.plan_retention(n)?))
+            })();
+            match plan {
+                Err(e) => {
+                    self.options.error = e.to_string();
+                    self.form = Some(form);
+                    return;
+                }
+                Ok(Some(plan))
+                    if !plan.remove.is_empty()
+                        && self.options.retention.as_ref() != Some(&plan) =>
+                {
+                    let names = plan
+                        .remove
+                        .iter()
+                        .map(|g| {
+                            format!("{} · {}", g.branch, crate::recovery::time(g.points[0].time))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    self.options.error = format!("{}\n{names}", i18n::ui().recovery_cleanup);
+                    self.options.retention = Some(plan);
+                    self.options.tab = Panel::Repository;
+                    self.form = Some(form);
+                    return;
+                }
+                Ok(plan) => plan,
+            }
+        } else {
+            None
+        };
         self.options.key_test.cancel();
         if let Some(p) = &self.options.selectors {
             p.agent.cancel.cancel()
@@ -401,6 +452,9 @@ impl Desktop {
                             error
                         }
                     })?;
+                    if let (Some(repo), Some(plan)) = (&s.repo, retention) {
+                        repo.apply_retention(plan)?;
+                    }
                     if s.prefs.git != current.git {
                         s.tab_history.retain(&[]);
                     }
@@ -523,9 +577,9 @@ impl Options {
             Panel::CommitRules => return self.rules.focus_order(),
             Panel::Ai => &[ApiKey],
             Panel::Repository if has_repo && self.trusted => {
-                &[Remote, Minutes, AiCheck, UnityMerge]
+                &[Remote, Minutes, RecoveryCount, AiCheck, UnityMerge]
             }
-            Panel::Repository if has_repo => &[Remote, Minutes],
+            Panel::Repository if has_repo => &[Remote, Minutes, RecoveryCount],
             Panel::Repository | Panel::Updates => &[],
         };
         fields.iter().map(|&v| v as usize).collect()

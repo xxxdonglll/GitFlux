@@ -22,9 +22,12 @@ mod launch;
 pub use launch::MissingGit;
 mod pull;
 mod rebase;
+mod recovery;
 mod resolve;
 mod rewrite;
 mod selection;
+mod submodules;
+pub use submodules::Submodule;
 mod sync;
 mod transport;
 mod undo;
@@ -34,6 +37,7 @@ pub use sync::{
     Divergence, LoginReason, PushNotSent, ResumeSync, SyncLogin, SyncOutcome, SyncPlan,
 };
 pub use transport::{Progress, Transfer};
+pub use undo::history_backup_id;
 pub use workflows::WorkflowPlan;
 pub use write::hunk_patch;
 
@@ -227,6 +231,9 @@ impl Git {
         )?;
         std::fs::write(g.git_dir().join("packed-refs"), refs)?;
         Ok(g)
+    }
+    pub fn executable(&self) -> &Path {
+        &self.config.executable
     }
     pub fn dir(&self) -> &Path {
         &self.config.path

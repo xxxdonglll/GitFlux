@@ -304,6 +304,13 @@ impl Desktop {
                             ),
                         )
                         .child(hint(i18n::ui().trust_hint))
+                        .child(Self::setting_row(
+                            form,
+                            RecoveryCount,
+                            i18n::ui().recovery_keep,
+                            cx,
+                        ))
+                        .child(hint(i18n::ui().recovery_help))
                         .child(Self::setting_row(form, Remote, i18n::ui().remote, cx))
                         .child(Self::setting_row(
                             form,

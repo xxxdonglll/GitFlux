@@ -41,6 +41,72 @@ fn can_fill(current: &str, previous: Option<&str>, composing: bool) -> bool {
 }
 
 impl Desktop {
+    pub(super) fn confirm_clear_backups(&mut self) {
+        let Some(repo) = &self.repo else { return };
+        let repository = repo.path().to_owned();
+        let expected = self.refs.backups.clone();
+        self.ask(
+            i18n::ui().clear_history_backups,
+            i18n::fmt!(
+                clear_history_backups,
+                repo_title(&repository),
+                expected.len()
+            ),
+            Op::DeleteBackups {
+                repository,
+                expected,
+            },
+        );
+    }
+
+    pub(super) fn confirm_delete_backup(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        let repository = repo.path().to_owned();
+        // Read the subject and date on demand. A sidebar refresh need not open
+        // every backed-up commit, even in repositories with many backups.
+        let query = Query {
+            revision: format!("refs/gitflux/undo/{id}"),
+            limit: 1,
+            ..Default::default()
+        };
+        self.busy = true;
+        self.info(i18n::ui().loading_commits);
+        engine::worker(
+            cx,
+            move || repo.history(&query, &Cancel::default()),
+            move |s, result, cx| {
+                s.busy = false;
+                match result {
+                    Ok(page) if page.commits.first().is_some_and(|c| c.id == id) => {
+                        let commit = &page.commits[0];
+                        let subject = commit.subject.chars().take(120).collect::<String>();
+                        s.info(i18n::ui().ready);
+                        s.ask(
+                            i18n::ui().delete_history_backup,
+                            i18n::fmt!(
+                                delete_history_backup,
+                                repo_title(&repository),
+                                &id[..8],
+                                commit.date,
+                                subject
+                            ),
+                            Op::DeleteBackups {
+                                repository,
+                                expected: vec![id],
+                            },
+                        );
+                        return;
+                    }
+                    Ok(_) => s.fail(i18n::ui().history_backup_changed),
+                    Err(e) => s.fail(format!("{e:#}")),
+                }
+                s.refresh(true, cx);
+            },
+        );
+    }
+
     // Never walk remote history while rendering a button. Reuse the check across
     // ordinary file changes, invalidate on HEAD or reference refresh.
     pub(super) fn check_undo(&mut self, cx: &mut Context<Self>) {

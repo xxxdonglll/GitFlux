@@ -120,7 +120,7 @@ pub fn refs(g: &Git, c: &Cancel) -> Result<Refs> {
     let bytes = g.query(
         &[
             "for-each-ref",
-            "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(worktreepath)",
+            "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream:short)%00%(worktreepath)",
             "refs/heads",
             "refs/tags",
             "refs/remotes",
@@ -132,16 +132,14 @@ pub fn refs(g: &Git, c: &Cancel) -> Result<Refs> {
     )?;
     let mut stash = false;
     for row in std::str::from_utf8(&bytes)?.lines() {
-        let mut fields = row.splitn(4, '\0');
+        let mut fields = row.splitn(5, '\0');
         let name = fields.next().context(i18n::ui().invalid_reference)?;
         let target = fields.next().context(i18n::ui().missing_ref_target)?;
+        let symref = fields.next().context(i18n::ui().invalid_reference)?;
         let upstream = fields.next().unwrap_or_default();
         let location = fields.next().unwrap_or_default();
         stash |= name == "refs/stash";
-        if let Some(old) = name.strip_prefix("refs/gitflux/undo/")
-            && old == target
-            && matches!(old.len(), 40 | 64)
-        {
+        if let Some(old) = git_cli::history_backup_id(name, target, symref) {
             refs.backups.push(old.to_string());
         }
         if let Some(n) = name.strip_prefix("refs/heads/") {

@@ -6,12 +6,11 @@ use ai_core::ModelProvider;
 use anyhow::{Context, Result, bail, ensure};
 use git_model::Unmerged;
 use std::{collections::BTreeSet, fs, io::Write};
-mod artifacts;
 mod limits;
 mod planning;
 mod rehearsal;
 use ai_core::RepoAccess;
-pub use rehearsal::{ConflictActivity, ConflictPreview, PreviewOptions};
+pub use rehearsal::{ConflictActivity, ConflictPreview, NativePreviewOptions, PreviewOptions};
 use rehearsal::{PlannedRound, Trial};
 mod lookup;
 mod message;
@@ -19,7 +18,14 @@ pub use message::{PendingMessage, append_resolutions, preserve_resolutions};
 mod transaction;
 mod verification;
 pub use verification::Verification;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    Modify,
+    Create,
+    Delete,
+}
 pub struct WriteFile {
+    edit: EditKind,
     name: String,
     old: Vec<u8>,
     new: Vec<u8>,
@@ -238,7 +244,7 @@ impl Repository {
         );
         let path = safe_path(self.path(), &file.path)?;
         let cap = if preview {
-            limits::ARTIFACT_BYTES
+            limits::PREVIEW_FILE_BYTES
         } else {
             limits::FILE_BYTES
         };
@@ -261,7 +267,8 @@ impl Repository {
                 Ok(s) if !s.contains('\0') => {
                     ensure!(!ai::sensitive(s), i18n::ui().sensitive_or_binary_file)
                 }
-                _ => ensure!(preview, i18n::ui().sensitive_or_binary_file),
+                _ if preview => bail!(i18n::ui().fallback_text_only),
+                _ => bail!(i18n::ui().sensitive_or_binary_file),
             }
         }
         Ok(Input {
@@ -276,13 +283,22 @@ impl Repository {
         c: &Cancel,
         access: Option<RepoAccess>,
     ) -> Result<Round> {
+        self.capture_round(session, c, access, false)
+    }
+    fn capture_round(
+        &self,
+        session: &SolveSession<'_>,
+        c: &Cancel,
+        access: Option<RepoAccess>,
+        native: bool,
+    ) -> Result<Round> {
         let _guard = self
             .lock
             .lock()
             .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         let status = self.tracked()?;
         ensure!(
-            !c.cancelled() && (1..=512).contains(&status.conflicts),
+            !c.cancelled() && status.conflicts > 0 && (native || status.conflicts <= 512),
             i18n::ui().no_conflicts_or_too_many_conflicts
         );
         if let Some(expected) = session.expected {
@@ -323,6 +339,21 @@ impl Repository {
             None
         };
         let message = PendingMessage::capture(self, &status)?;
+        // The native path uses the independent index, the on-disk bytes
+        // and a repository stamp. Don't parse or budget built-in model inputs.
+        if native {
+            ensure!(
+                status.unmerged.len() == status.conflicts,
+                i18n::ui().ai_snapshot_changed
+            );
+            return Ok(Round {
+                pull,
+                message,
+                status,
+                inputs: vec![],
+                skipped: vec![],
+            });
+        }
         let mut inputs = vec![];
         let mut budget = 0;
         let mut ignored = BTreeSet::new();
@@ -376,6 +407,7 @@ impl Repository {
     fn disk_matches(&self, f: &Input) -> Result<bool> {
         Ok(fs::read(safe_path(self.path(), &f.file.path)?)? == f.disk)
     }
+    #[allow(clippy::too_many_arguments)]
     fn apply_round(
         &self,
         round: &Round,
@@ -384,6 +416,7 @@ impl Repository {
         notes: &[String],
         draft: &mut Vec<String>,
         c: &Cancel,
+        checkpoint: Option<&str>,
     ) -> Result<(bool, String)> {
         let _guard = self
             .lock
@@ -422,6 +455,10 @@ impl Repository {
             notes.join(" · ")
         );
         ensure!(!writes.is_empty(), i18n::fmt!(no_safe_resolutions, summary));
+        if let (Some(pull), Some(text)) = (&round.pull, checkpoint) {
+            self.confirm_recovery(pull, text)?;
+            round.check_operation(self)?;
+        }
         let current = transaction::apply(self, round, writes, library, c)?;
         let entries = entries(writes);
         if let Some(message) = &round.message {
@@ -606,8 +643,15 @@ impl Repository {
                 library.check(&BTreeSet::new())?;
                 (false, notes.join(" · "))
             } else {
-                let result =
-                    self.apply_round(&round, &writes, &library, &notes, &mut session.draft, c)?;
+                let result = self.apply_round(
+                    &round,
+                    &writes,
+                    &library,
+                    &notes,
+                    &mut session.draft,
+                    c,
+                    (index == 0 && session.trial.is_none()).then_some(""),
+                )?;
                 if session.trial.is_some() && rehearsal::manual_rebase(&round) {
                     (self.advance_preview_rebase()?, result.1)
                 } else {

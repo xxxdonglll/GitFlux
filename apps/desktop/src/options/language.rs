@@ -27,6 +27,7 @@ pub(super) fn placeholders() -> [SharedString; ApiKey as usize + 1] {
         text.remote_name.into(),
         text.optional_validator_exe_outside_repository.into(),
         text.optional_unity_yamlmerge_exe.into(),
+        text.recovery_keep.into(),
         text.api_key_placeholder.into(),
     ]
 }

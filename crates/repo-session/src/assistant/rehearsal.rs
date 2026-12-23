@@ -4,6 +4,8 @@ use super::*;
 use ring::digest::{Context as Hash, SHA256};
 use std::path::{Path, PathBuf};
 
+mod native;
+pub use native::NativePreviewOptions;
 pub enum ConflictActivity {
     Round(usize, usize, &'static str),
     File(ai::FileProgress),
@@ -58,12 +60,18 @@ pub struct ConflictPreview {
     initial: Round,
     access: RepoAccess,
     operation: (Vec<u8>, Vec<u8>),
+    native: Option<ai_core::ConflictStamp>,
     rounds: Vec<PlannedRound>,
     summary: String,
 }
 impl ConflictPreview {
     pub fn summary(&self) -> &str {
         &self.summary
+    }
+    pub fn completed_prefix(&self) -> Option<usize> {
+        let last = self.rounds.last()?;
+        (self.rounds.len() > 1 && !last.skipped.is_empty() && last.writes.is_empty())
+            .then(|| self.rounds.len() - 1)
     }
     pub fn rounds(&self) -> usize {
         self.rounds.len()
@@ -107,6 +115,9 @@ impl ConflictPreview {
                 && self.operation == operation(repo, None, c)?,
             stale
         );
+        if let Some(stamp) = &self.native {
+            stamp.verify(&repo.native_stamp(self.access, c)?)?;
+        }
         self.initial.check_operation(repo)?;
         for f in &self.initial.inputs {
             ensure!(repo.disk_matches(f)?, stale)
@@ -340,6 +351,7 @@ impl Repository {
             initial,
             access,
             operation: stamp,
+            native: None,
             summary,
             rounds: session
                 .trial
@@ -360,10 +372,18 @@ impl Repository {
     pub fn apply_conflict_preview_observed(
         &self,
         preview: ConflictPreview,
+        progress: impl FnMut(usize, bool) -> Result<()>,
+    ) -> ConflictReport {
+        self.apply_conflict_preview_with_draft(preview, "", progress)
+    }
+    pub fn apply_conflict_preview_with_draft(
+        &self,
+        preview: ConflictPreview,
+        original_draft: &str,
         mut progress: impl FnMut(usize, bool) -> Result<()>,
     ) -> ConflictReport {
         let mut draft = vec![];
-        let result = self.replay_preview(preview, &mut draft, &mut progress);
+        let result = self.replay_preview(preview, &mut draft, &mut progress, original_draft);
         ConflictReport { result, draft }
     }
     fn replay_preview(
@@ -371,6 +391,7 @@ impl Repository {
         preview: ConflictPreview,
         draft: &mut Vec<String>,
         progress: &mut dyn FnMut(usize, bool) -> Result<()>,
+        original_draft: &str,
     ) -> Result<String> {
         let c = Cancel::default();
         ensure!(preview.can_apply(), i18n::ui().no_safe_result_to_write);
@@ -383,9 +404,18 @@ impl Repository {
             trial: None,
         };
         let mut history = vec![];
+        let mut previous = None::<ai_core::ConflictStamp>;
         for (i, step) in preview.rounds.iter().enumerate() {
             let mut run = || -> Result<String> {
-                let round = self.round(&session, &c, Some(preview.access))?;
+                if let Some(stamp) = &previous {
+                    stamp.verify(&self.native_stamp(preview.access, &c)?)?;
+                }
+                let round = self.capture_round(
+                    &session,
+                    &c,
+                    Some(preview.access),
+                    preview.native.is_some(),
+                )?;
                 ensure!(
                     round.status.unmerged == step.unmerged
                         && Self::staged_keys(&round.status) == step.staged
@@ -404,8 +434,15 @@ impl Repository {
                     return Ok(i18n::fmt!(remaining_conflicts, step.skipped.len()));
                 }
                 progress(i + 1, false)?;
-                let (mut more, summary) =
-                    self.apply_round(&round, &step.writes, &library, &step.notes, draft, &c)?;
+                let (mut more, summary) = self.apply_round(
+                    &round,
+                    &step.writes,
+                    &library,
+                    &step.notes,
+                    draft,
+                    &c,
+                    (i == 0).then_some(original_draft),
+                )?;
                 if step.message.is_some()
                     && (!step.skipped.is_empty()
                         || (!more && !manual_rebase(&round) && round.pull.is_none()))
@@ -416,6 +453,9 @@ impl Repository {
                     more = self.advance_preview_rebase()?
                 }
                 ensure!(more == (i + 1 < preview.rounds.len()), stale);
+                if more && preview.native.is_some() {
+                    previous = Some(self.native_stamp(preview.access, &c)?);
+                }
                 progress(i + 1, true)?;
                 Ok(summary)
             };

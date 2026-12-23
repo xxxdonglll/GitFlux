@@ -29,6 +29,7 @@ pub fn describe(
     pending: usize,
     dirty: bool,
     examples: &[String],
+    single: bool,
 ) -> String {
     let what = match kind {
         git_model::Workflow::Lfs => {
@@ -42,6 +43,8 @@ pub fn describe(
         i18n::ui().dirty_submodule_warning
     } else if pending == 0 {
         i18n::ui().no_update_needed
+    } else if single {
+        i18n::ui().module_checkout_one
     } else if kind == git_model::Workflow::Submodules {
         i18n::ui().submodule_checkout_warning
     } else {

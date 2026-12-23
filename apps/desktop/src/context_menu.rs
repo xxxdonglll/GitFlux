@@ -12,7 +12,10 @@ pub enum Target {
     Filter,
     Ai(assistant::Purpose),
     Commit(String),
+    Submodules,
+    Submodule(String, bool),
     Stash(git_model::StashEntry),
+    Backup(String),
     Branch(String),
     Tag(String),
     Remote(String),
@@ -155,6 +158,27 @@ impl Desktop {
                 ("close-all", i18n::ui().close_all_repositories),
             ],
             Target::Filter => &workspace::Filter::ALL.map(|v| ("filter", v.label())),
+            Target::Submodules => &[
+                ("modules-refresh", i18n::ui().refresh),
+                ("modules-all", i18n::ui().module_update_all),
+            ],
+            Target::Submodule(_, initialized) => &[
+                ("module-open", i18n::ui().module_open),
+                (
+                    "module-update",
+                    if *initialized {
+                        i18n::ui().module_update_one
+                    } else {
+                        i18n::ui().module_init
+                    },
+                ),
+                ("modules-refresh", i18n::ui().refresh),
+                ("modules-all", i18n::ui().module_update_all),
+            ],
+            Target::Backup(_) => &[
+                ("delete-backup", i18n::ui().delete_history_backup),
+                ("clear-backups", i18n::ui().clear_history_backups),
+            ],
             Target::Stash(_) => &[
                 ("view", i18n::ui().view_stash),
                 ("apply", i18n::ui().apply_stash),
@@ -246,6 +270,12 @@ impl Desktop {
     }
     pub(super) fn context_available(&self, target: &Target, cmd: &str) -> bool {
         let available = match (target, cmd) {
+            (Target::Backup(id), _) => self.refs.backups.contains(id),
+            (Target::Submodule(_, initialized), "module-open") => *initialized,
+            (Target::Submodule(path, _), "module-update") => self.modules.can_update(path),
+            (Target::Submodules | Target::Submodule(..), "modules-all") => {
+                self.modules.can_update_all()
+            }
             (Target::File(f), "edit") => self
                 .status
                 .unmerged
@@ -401,6 +431,16 @@ impl Desktop {
                 s.browser.view.filter = workspace::Filter::ALL[i];
                 s.change_view(cx);
             }
+            (Target::Submodules | Target::Submodule(..), "modules-refresh") => {
+                s.refresh_submodules(cx)
+            }
+            (Target::Submodules | Target::Submodule(..), "modules-all") => {
+                s.inspect_assets(git_model::Workflow::Submodules, cx)
+            }
+            (Target::Submodule(path, _), "module-open") => s.open_submodule(path.clone(), cx),
+            (Target::Submodule(path, _), "module-update") => s.inspect_submodule(path.clone(), cx),
+            (Target::Backup(id), "delete-backup") => s.confirm_delete_backup(id.clone(), cx),
+            (Target::Backup(_), "clear-backups") => s.confirm_clear_backups(),
             (Target::Stash(entry), "view") => s.view_stash(entry.clone(), cx),
             (Target::Stash(entry), action) => s.confirm_stash(entry.clone(), action),
             (Target::Commit(oid), "sha") => {

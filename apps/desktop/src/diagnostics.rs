@@ -72,6 +72,10 @@ impl Desktop {
             return;
         }
         match self.diagnostics.scenario.as_str() {
+            "pull-recovery" if !self.timeline.rows.is_empty() => {
+                self.diagnostics.done = true;
+                self.open_recovery(w, cx);
+            }
             "ime"
                 if self.page == Page::Files
                     && !self.browser.pending

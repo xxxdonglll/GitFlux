@@ -1,20 +1,23 @@
 use super::*;
-use conflict_agent::{Kind, Program};
+use conflict_agent::{Kind, Program, TrialFailure};
+mod trial;
+use trial::{Outcome, Trial};
 
 #[derive(Default)]
 pub(crate) struct PanelState {
     pub(crate) cancel: Cancel,
     program: Option<Program>,
+    alternatives: Vec<Program>,
     status: String,
     running: bool,
     details: bool,
     confirm: bool,
-    trial: bool,
+    trial: Option<Trial>,
     login_code: Option<String>,
 }
 impl PanelState {
     pub(super) fn should_recheck(&self) -> bool {
-        self.confirm || self.trial
+        self.confirm || self.trial.is_some()
     }
     fn picker_token(&mut self) -> Cancel {
         // Keep the successful trial watcher alive if the picker is dismissed.
@@ -27,9 +30,10 @@ impl PanelState {
     fn scan(&mut self) -> Cancel {
         let token = engine::next(&mut self.cancel);
         self.status = i18n::ui().agent_detecting.into();
-        self.trial = false;
+        self.trial = None;
         self.running = true;
         self.program = None;
+        self.alternatives.clear();
         self.confirm = false;
         self.login_code = None;
         token
@@ -49,6 +53,8 @@ impl PanelState {
             Ok((Some(exe), auth)) => {
                 let label = if !exe.trusted(ai) {
                     t.agent_untrusted
+                } else if !exe.alternate() && !exe.native_allowed() && !auth {
+                    t.agent_native_required
                 } else if auth {
                     t.agent_pending
                 } else {
@@ -66,24 +72,39 @@ impl PanelState {
             return None;
         }
         self.confirm = false;
-        self.trial = !login;
+        self.trial = (!login).then(Trial::new);
         self.running = true;
-        self.status = if login {
-            i18n::ui().agent_login_wait
-        } else {
-            i18n::ui().agent_testing
+        if login {
+            self.status = i18n::ui().agent_login_wait.into();
         }
-        .into();
         Some(engine::next(&mut self.cancel))
     }
-    fn complete(&mut self, token: &Cancel, status: String) -> bool {
+    fn complete(&mut self, token: &Cancel, result: anyhow::Result<String>) -> bool {
         if token.cancelled() {
             return false;
         }
-        self.status = status;
+        if let Some(trial) = &mut self.trial {
+            let outcome = match result {
+                Ok(model) => Outcome::Passed(model),
+                Err(e) => Outcome::Failed(TrialFailure::diagnose(trial.progress.stage(), &e)),
+            };
+            trial.finish(outcome);
+        } else {
+            self.status = result.unwrap_or_else(|e| e.to_string());
+        }
         self.running = false;
         self.login_code = None;
         true
+    }
+    fn stop(&mut self) {
+        self.cancel.cancel();
+        self.login_code = None;
+        self.running = false;
+        if let Some(trial) = &mut self.trial {
+            trial.finish(Outcome::Cancelled);
+        } else {
+            self.status = i18n::ui().stopped_waiting.into();
+        }
     }
 }
 impl Drop for PanelState {
@@ -105,9 +126,18 @@ impl Desktop {
         let draft = p.draft.clone();
         let repo = self.repo.as_ref().map(|r| r.path().to_owned());
         let token = p.agent.scan();
+        let c = token.clone();
         engine::worker(
             cx,
-            move || kind.probe(&draft, repo.as_deref()),
+            move || {
+                let (selected, others) =
+                    kind.settings_scan(&draft, repo.as_deref(), &|| c.cancelled());
+                let selected = selected.map(|p| {
+                    let auth = p.as_ref().is_some_and(Program::login_detected);
+                    (p, auth)
+                });
+                Ok((selected, others))
+            },
             move |s, result, _| {
                 if token.cancelled() {
                     return;
@@ -115,7 +145,9 @@ impl Desktop {
                 let Some(p) = s.options.selectors.as_mut().filter(|p| p.kind() == kind) else {
                     return;
                 };
-                p.agent.detected(&token, result, &p.draft);
+                let (selected, others) = result.unwrap_or_else(|e| (Err(e), vec![]));
+                p.agent.alternatives = others;
+                p.agent.detected(&token, selected, &p.draft);
             },
         )
     }
@@ -149,44 +181,6 @@ impl Desktop {
         })
         .detach();
     }
-    fn install_agent(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.options.selectors.as_mut() else {
-            return;
-        };
-        if p.agent.running {
-            return;
-        }
-        let token = engine::next(&mut p.agent.cancel);
-        let c = token.clone();
-        let kind = p.kind();
-        p.agent.status = i18n::ui().agent_installing.into();
-        p.agent.running = true;
-        let root = self.repo.as_ref().map(|r| r.path().to_owned());
-        engine::worker(
-            cx,
-            move || kind.install(root.as_deref(), &|| c.cancelled()),
-            move |s, result, cx| {
-                if token.cancelled() {
-                    return;
-                }
-                if let Some(p) = s.options.selectors.as_mut().filter(|p| p.kind() == kind) {
-                    p.agent.running = false;
-                    match result {
-                        Ok(program) => {
-                            kind.select(
-                                &mut p.draft,
-                                Some(program.path),
-                                Some(program.fingerprint),
-                            );
-                            s.detect_agent(cx)
-                        }
-                        Err(e) => p.agent.status = e.to_string(),
-                    }
-                }
-            },
-        );
-        cx.notify()
-    }
     fn agent_action(&mut self, login: bool, cx: &mut Context<Self>) {
         let Some(p) = self.options.selectors.as_mut() else {
             return;
@@ -194,10 +188,17 @@ impl Desktop {
         let Some(program) = p.agent.program.clone().filter(|v| v.trusted(&p.draft)) else {
             return;
         };
+        if login && !program.alternate() {
+            return;
+        }
         let Some(token) = p.agent.begin_action(login) else {
             return;
         };
         let c = token.clone();
+        let progress = p.agent.trial.as_ref().map(|v| v.progress.clone());
+        if progress.is_some() {
+            self.tick_agent_trial(token.clone(), cx);
+        }
         let show = token.clone();
         let (send, recv) = async_channel::bounded(1);
         cx.spawn(async move |this, cx| {
@@ -217,20 +218,19 @@ impl Desktop {
         engine::worker(
             cx,
             move || {
-                if login {
+                if let Some(progress) = progress {
+                    let changed = program.watch_package()?;
+                    let model = program.trial_with_progress(&|| c.cancelled(), &progress)?;
+                    anyhow::ensure!(!changed(), i18n::ui().agent_stale);
+                    let observed = program
+                        .observed_files()
+                        .ok_or_else(|| anyhow::anyhow!(i18n::ui().agent_stale))?;
+                    Ok((model, Some((program, observed, changed))))
+                } else {
                     program.login(&|| c.cancelled(), |code| {
                         let _ = send.try_send(code);
                     })?;
                     Ok((i18n::ui().agent_login_done.to_string(), None))
-                } else {
-                    let model = program.trial(&|| c.cancelled())?;
-                    let observed = program
-                        .observed_files()
-                        .ok_or_else(|| anyhow::anyhow!(i18n::ui().agent_stale))?;
-                    Ok((
-                        format!("{} · {model}", i18n::ui().agent_ok),
-                        Some((program, observed)),
-                    ))
                 }
             },
             move |s, result, cx| {
@@ -238,15 +238,18 @@ impl Desktop {
                     return;
                 }
                 if let Some(p) = s.options.selectors.as_mut() {
-                    let (status, watch) = result.unwrap_or_else(|e| (e.to_string(), None));
+                    let (status, watch) = match result {
+                        Ok((message, watch)) => (Ok(message), watch),
+                        Err(error) => (Err(error), None),
+                    };
                     if !p.agent.complete(&token, status) {
                         return;
                     }
-                    let Some((program, observed)) = watch else {
-                        p.agent.trial = false;
+                    let Some((program, observed, changed)) = watch else {
                         token.cancel();
                         return;
                     };
+                    program.remember(&mut p.draft);
                     cx.spawn(async move |this, cx| {
                         let executor = cx.background_executor().clone();
                         let clock = executor.clone();
@@ -254,6 +257,7 @@ impl Desktop {
                         executor
                             .spawn(async move {
                                 while !stop.cancelled()
+                                    && !changed()
                                     && program.observed_files().as_ref() == Some(&observed)
                                 {
                                     clock.timer(std::time::Duration::from_secs(2)).await;
@@ -306,32 +310,82 @@ impl Desktop {
                             }),
                         )),
                 )
+                .when(a.trial.is_none(), |panel| {
+                    panel.child(
+                        div()
+                            .text_color(rgb(palette().muted))
+                            .child(a.status.clone()),
+                    )
+                });
+        if let Some(program) = &a.program {
+            let mut line = vec![kind.protocol()];
+            if program.is_desktop() {
+                line.push("DeepSeek Harness · Electron")
+            }
+            if program.is_node() {
+                line.push("Node.js")
+            }
+            if !program.version_label().is_empty() {
+                line.push(program.version_label())
+            }
+            if program.signed() {
+                line.push(t.agent_signed)
+            }
+            panel = panel
                 .child(
                     div()
-                        .text_color(rgb(palette().muted))
-                        .child(a.status.clone()),
-                );
-        if a.program.as_ref().is_some_and(Program::official) {
-            panel = panel.child(div().text_color(rgb(palette().link)).child(format!(
-                "{} · {}",
-                kind.protocol(),
-                kind.version()
-            )));
-        }
-        if a.details || !trusted && a.program.is_some() {
-            let path = a
-                .program
-                .as_ref()
-                .map(|v| v.path.as_path())
-                .or_else(|| kind.configured(&p.draft));
-            panel = panel.child(div().text_color(rgb(palette().link)).child(kind.protocol()));
-            if let Some(path) = path {
-                panel = panel.child(
-                    div()
-                        .min_w_0()
-                        .text_size(px(12.))
-                        .child(path.display().to_string()),
+                        .text_color(rgb(palette().link))
+                        .child(line.join(" · ")),
                 )
+                .child(div().text_size(px(12.)).child(format!(
+                    "{} · {}",
+                    t.agent_source,
+                    program.login_label()
+                )));
+            let entry = program.cli_entry();
+            for (index, (label, path)) in [
+                (t.agent_exec_path, Some(program.executable())),
+                (t.agent_cli_path, entry.as_deref()),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let Some(path) = path {
+                    let full = path.display().to_string().replace('/', "\\");
+                    let visible = full.replace('\\', "\\\u{200b}");
+                    panel = panel.child(
+                        row()
+                            .items_start()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(palette().muted))
+                                    .child(label),
+                            )
+                            .child(div().min_w_0().flex_1().text_size(px(12.)).child(visible))
+                            .child(
+                                button(("agent-copy-path", index), t.agent_copy_path, false)
+                                    .h(px(24.))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            full.clone(),
+                                        ));
+                                    })),
+                            ),
+                    );
+                }
+            }
+        }
+        if a.details || !trusted && (a.program.is_some() || !a.alternatives.is_empty()) {
+            if a.program.is_none()
+                && let Some(path) = kind.configured(&p.draft)
+            {
+                panel = panel.child(div().min_w_0().text_size(px(12.)).child(format!(
+                    "{} · {}",
+                    t.agent_browse,
+                    path.display()
+                )))
             }
             if let Some(v) = &a.program {
                 panel = panel.child(
@@ -340,10 +394,82 @@ impl Desktop {
                         .child(format!("SHA-256 · {}", v.fingerprint)),
                 );
             }
+            if a.program.as_ref().is_some_and(Program::is_node) {
+                panel = panel.child(div().text_size(px(12.)).child(t.agent_manifest));
+            }
+            if a.program.as_ref().is_some_and(Program::is_desktop) {
+                panel = panel.child(div().text_size(px(12.)).child(t.agent_desktop_manifest));
+            }
             if trusted {
                 panel = panel.child(t.agent_trusted);
             }
             if !a.running && !a.confirm {
+                if !a.alternatives.is_empty() {
+                    panel = panel.child(t.agent_other_versions);
+                    for (i, other) in a.alternatives.iter().enumerate() {
+                        let path = other.path.clone();
+                        panel = panel.child(
+                            row()
+                                .gap(px(6.))
+                                .child(button(("agent-pick", i), t.agent_browse, false).on_click(
+                                    cx.listener(move |s, _, _, cx| {
+                                        if let Some(p) = s
+                                            .options
+                                            .selectors
+                                            .as_mut()
+                                            .filter(|p| p.kind() == kind)
+                                        {
+                                            kind.select(&mut p.draft, Some(path.clone()), None);
+                                            s.detect_agent(cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_size(px(12.))
+                                        .child(other.path.display().to_string()),
+                                ),
+                        );
+                    }
+                }
+                if let Some(program) = &a.program {
+                    let (native, other) = match kind {
+                        Kind::Codex => (t.agent_native_codex, t.agent_dedicated),
+                        Kind::Dsh => (t.agent_native_dsh, t.agent_key),
+                    };
+                    let mut sources = row().flex_wrap().gap(px(6.));
+                    for (id, label, value) in
+                        [("agent-native", native, false), ("agent-alt", other, true)]
+                    {
+                        sources = sources.child(
+                            choice(id, label, program.alternate() == value).on_click(cx.listener(
+                                move |s, _, _, cx| {
+                                    if let Some(p) = s
+                                        .options
+                                        .selectors
+                                        .as_mut()
+                                        .filter(|p| p.kind() == kind && !p.agent.running)
+                                    {
+                                        match kind {
+                                            Kind::Codex => p.draft.codex_use_dedicated = value,
+                                            Kind::Dsh => p.draft.dsh_use_key = value,
+                                        }
+                                        s.detect_agent(cx);
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        );
+                    }
+                    panel = panel.child(sources).child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(palette().muted))
+                            .child(t.agent_switch_notice),
+                    );
+                }
                 let direct = kind.direct(&p.draft);
                 let mut route = row().flex_wrap().gap(px(6.));
                 for (id, label, value) in [
@@ -388,11 +514,7 @@ impl Desktop {
             actions = actions.child(button("agent-stop", t.cancel, false).on_click(cx.listener(
                 |s, _, _, cx| {
                     if let Some(p) = &mut s.options.selectors {
-                        p.agent.cancel.cancel();
-                        p.agent.login_code = None;
-                        p.agent.running = false;
-                        p.agent.trial = false;
-                        p.agent.status = i18n::ui().stopped_waiting.into();
+                        p.agent.stop();
                     }
                     cx.notify();
                 },
@@ -419,41 +541,37 @@ impl Desktop {
                     )),
                 );
         } else {
-            if a.program.is_none() {
-                actions = actions.child(
-                    button(
-                        "agent-download",
-                        format!("{} {name} {}", t.agent_install, kind.version()),
-                        true,
-                    )
-                    .on_click(cx.listener(|s, _, _, cx| s.install_agent(cx))),
-                );
-            } else if !trusted {
+            if a.program
+                .as_ref()
+                .is_some_and(|v| !trusted || (!v.alternate() && !v.native_allowed()))
+            {
                 actions = actions.child(button("agent-trust", t.agent_trust, true).on_click(
                     cx.listener(|s, _, _, cx| {
                         if let Some(p) = &mut s.options.selectors
                             && let Some(v) = p.agent.program.as_ref()
                         {
-                            v.kind.select(
-                                &mut p.draft,
-                                Some(v.path.clone()),
-                                Some(v.fingerprint.clone()),
-                            );
+                            v.kind
+                                .select(&mut p.draft, Some(v.path.clone()), Some(v.approval()));
                             s.detect_agent(cx);
                         }
                         cx.notify()
                     }),
                 ));
-            } else {
-                actions = actions.child(button("agent-test", t.agent_try, true).on_click(
-                    cx.listener(|s, _, _, cx| {
+            } else if trusted {
+                let label = if a.trial.as_ref().is_some_and(Trial::retryable) {
+                    t.agent_trial_retry
+                } else {
+                    t.agent_try
+                };
+                actions = actions.child(button("agent-test", label, true).on_click(cx.listener(
+                    |s, _, _, cx| {
                         if let Some(p) = &mut s.options.selectors {
                             p.agent.confirm = true
                         }
                         cx.notify()
-                    }),
-                ));
-                if kind == Kind::Codex {
+                    },
+                )));
+                if kind == Kind::Codex && p.draft.codex_use_dedicated {
                     actions = actions.child(
                         button("agent-login", t.agent_login, false)
                             .on_click(cx.listener(|s, _, _, cx| s.agent_action(true, cx))),
@@ -493,7 +611,11 @@ impl Desktop {
                 }
             }
         }
-        panel.child(actions)
+        // Keep the result beside the controls even when configuration details
+        // and long executable paths push the top of the panel out of view.
+        panel
+            .when_some(a.trial.as_ref(), |panel, trial| panel.child(trial.view(cx)))
+            .child(actions)
     }
 }
 
@@ -501,6 +623,30 @@ impl Desktop {
 mod tests {
     use super::{Kind, PanelState, native};
     use std::fs;
+    #[test]
+    fn failed_cancelled_and_retried_trials_do_not_share_results() {
+        let mut state = PanelState::default();
+        state.confirm = true;
+        let token = state.begin_action(false).unwrap();
+        assert!(state.complete(&token, Err(anyhow::anyhow!(i18n::ui().agent_timeout))));
+        let trial = state.trial.as_ref().unwrap();
+        assert!(trial.retryable());
+        assert!(
+            matches!(&trial.result,Some((_,super::Outcome::Failed(f))) if f.reason==i18n::ui().agent_trial_timeout)
+        );
+        state.confirm = true;
+        let retry = state.begin_action(false).unwrap();
+        assert!(token.cancelled() && state.trial.as_ref().unwrap().result.is_none());
+        state.stop();
+        assert!(!state.complete(&retry, Ok("late".into())));
+        assert!(matches!(
+            &state.trial.as_ref().unwrap().result,
+            Some((_, super::Outcome::Cancelled))
+        ));
+        state.scan();
+        assert!(state.trial.is_none());
+    }
+
     #[test]
     fn detection_trial_and_late_completion_are_independent_of_builtin_binding() -> anyhow::Result<()>
     {
@@ -519,17 +665,34 @@ mod tests {
             assert!(state.running && state.status == t.agent_detecting);
             state.detected(&scan, Ok((None, true)), &ai);
             assert_eq!(state.status, t.agent_absent);
+            for message in [
+                t.agent_timeout,
+                t.agent_trial_unknown,
+                t.agent_account_models,
+                t.agent_protocol,
+                t.agent_home_blocked,
+                t.agent_no_auth,
+            ] {
+                state.detected(&scan, Err(anyhow::anyhow!(message)), &ai);
+                assert_eq!(state.status, message);
+            }
             kind.select(&mut ai, Some(path.clone()), None);
             let program = kind.detect(&ai, None)?.unwrap();
             state.detected(&scan, Ok((Some(program.clone()), true)), &ai);
             assert_eq!(state.status, t.agent_untrusted);
+            state.alternatives.push(program.clone());
+            state.detected(&scan, Err(anyhow::anyhow!(t.agent_runtime_missing)), &ai);
+            assert_eq!(state.status, t.agent_runtime_missing);
+            state.alternatives.clear();
+            state.detected(&scan, Err(anyhow::anyhow!(t.agent_runtime_missing)), &ai);
+            assert_eq!(state.status, t.agent_runtime_missing);
             kind.select(
                 &mut ai,
                 Some(path.clone()),
                 Some(program.fingerprint.clone()),
             );
             state.detected(&scan, Ok((Some(program.clone()), false)), &ai);
-            assert_eq!(state.status, t.agent_needs_login);
+            assert_eq!(state.status, t.agent_native_required);
             state.detected(&scan, Ok((Some(program), true)), &ai);
             assert_eq!(state.status, t.agent_pending);
             assert!(state.begin_action(false).is_none());
@@ -537,18 +700,21 @@ mod tests {
             let old = state.begin_action(false).unwrap();
             assert!(state.begin_action(false).is_none());
             let next = state.scan();
-            assert!(!state.complete(&old, t.agent_ok.into()));
+            assert!(!state.complete(&old, Ok("late".into())));
             assert!(state.running && state.status == t.agent_detecting);
             state.detected(&next, Err(anyhow::anyhow!(t.agent_invalid)), &ai);
             assert_eq!(state.status, t.agent_invalid);
             assert!(state.program.is_none());
-            assert!(!state.complete(&old, t.agent_ok.into()));
+            assert!(!state.complete(&old, Ok("late".into())));
             let request = state.scan();
             state.detected(&request, Ok((kind.detect(&ai, None)?, true)), &ai);
             state.confirm = true;
             let trial = state.begin_action(false).unwrap();
-            assert!(state.complete(&trial, t.agent_ok.into()));
-            assert!(state.should_recheck() && state.status == t.agent_ok);
+            assert!(state.complete(&trial, Ok("demo-model".into())));
+            assert!(state.should_recheck());
+            assert!(
+                matches!(state.trial.as_ref().unwrap().result.as_ref(),Some((_,super::Outcome::Passed(model))) if model=="demo-model")
+            );
             let picker = state.picker_token();
             assert!(!trial.cancelled());
             let scan = state.scan();

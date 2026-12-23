@@ -48,7 +48,7 @@ fn live_trial() -> Result<()> {
     println!(
         "{} {} trial OK, model {}, {} ms",
         p.kind.label(),
-        p.kind.version(),
+        p.version_label(),
         model,
         start.elapsed().as_millis()
     );
@@ -56,7 +56,7 @@ fn live_trial() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Only a caller-selected local binary. No credentials, network or model."]
+#[ignore = "Native handshake in a disposable profile. No user credentials or prompts."]
 fn offline_handshake() -> Result<()> {
     let kind = if std::env::var_os("GITFLUX_TEST_DSH").is_some() {
         Kind::Dsh
@@ -65,8 +65,23 @@ fn offline_handshake() -> Result<()> {
     };
     let path =
         PathBuf::from(std::env::var_os("GITFLUX_TEST_AGENT").context("select test executable")?);
-    let program = Program::inspect(kind, path, None)?;
+    let mut prefs = AiPreferences::default();
+    kind.select(&mut prefs, Some(path), None);
+    let program = kind
+        .detect(&prefs, None)?
+        .context("offline program not found")?;
+    println!(
+        "{} · {} · {} · signed={} · node={}",
+        kind.label(),
+        program.version_label(),
+        program.path.display(),
+        program.signed(),
+        program.is_node()
+    );
     let mut session = Session::start(&program, Mode::Offline, &|| false)?;
+    session.rpc.interact = Some(std::sync::Arc::new(|_| {
+        anyhow::bail!("unexpected interaction")
+    }));
     let root = session.dir.path().to_owned();
     assert_eq!(fs::read_dir(session.workspace())?.count(), 0);
     assert!(!root.join("home/auth.json").exists());
@@ -106,7 +121,7 @@ fn dsh_offline_prompt() -> Result<()> {
     let exe = dir.path().join(Kind::Dsh.exe());
     fs::copy(&program.path, &exe)?;
     ensure!(
-        digest(fs::File::open(&exe)?)? == Kind::Dsh.pinned(),
+        digest(fs::File::open(&exe)?)? == Kind::Dsh.legacy_fingerprint(),
         "DSH version"
     );
     let (job, tx, rx) = windows::launch(
@@ -292,12 +307,17 @@ fn codex_external_sign_in_is_scoped_and_server_errors_are_redacted() {
 fn old_protocol_and_malformed_output_are_rejected_without_echo() {
     for data in [
         b"{\"id\":1,\"result\":{\"protocolVersion\":0}}\n".as_slice(),
+        b"{\"id\":1,\"result\":{}}\n",
         b"bad secret\n",
         b"",
     ] {
         let mut rpc = protocol::Rpc::new(Kind::Dsh, std::io::sink(), data);
         let err = rpc.initialize(&|| false).unwrap_err();
         assert!(!err.to_string().contains("secret"));
+        assert_eq!(
+            err.to_string() == i18n::ui().agent_acp_incompatible,
+            data.starts_with(b"{\"id\":1,\"result\":{\"protocolVersion\"")
+        );
     }
 }
 
@@ -526,10 +546,11 @@ fn clean_profile_detection_never_starts_an_untrusted_program() -> Result<()> {
             ])
             .env(CHILD, "isolated")
             .env("USERPROFILE", tmp.path())
+            .env("ProgramFiles", tmp.path())
             .env("PATH", std::env::join_paths([tmp.path(), tmp.path()])?)
             .env("APPDATA", tmp.path())
             .env("LOCALAPPDATA", tmp.path())
-            .env_remove("DEEPSEEK_API_KEY")
+            .env("DEEPSEEK_API_KEY", "synthetic-key-only")
             .output()?;
         ensure!(
             result.status.success(),
@@ -577,6 +598,26 @@ fn clean_profile_detection_never_starts_an_untrusted_program() -> Result<()> {
     }
     account_change_before_launch(&base, &ai)?;
     synthetic_logins(&base, &ai)?;
+    discovery::versions(&base, &bytes)?;
+    // Legacy install paths remain discoverable. A matching name alone must
+    // never grant trust or cause the tool to be replaced.
+    for kind in [Kind::Codex, Kind::Dsh] {
+        let path = kind.legacy_path()?;
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut fixture = bytes;
+        fixture[126] = 42;
+        fs::write(&path, fixture)?;
+        let prefs = AiPreferences::default();
+        let program = kind
+            .candidates(&prefs, None)?
+            .into_iter()
+            .find(|p| p.path == path)
+            .context("legacy program not found")?;
+        ensure!(!program.trusted(&prefs) && fs::read(&path)? == fixture);
+        let mut recognized = program;
+        recognized.fingerprint = kind.legacy_fingerprint().into();
+        ensure!(recognized.official() && recognized.version_label() == kind.legacy_version());
+    }
     let saved: AiPreferences = serde_json::from_str(&serde_json::to_string(&ai)?)?;
     for kind in [Kind::Dsh, Kind::Codex] {
         ensure!(kind.configured(&saved) == kind.configured(&ai));
@@ -588,7 +629,9 @@ fn clean_profile_detection_never_starts_an_untrusted_program() -> Result<()> {
 
 #[cfg(windows)]
 fn account_change_before_launch(base: &Path, ai: &AiPreferences) -> Result<()> {
-    let program = Program::verified(Kind::Codex, ai, None)?;
+    let mut dedicated = ai.clone();
+    dedicated.codex_use_dedicated = true;
+    let program = Program::verified(Kind::Codex, &dedicated, None)?;
     let login = |account: &str| -> Result<()> {
         let v = Vault::lock(&profile()?.join("codex"), &|| false)?;
         let payload = json!({"tokens":{"account_id":account,"access_token":"synthetic-login"}});
@@ -662,7 +705,7 @@ fn account_change_before_launch(base: &Path, ai: &AiPreferences) -> Result<()> {
 
 #[test]
 fn dsh_incomplete_catalog_refreshes_once_without_sending_a_prompt() {
-    for available in [true, false] {
+    for (available, empty) in [(true, false), (false, false), (false, true)] {
         let mut rpc = simulated(Kind::Dsh, move |read, send| {
             let api = r#"["deepseek-official","deepseek-v4-flash"]"#;
             let flash = r#"["deepseek-account","deepseek-flash"]"#;
@@ -675,7 +718,12 @@ fn dsh_incomplete_catalog_refreshes_once_without_sending_a_prompt() {
                 json!({"sessionId":sid, "configOptions":[{"id":"model","currentValue":api,"options":groups}]})
             };
             assert_eq!(read()["method"], "session/new");
-            send(json!({"id":1,"result":catalog("first",false)}));
+            let first = if empty {
+                json!({"sessionId":"first","configOptions":[]})
+            } else {
+                catalog("first", false)
+            };
+            send(json!({"id":1,"result":first}));
             let close = read();
             assert_eq!(close["method"], "session/close");
             assert_eq!(close["params"]["sessionId"], "first");
@@ -716,11 +764,20 @@ fn synthetic_logins(base: &Path, ai: &AiPreferences) -> Result<()> {
     mock.chatgpt.get_or_insert_default().active = true;
     mock.chatgpt.as_mut().unwrap().account = "builtin-account".into();
     for kind in [Kind::Codex, Kind::Dsh] {
-        let mut p = Program::verified(kind, &mock, None)?;
+        let p = Program::verified(kind, &mock, None)?;
         ensure!(!p.login_detected());
         ensure!(p.credentials(&stop).is_err());
-        // Exercise credential selection without ever running this fixture.
-        p.fingerprint = kind.pinned().to_owned();
+        // An old trust record may not silently authorize the native grant.
+        ensure!(!p.native_allowed());
+        kind.select(&mut mock, Some(p.path.clone()), Some(p.approval()));
+        let p = Program::verified(kind, &mock, None)?;
+        ensure!(p.native_allowed() && !p.alternate());
+        if kind == Kind::Codex {
+            let vault = Vault::lock(&profile()?.join("codex"), &stop)?;
+            vault
+                .write(br#"{"tokens":{"account_id":"managed","access_token":"dedicated-only"}}"#)?;
+        }
+        ensure!(kind.has_credential());
         let (file, good, bad) = match kind {
             Kind::Codex => (
                 ".codex/auth.json",
@@ -739,13 +796,146 @@ fn synthetic_logins(base: &Path, ai: &AiPreferences) -> Result<()> {
         ensure!(p.login_detected());
         let identity = p.credentials(&stop)?.identity()?;
         ensure!(identity.starts_with("native/") && !identity.contains("fake-only"));
+        let mut alternate = mock.clone();
+        alternate.codex_use_dedicated = true;
+        alternate.dsh_use_key = true;
+        let other = Program::verified(kind, &alternate, None)?;
+        ensure!(other.login_detected() && other.login_label() != p.login_label());
+        ensure!(!other.credentials(&stop)?.identity()?.starts_with("native/"));
+        if kind == Kind::Codex {
+            fs::write(&file, good.replace("fake-only", "refreshed"))?;
+            ensure!(p.credentials(&stop)?.identity()? == identity);
+            fs::write(&file, good.replace("agent-account", "other-account"))?;
+            ensure!(p.credentials(&stop)?.identity()? != identity);
+        }
         let seen = p.observed_files();
         fs::write(&file, bad)?;
         ensure!(p.observed_files() != seen && p.credentials(&stop).is_err());
         fs::remove_file(file)?;
-        ensure!(!p.login_detected());
+        ensure!(!p.login_detected() && p.credentials(&stop).is_err());
+        ensure!(other.credentials(&stop).is_ok());
     }
     Ok(())
+}
+
+#[test]
+fn codex_trial_checks_the_final_answer_and_retains_safe_terminal_failures() {
+    for case in ["ok", "expired", "interrupted", "bad-reply"] {
+        let mut rpc = simulated(Kind::Codex, move |read, send| {
+            assert_eq!(read()["method"], "thread/start");
+            send(
+                json!({"id":1,"result":{"thread":{"id":"t","ephemeral":true},"sandbox":{"type":"readOnly"},"model":"test-model"}}),
+            );
+            assert_eq!(read()["method"], "turn/start");
+            send(json!({"id":2,"result":{"turn":{"id":"u"}}}));
+            if case == "expired" {
+                send(
+                    json!({"method":"error","params":{"threadId":"t","turnId":"u","willRetry":false,"error":{"message":"unauthorized private-token","code":401}}}),
+                );
+            }
+            if matches!(case, "ok" | "bad-reply") {
+                let text = if case == "ok" {
+                    r#"{"gitflux":"ok"}"#
+                } else {
+                    "private-token"
+                };
+                send(
+                    json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"agentMessage","text":text}}}),
+                );
+                send(
+                    json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}),
+                );
+                assert_eq!(read()["method"], "thread/unsubscribe");
+                send(json!({"id":3,"result":{}}));
+            } else {
+                send(
+                    json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"interrupted"}}}),
+                );
+            }
+        });
+        let progress = TrialProgress::default();
+        let response = trial::trial_request(&mut rpc, Path::new("empty"), &|| false, &progress);
+        if case == "ok" {
+            assert_eq!(response.unwrap(), "test-model");
+            continue;
+        }
+        let error = TrialFailure::diagnose(progress.stage(), &response.unwrap_err());
+        let t = i18n::ui();
+        assert_eq!(
+            error.reason,
+            match case {
+                "expired" => t.agent_trial_auth,
+                "interrupted" => t.agent_trial_stopped,
+                _ => t.agent_trial_invalid,
+            }
+        );
+        assert!(
+            !format!("{error:?}").contains("private-token") && !error.detail.contains("RPC · 0")
+        );
+    }
+}
+
+#[test]
+fn dsh_trial_distinguishes_stop_reasons_and_omits_unknown_text() {
+    let t = i18n::ui();
+    for (reason, expected) in [
+        ("max_tokens", t.agent_trial_limit),
+        ("refusal", t.agent_trial_refused),
+        ("cancelled", t.agent_trial_stopped),
+        ("private-token", t.agent_trial_unknown),
+    ] {
+        let mut rpc = simulated(Kind::Dsh, move |read, send| {
+            assert_eq!(read()["method"], "session/new");
+            send(json!({"id":1,"result":{"sessionId":"s"}}));
+            assert_eq!(read()["method"], "session/prompt");
+            send(json!({"id":2,"result":{"stopReason":reason}}));
+        });
+        let progress = TrialProgress::default();
+        let error =
+            trial::trial_request(&mut rpc, Path::new("empty"), &|| false, &progress).unwrap_err();
+        assert_eq!(progress.stage(), TrialStage::Request);
+        let failure = TrialFailure::diagnose(progress.stage(), &error);
+        assert_eq!(failure.reason, expected);
+        assert!(!failure.detail.contains("private-token") && !failure.detail.contains("RPC · 0"));
+    }
+}
+
+#[test]
+fn trial_diagnostics_only_include_safe_codes_and_hints() {
+    let t = i18n::ui();
+    for (code, reason, expected) in [
+        (401, "expired", t.agent_trial_auth),
+        (403, "", t.agent_trial_permission),
+        (429, "insufficient_quota", t.agent_trial_quota),
+        (429, "", t.agent_trial_rate),
+        (503, "", t.agent_trial_busy),
+        (-32603, "network", t.agent_trial_network),
+        (-32603, "timed out", t.agent_trial_timeout),
+        (-32601, "", t.agent_trial_version),
+        (-32603, "unknown model", t.agent_trial_model_missing),
+        (-32603, "", t.agent_trial_unknown),
+    ] {
+        let err = trial::rejection(
+            "initialize",
+            &json!({"code":code,"message":format!("{reason} secret-key acc401@example.invalid")}),
+            None,
+        );
+        let failure = TrialFailure::diagnose(TrialStage::Handshake, &err);
+        assert_eq!(failure.reason, expected);
+        assert!(failure.detail.contains(&code.to_string()));
+        assert!(!format!("{failure:?} {err:#}").contains("secret-key"));
+    }
+    for (message, expected) in [
+        (t.agent_timeout, t.agent_trial_timeout),
+        (t.agent_stale, t.agent_trial_changed),
+        (t.agent_runtime_missing, t.agent_runtime_missing),
+        (t.agent_acp_incompatible, t.agent_acp_incompatible),
+        ("private-token", t.agent_trial_unknown),
+    ] {
+        let failure = TrialFailure::diagnose(TrialStage::Handshake, &anyhow!(message));
+        assert_eq!(failure.reason, expected);
+        assert!(!format!("{failure:?}").contains("private-token"));
+    }
 }
 
 #[test]
@@ -776,11 +966,141 @@ fn trial_sends_exactly_one_fixed_message_and_rejects_invalid_or_expired_answers(
             assert_eq!(read()["method"], "session/close");
             send(json!({"id":3,"result":{}}));
         });
-        let reply = trial_request(&mut rpc, Path::new("empty"), &|| false);
+        let progress = TrialProgress::default();
+        let reply = trial::trial_request(&mut rpc, Path::new("empty"), &|| false, &progress);
         assert_eq!(reply.is_ok(), ok);
         if result == "expired" {
             let error = reply.unwrap_err().to_string();
             assert!(error.contains("401") && !error.contains("synthetic-login"));
         }
     }
+}
+
+#[cfg(windows)]
+mod discovery;
+
+#[test]
+fn native_codex_delegates_choices_input_and_tools_for_this_turn_only() -> Result<()> {
+    let mut rpc = simulated(Kind::Codex, |read, send| {
+        let msg = read();
+        assert_eq!(msg["params"], json!({"cwd":"copy","ephemeral":true}));
+        send(
+            json!({"id":1,"result":{"thread":{"id":"t","ephemeral":true},"sandbox":{"type":"workspaceWrite"},"model":"demo"}}),
+        );
+        assert_eq!(read()["method"], "turn/start");
+        send(json!({"id":2,"result":{"turn":{"id":"u"}}}));
+        let scope = json!({"threadId":"t","turnId":"u"});
+        for (n, method, mut params, expected) in [
+            (
+                5,
+                "item/commandExecution/requestApproval",
+                json!({"command":"git status","availableDecisions":["decline","accept"]}),
+                json!({"decision":"accept"}),
+            ),
+            (
+                6,
+                "item/fileChange/requestApproval",
+                json!({}),
+                json!({"decision":"decline"}),
+            ),
+            (
+                7,
+                "item/permissions/requestApproval",
+                json!({"permissions":{"network":{"enabled":true}}}),
+                json!({"permissions":{},"scope":"turn"}),
+            ),
+            (
+                8,
+                "item/tool/requestUserInput",
+                json!({"questions":[{"id":"n","question":"Which sheet?"},{"id":"m","question":"Which cell?","options":[{"label":"A1"},{"label":"B1"}]}]}),
+                json!({"answers":{"n":{"answers":["Sheet 2"]},"m":{"answers":["B1"]}}}),
+            ),
+        ] {
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(scope.as_object().unwrap().clone());
+            send(json!({"id":n,"method":method,"params":params}));
+            assert_eq!(read(), json!({"id":n,"result":expected}));
+        }
+        for item in [
+            json!({"type":"commandExecution","status":"completed","command":"private"}),
+            json!({"type":"reasoning","text":"private"}),
+            json!({"type":"agentMessage","phase":"commentary","text":"reading workbook"}),
+            json!({"type":"agentMessage","phase":"final_answer","text":"done"}),
+        ] {
+            send(
+                json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":item}}),
+            );
+        }
+        send(
+            json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}),
+        );
+        assert_eq!(read()["method"], "thread/unsubscribe");
+        send(json!({"id":3,"result":{}}));
+    });
+    let replies = Mutex::new(
+        vec![
+            Answer::Choice(1),
+            Answer::Choice(2),
+            Answer::Choice(1),
+            Answer::Text("Sheet 2".into()),
+            Answer::Choice(1),
+        ]
+        .into_iter(),
+    );
+    rpc.interact = Some(std::sync::Arc::new(move |n| match n {
+        Notice::Activity(s) => {
+            assert!(!s.contains("private"));
+            Ok(Answer::Ack)
+        }
+        Notice::Ask(_) => Ok(replies.lock().unwrap().next().unwrap()),
+    }));
+    assert_eq!(
+        rpc.generate(Path::new("copy"), "test", &|| false, &|| {}, &|_| Ok(()))?,
+        "done"
+    );
+    Ok(())
+}
+
+#[test]
+fn native_dsh_exact_acp_options_and_no_stale_or_replayed_prompt() -> Result<()> {
+    let mut rpc = simulated(Kind::Dsh, |read, send| {
+        assert_eq!(read()["method"], "session/new");
+        send(json!({"id":1,"result":{"sessionId":"s"}}));
+        assert_eq!(read()["method"], "session/prompt");
+        send(
+            json!({"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","title":"inspect sheet"}}}),
+        );
+        for (n, expected) in [(1, "read"), (2, "skip")] {
+            send(
+                json!({"id":n,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"check"},"options":[{"kind":"allow_once","name":"Allow","optionId":"read"},{"kind":"reject_once","name":"Reject","optionId":"skip"}]}}),
+            );
+            let msg = read();
+            assert_eq!(msg["id"], n);
+            assert_eq!(
+                msg["result"],
+                json!({"outcome":{"outcome":"selected","optionId":expected}})
+            );
+        }
+        send(
+            json!({"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}),
+        );
+        send(json!({"id":2,"result":{"stopReason":"end_turn"}}));
+        assert_eq!(read()["method"], "session/close");
+        send(json!({"id":3,"result":{}}));
+    });
+    let next = Mutex::new(0..2);
+    rpc.interact = Some(std::sync::Arc::new(move |n| match n {
+        Notice::Activity(_) => Ok(Answer::Ack),
+        Notice::Ask(q) => {
+            assert_eq!(q.choices.len(), 2);
+            Ok(Answer::Choice(next.lock().unwrap().next().unwrap()))
+        }
+    }));
+    assert_eq!(
+        rpc.generate(Path::new("copy"), "test", &|| false, &|| {}, &|_| Ok(()))?,
+        "done"
+    );
+    Ok(())
 }

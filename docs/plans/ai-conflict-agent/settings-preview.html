@@ -78,7 +78,7 @@
     <div class="gfstatus"><svg viewBox="0 0 24 24" class="gfgood"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg><strong data-k="agent">DeepSeek Harness</strong><span class="gfsep"></span><span class="gfstate" data-k="status" aria-live="polite">未安装</span><button data-k="check" class="cursor-interaction">重新检测</button></div>
     <div data-k="help" class="gfsub">自动解决冲突需要 dsh。生成提交说明不受影响。</div>
     <div class="gftools">
-     <button data-k="main" class="gfprimary cursor-interaction">一键安装</button>
+     <button data-k="main" class="gfprimary cursor-interaction">选择程序</button>
      <button class="cursor-interaction" data-k="expand" aria-expanded="false" aria-controls="gf-check-details">配置与详情</button>
     </div>
     <div class="gfdetails" id="gf-check-details" hidden>
@@ -129,13 +129,13 @@ function render(){
  el('scene').value=stage;el('path').value=s.paths[s.p];
  el('status').textContent=task||labels[stage];el('status').dataset.flag=task?'busy':stage;
  el('help').textContent=task?'正在检查 '+cmd+'，请稍候。':({
- missing:'自动解决冲突需要安装 '+name+'。生成提交说明不受影响。',
+ missing:'未检测到 '+name+'。请自行安装后重新检测，或选择已安装的程序。',
  login:'已找到 '+cmd+'。请登录该工具，再使用 AI 自动解决冲突。',
  unknown:'本地检测通过，尚未验证模型能否响应。可按需试运行。',
- ready:cmd+' 试运行通过，可用于 AI 自动解决冲突。',
- broken:cmd+' 接口未响应。请检查程序路径或兼容版本后重试。'
+ ready:cmd+' 试运行成功 · 0.8 秒。已收到预期回复。',
+ broken:cmd+' 试运行失败 · 协议协商超时。请检查程序路径或兼容版本后重试。'
  })[stage];
- el('main').textContent=({missing:'一键安装',login:'去登录',unknown:'试运行',ready:'试运行',broken:'检查路径'})[stage];
+ el('main').textContent=({missing:'选择程序',login:'去登录',unknown:'试运行',ready:'试运行',broken:'检查路径'})[stage];
  el('main').disabled=!!task||confirming;el('check').disabled=!!task;
  el('expand').textContent=s.open?'收起详情':'配置与详情';
  el('expand').setAttribute('aria-expanded',String(s.open));
@@ -153,7 +153,7 @@ el('test').onclick=()=>{el('service').textContent=s.p==='ds'?'服务连接成功
 el('scene').onchange=()=>{stop();s[s.p]=el('scene').value;s.paths[s.p]='auto';render();persist()};
 el('expand').onclick=()=>{s.open=!s.open;render();persist()};
 el('check').onclick=()=>wait('检测中…',s[s.p]);
-el('main').onclick=()=>{const k=s[s.p];if(k==='missing')return wait('安装中…','login');if(k==='login')return wait('授权中…','unknown');if(k==='broken'){s.open=true;render();el('path').focus();persist();return}confirming=true;render();el('run').focus()};
+el('main').onclick=()=>{const k=s[s.p];if(k==='login')return wait('授权中…','unknown');if(k==='broken'||k==='missing'){s.open=true;render();el('path').focus();persist();return}confirming=true;render();el('run').focus()};
 el('path').onchange=()=>{s.paths[s.p]=el('path').value;wait('检测中…',s.paths[s.p]==='local'?'unknown':'missing')};
 el('run').onclick=()=>wait('试运行中…','ready');
 el('back').onclick=()=>{confirming=false;render();el('main').focus()};

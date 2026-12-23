@@ -54,6 +54,11 @@ impl AiService {
 pub struct AiPreferences {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub codex_direct: bool,
+    /// Explicit selection only. Losing the desktop login must never change billing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub codex_use_dedicated: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dsh_use_key: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dsh_direct: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +67,11 @@ pub struct AiPreferences {
     pub dsh_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codex_trust: Option<String>,
+    /// An ordering hint for automatic detection only. Never confers trust.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_last_verified: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dsh_last_verified: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dsh_trust: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

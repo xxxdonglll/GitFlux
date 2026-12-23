@@ -493,3 +493,209 @@ fn rebase_stamp_tracks_head_index_messages_and_conflicts() {
     git(p, &["add", "export.py"]);
     assert_ne!(get(), next);
 }
+
+#[test]
+fn native_agent_advances_independent_rebase_then_confirms_only_verified_rounds() {
+    for (finish, alter) in [(false, false), (true, false), (true, true)] {
+        let f = fixture();
+        let p = f.repo.path();
+        for value in ["first\n", "second\n", "third\n"] {
+            change(p, value);
+        }
+        change(&f.peer, "remote\n");
+        send(&f);
+        let SyncOutcome::Diverged(d) = run(&f.repo, pull()).unwrap() else {
+            panic!()
+        };
+        let d = f.repo.preview_pull_rebase(d, &Cancel::default()).unwrap();
+        assert!(f.repo.integrate(&d, Integration::Rebase).is_err());
+        let before = snapshot(&f);
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("预演 副本");
+        let c = Cancel::default();
+        let preview = f
+            .repo
+            .preview_native(
+                &f.repo.status(&c).unwrap(),
+                f.repo.active_pull().as_deref(),
+                repo_session::NativePreviewOptions {
+                    workspace: &workspace,
+                    access: Default::default(),
+                    cancel: &c,
+                    observer: &|_| {},
+                    checks: &Default::default(),
+                    resume: false,
+                },
+                |dir| {
+                    let count = if finish { 3 } else { 2 };
+                    for i in 1..=count {
+                        fs::write(dir.join("base"), format!("resolved-{i}\n"))?;
+                        git(dir, &["add", "base"]);
+                        let out = std::process::Command::new("git")
+                            .args(["-c", "core.editor=true", "rebase", "--continue"])
+                            .current_dir(dir)
+                            .output()?;
+                        assert_eq!(
+                            out.status.success(),
+                            i == 3,
+                            "{}",
+                            String::from_utf8_lossy(&out.stderr)
+                        );
+                        assert_eq!(snapshot(&f), before);
+                    }
+                    if alter {
+                        git(dir, &["commit", "--amend", "-m", "different operation"]);
+                    }
+                    Ok("base first round\nbase second round\nbase third round".into())
+                },
+            )
+            .unwrap();
+        assert_eq!(snapshot(&f), before);
+        let finish = finish && !alter;
+        for (i, _, _, _, note) in preview.files() {
+            assert!(note.contains(["first", "second", "third"][i]), "{note}");
+        }
+        assert_eq!(
+            preview.completed_prefix(),
+            if finish { None } else { Some(2) }
+        );
+        assert_eq!(preview.rounds(), 3);
+        let mut events = vec![];
+        f.repo
+            .apply_conflict_preview_observed(preview, |i, done| {
+                events.push((i, done));
+                Ok(())
+            })
+            .result
+            .unwrap();
+        assert_eq!(events.len(), if finish { 6 } else { 4 });
+        assert_eq!(
+            git(p, &["show", "HEAD:base"]),
+            if finish { "resolved-3" } else { "resolved-2" }
+        );
+        assert_eq!(f.repo.status(&c).unwrap().conflicts, usize::from(!finish));
+    }
+}
+
+#[test]
+fn native_agent_scope_rehearses_only_visible_layers_and_detects_changed_dependencies() {
+    use ai_core::RepoAccess::*;
+    let f = fixture();
+    let p = f.repo.path();
+    fs::write(p.join("dep.txt"), "committed\n").unwrap();
+    fs::write(p.join(".gitignore"), "secret.tmp\n").unwrap();
+    git(p, &["add", "dep.txt", ".gitignore"]);
+    git(p, &["commit", "-m", "context"]);
+    git(p, &["switch", "-c", "topic"]);
+    change(p, "remote\n");
+    git(p, &["switch", "main"]);
+    change(p, "local\n");
+    assert!(
+        !Command::new("git")
+            .args(["merge", "topic"])
+            .current_dir(p)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::write(p.join("dep.txt"), "staged\n").unwrap();
+    git(p, &["add", "dep.txt"]);
+    fs::write(p.join("dep.txt"), "disk\n").unwrap();
+    fs::write(p.join("new.txt"), "new").unwrap();
+    fs::write(p.join("secret.tmp"), "ignored").unwrap();
+    let c = Cancel::default();
+    for access in [Git, Workspace, All] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("preview");
+        let plan = f
+            .repo
+            .preview_native(
+                &f.repo.status(&c).unwrap(),
+                None,
+                repo_session::NativePreviewOptions {
+                    workspace: &dir,
+                    access,
+                    cancel: &c,
+                    checks: &Default::default(),
+                    observer: &|_| {},
+                    resume: false,
+                },
+                |root| {
+                    fn measure(path: &std::path::Path) -> u64 {
+                        fs::read_dir(path)
+                            .unwrap()
+                            .map(|item| {
+                                let entry = item.unwrap();
+                                let m = entry.metadata().unwrap();
+                                if m.is_file() {
+                                    m.len()
+                                } else {
+                                    measure(&entry.path())
+                                }
+                            })
+                            .sum()
+                    }
+                    println!("agent copy {access:?} {} logical bytes", measure(root));
+                    assert_eq!(git(root, &["show", ":dep.txt"]), "staged");
+                    assert_eq!(
+                        fs::read_to_string(root.join("dep.txt"))?.trim(),
+                        if access == Git { "staged" } else { "disk" }
+                    );
+                    assert_eq!(root.join("new.txt").exists(), access != Git);
+                    assert_eq!(root.join("secret.tmp").exists(), access == All);
+                    fs::write(root.join("base"), "both\n")?;
+                    git(root, &["add", "base"]);
+                    Ok("base combined both edits".into())
+                },
+            )
+            .unwrap();
+        assert!(plan.can_apply(), "{:?}", plan.skipped());
+        if access == All {
+            fs::write(p.join("new.txt"), "changed").unwrap();
+            assert!(f.repo.apply_conflict_preview(plan).result.is_err());
+        }
+        assert_eq!(git(p, &["show", ":dep.txt"]), "staged");
+        assert_eq!(fs::read_to_string(p.join("dep.txt")).unwrap(), "disk\n");
+        assert_eq!(f.repo.status(&c).unwrap().conflicts, 1);
+    }
+}
+
+#[test]
+fn native_agent_restores_unstaged_layer_without_duplicate_commit() {
+    let f = fixture();
+    let p = f.repo.path();
+    change(&f.peer, "server\n");
+    send(&f);
+    fs::write(p.join("base"), "disk\n").unwrap();
+    assert!(run(&f.repo, pull()).is_err());
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let c = Cancel::default();
+    let root = tempfile::tempdir().unwrap();
+    let plan = f
+        .repo
+        .preview_native(
+            &f.repo.status(&c).unwrap(),
+            f.repo.active_pull().as_deref(),
+            repo_session::NativePreviewOptions {
+                workspace: &root.path().join("workspace"),
+                access: Default::default(),
+                cancel: &c,
+                checks: &Default::default(),
+                observer: &|_| {},
+                resume: false,
+            },
+            |dir| {
+                fs::write(dir.join("base"), "combined\n")?;
+                git(dir, &["add", "base"]);
+                Ok("base restored both edits".into())
+            },
+        )
+        .unwrap();
+    assert!(plan.can_apply(), "{:?}", plan.skipped());
+    f.repo.apply_conflict_preview(plan).result.unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(p, &["show", ":base"]), "server");
+    assert_eq!(fs::read_to_string(p.join("base")).unwrap(), "combined\n");
+    assert!(!f.repo.pull_pending());
+}

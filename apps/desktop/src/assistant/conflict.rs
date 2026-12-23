@@ -1,7 +1,7 @@
 //! A task owns its event stream and preview. Closing it never invokes Git.
 use super::*;
 use ai::FileProgress;
-use conflict_agent::{Agent, Kind, Program};
+use conflict_agent::{Agent, Answer, Interaction, Kind, Notice, Program, Question};
 use repo_session::{ConflictActivity, ConflictPreview, PreviewOptions};
 use std::{collections::HashSet, sync::Mutex, time::Instant};
 
@@ -73,6 +73,9 @@ impl Activity {
             Status(msg) => msg,
         };
         if self.log.last().is_none_or(|(_, prev)| prev != &msg) {
+            if self.log.len() >= 1000 {
+                self.log.drain(..100);
+            }
             self.log
                 .push((self.started.elapsed().as_secs(), msg.clone()));
         }
@@ -86,12 +89,14 @@ pub(super) struct Live {
     preview: Option<ConflictPreview>,
     failure: Option<String>,
     applying: bool,
+    stopping: bool,
     selected: Option<(usize, usize, String)>,
     recovery: conflict_agent::Recovery,
     service: AiService,
     builtin: bool,
     confirm_fallback: bool,
-    permission: Arc<Mutex<Option<Permission>>>,
+    permission: Pending,
+    reply: Option<(usize, Entity<InputState>)>,
 }
 #[derive(Clone, Copy)]
 enum Restart {
@@ -108,8 +113,59 @@ impl Restart {
     }
 }
 struct Permission {
-    paths: String,
-    answer: std::sync::mpsc::Sender<bool>,
+    id: usize,
+    request: Question,
+    answer: std::sync::mpsc::Sender<Answer>,
+}
+type Pending = Arc<Mutex<Option<Permission>>>;
+fn respond(slot: &Pending, id: usize, answer: Answer) {
+    let mut guard = slot.lock().unwrap();
+    if guard.as_ref().is_some_and(|req| req.id == id)
+        && let Some(req) = guard.take()
+    {
+        let _ = req.answer.send(answer);
+    }
+}
+fn interaction(slot: Pending, activity: Arc<Mutex<Activity>>, token: Cancel) -> Interaction {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    Arc::new(move |notice| {
+        let t = i18n::ui();
+        anyhow::ensure!(!token.cancelled(), t.ai_task_stopped);
+        let request = match notice {
+            Notice::Activity(msg) => {
+                let msg = if ai::sensitive(&msg) {
+                    t.agent_private_feedback.to_owned()
+                } else {
+                    msg
+                };
+                activity
+                    .lock()
+                    .unwrap()
+                    .record(ConflictActivity::File(FileProgress::Feedback(msg)));
+                return Ok(Answer::Ack);
+            }
+            Notice::Ask(question) => question,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        *slot.lock().unwrap() = Some(Permission {
+            id,
+            request,
+            answer: tx,
+        });
+        loop {
+            if token.cancelled() {
+                slot.lock().unwrap().take();
+                anyhow::bail!(t.ai_task_stopped)
+            }
+            match rx.recv_timeout(Duration::from_millis(80)) {
+                Ok(answer) => return Ok(answer),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => anyhow::bail!(t.ai_task_stopped),
+            }
+        }
+    })
 }
 fn clock(seconds: u64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
@@ -180,6 +236,7 @@ impl Desktop {
         let permission = Arc::new(Mutex::new(None));
         self.ai.conflict = Some(Live {
             recovery: recovery.clone(),
+            reply: None,
             permission: permission.clone(),
             service,
             builtin,
@@ -189,6 +246,7 @@ impl Desktop {
             preview: None,
             failure: None,
             applying: false,
+            stopping: false,
             selected: None,
         });
         self.form = Some(Form {
@@ -213,104 +271,140 @@ impl Desktop {
         .detach();
         let c = token.clone();
         let abandoned = recovery.clone();
+        let owner = activity.clone();
         engine::worker(
             cx,
             move || {
                 i18n::with_output(language, || {
-                    let mut agent = None;
-                    let fallback;
-                    let model: &dyn ai_core::ModelProvider = if builtin {
+                    let observer = |event| {
+                        if !c.cancelled()
+                            && let Ok(mut a) = activity.lock()
+                        {
+                            a.record(event)
+                        }
+                    };
+                    if builtin {
                         recovery.clear()?;
                         anyhow::ensure!(!c.cancelled(), i18n::ui().ai_task_stopped);
-                        fallback = provider(service, &selection, &c)?;
-                        fallback.as_ref()
-                    } else {
-                        let program =
-                            Program::verified(Kind::from(service), &selection, Some(repo.path()))?;
-                        let log = activity.clone();
-                        let stamp = repo.conflict_stamp(&c)?;
-                        let scope = format!(
-                            "{access:?}/{language:?}/{:?}/{:?}",
-                            checks.checker, checks.unity
+                        let fallback = provider(service, &selection, &c)?;
+                        return repo.preview_conflicts(
+                            &target,
+                            id.as_deref(),
+                            PreviewOptions {
+                                access,
+                                checks: &checks,
+                                model: fallback.as_ref(),
+                                cancel: &c,
+                                observer: &observer,
+                            },
                         );
-                        recovery.open(repo.path(), &program, &scope, &stamp, resume, &|| {
-                            c.cancelled()
-                        })?;
-                        let source = repo.clone();
-                        let token = c.clone();
-                        agent.insert(Agent::new(
-                            program,
-                            recovery,
-                            move || stamp.verify(&source.conflict_stamp(&token)?),
-                            move |msg| {
-                                if let Ok(mut a) = log.lock() {
-                                    let text = match msg {
-                                        conflict_agent::Event::Model(m) => {
-                                            a.model = Some(m.clone());
-                                            m
-                                        }
-                                        conflict_agent::Event::Status(s) => s.to_owned(),
-                                    };
-                                    a.record(ConflictActivity::Status(text))
-                                }
-                            },
-                        ))
-                    };
-                    for (exe, args) in [
-                        (&mut checks.checker, ""),
-                        (&mut checks.unity, " merge -p base remote local merged"),
-                    ] {
-                        let Some(path) = exe.as_ref().filter(|_| !builtin) else {
-                            continue;
-                        };
-                        let (tx, rx) = std::sync::mpsc::channel();
-                        *permission.lock().unwrap() = Some(Permission {
-                            paths: format!("\"{}\"{args}", path.display()),
-                            answer: tx,
-                        });
-                        loop {
-                            anyhow::ensure!(!c.cancelled(), i18n::ui().ai_task_stopped);
-                            match rx.recv_timeout(Duration::from_millis(100)) {
-                                Ok(true) => break,
-                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                                _ => {
-                                    *exe = None;
-                                    if let Ok(mut a) = activity.lock() {
-                                        a.record(ConflictActivity::Status(
-                                            i18n::ui().agent_check_declined.into(),
-                                        ))
-                                    }
-                                    break;
-                                }
-                            }
-                        }
                     }
-                    let plan = repo.preview_conflicts(
-                        &target,
-                        id.as_deref(),
-                        PreviewOptions {
-                            access,
-                            checks: &checks,
-                            model,
-                            cancel: &c,
-                            observer: &|e| {
-                                if !c.cancelled()
-                                    && let Ok(mut a) = activity.lock()
-                                {
-                                    a.record(e)
-                                }
-                            },
+                    let program =
+                        Program::verified(Kind::from(service), &selection, Some(repo.path()))?;
+                    let t = i18n::ui();
+                    observer(ConflictActivity::Status(format!(
+                        "{} · {}",
+                        t.agent_source,
+                        program.login_label()
+                    )));
+                    let stamp = repo.native_stamp(access, &c)?;
+                    let scope = format!(
+                        "native-v1/{access:?}/{language:?}/{:?}/{:?}/{}",
+                        checks.checker,
+                        checks.unity,
+                        program.path.display()
+                    );
+                    recovery.open(repo.path(), &program, &scope, &stamp, resume, &|| {
+                        c.cancelled()
+                    })?;
+                    let ui = interaction(permission, activity.clone(), c.clone());
+                    let (workspace, restoring) = recovery.workspace()?;
+                    let mut detail = format!(
+                        "{}\n\n{} · {}\n{} · {}",
+                        t.agent_risk,
+                        t.agent_exec_path,
+                        program.executable().display(),
+                        t.agent_source,
+                        program.login_label()
+                    );
+                    if let Some(entry) = program.cli_entry() {
+                        detail.push_str(&format!("\n{} · {}", t.agent_cli_path, entry.display()));
+                    }
+                    anyhow::ensure!(
+                        ui(Notice::Ask(Question {
+                            title: t.agent_ask_launch.into(),
+                            detail,
+                            choices: vec![t.agent_launch.into(), t.cancel.into()],
+                            secret: false,
+                            text: false
+                        }))? == Answer::Choice(0),
+                        t.ai_task_stopped
+                    );
+                    if let Some(path) = &checks.checker
+                        && ui(Notice::Ask(Question {
+                            title: t.agent_check.into(),
+                            detail: format!("{}\n{}", t.agent_check_note, path.display()),
+                            choices: vec![t.agent_check.into(), t.agent_reject.into()],
+                            secret: false,
+                            text: false,
+                        }))? != Answer::Choice(0)
+                    {
+                        checks.checker = None;
+                        observer(ConflictActivity::Status(t.agent_check_declined.into()));
+                    }
+                    let source = repo.clone();
+                    let token = c.clone();
+                    let log = activity.clone();
+                    let agent = Agent::new(
+                        program,
+                        recovery,
+                        move || stamp.verify(&source.native_stamp(access, &token)?),
+                        move |msg| {
+                            if let Ok(mut a) = log.lock() {
+                                let status = match msg {
+                                    conflict_agent::Event::Model(m) => {
+                                        a.model = Some(m);
+                                        i18n::ui().agent_processing.to_owned()
+                                    }
+                                    conflict_agent::Event::Status(s) => s.to_owned(),
+                                };
+                                a.record(ConflictActivity::Status(status))
+                            }
                         },
                     );
-                    if let Some(agent) = agent.as_ref() {
-                        agent.finish()?
-                    }
-                    plan
+                    repo.preview_native(
+                        &target,
+                        id.as_deref(),
+                        repo_session::NativePreviewOptions {
+                            workspace: &workspace,
+                            access,
+                            cancel: &c,
+                            observer: &observer,
+                            checks: &checks,
+                            resume: restoring,
+                        },
+                        |dir| agent.solve_workspace(dir, ui, &|| c.cancelled()),
+                    )
                 })
             },
             move |s, result, cx| {
                 if token.cancelled() || s.epoch.repo != epoch {
                     drop(result);
+                    if s.epoch.repo == epoch
+                        && s.ai.conflict.as_ref().is_some_and(|live| {
+                            live.stopping && Arc::ptr_eq(&live.activity, &owner)
+                        })
+                    {
+                        s.ai.job = None;
+                        s.ai.conflict = None;
+                        s.ai.solving = false;
+                        s.busy = false;
+                        s.form = None;
+                        s.keys_state.confirm = false;
+                        s.info(i18n::ui().agent_discarded);
+                        s.refresh(true, cx);
+                        cx.notify();
+                    }
                     s.clean_preview(abandoned, false, cx);
                     return;
                 }
@@ -334,17 +428,26 @@ impl Desktop {
         cx.notify();
     }
     pub(crate) fn close_conflict(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(live) = &self.ai.conflict else {
+        let Some(live) = &mut self.ai.conflict else {
             return false;
         };
-        if live.applying {
+        if live.applying || live.stopping {
+            return true;
+        }
+        let native = !live.builtin;
+        if native && let Some(job) = self.ai.job.as_ref() {
+            live.stopping = true;
+            job.cancel();
+            self.focus.focus(w, cx);
+            cx.notify();
             return true;
         }
         if let Some(job) = self.ai.job.take() {
             // The worker will release the sandbox before clearing its journal.
             job.cancel()
         } else {
-            self.clean_preview(live.recovery.clone(), false, cx);
+            let recovery = live.recovery.clone();
+            self.clean_preview(recovery, false, cx);
         }
         self.ai.conflict = None;
         self.ai.solving = false;
@@ -352,7 +455,11 @@ impl Desktop {
         self.form = None;
         self.keys_state.confirm = false;
         self.focus.focus(w, cx);
-        self.info(i18n::ui().ai_cancelled_preview);
+        self.info(if native {
+            i18n::ui().agent_discarded
+        } else {
+            i18n::ui().ai_cancelled_preview
+        });
         self.refresh(true, cx);
         cx.notify();
         true
@@ -405,16 +512,18 @@ impl Desktop {
         };
         let recovery = live.recovery.clone();
         live.applying = true;
+        let original_draft = self.draft.read(cx).value().to_string();
         let language = self.prefs.ai_language;
         let epoch = self.epoch.repo;
         engine::worker(
             cx,
             move || {
                 Ok(i18n::with_output(language, || {
-                    let report = repo
-                        .apply_conflict_preview_observed(preview, |round, complete| {
-                            recovery.applying(round, complete)
-                        });
+                    let report = repo.apply_conflict_preview_with_draft(
+                        preview,
+                        &original_draft,
+                        |round, complete| recovery.applying(round, complete),
+                    );
                     let cleanup = if report.result.is_ok() {
                         recovery.clear().err().map(|error| (recovery, error))
                     } else {
@@ -447,12 +556,36 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(crate) fn conflict_modal(&self, cx: &mut Context<Self>) -> Div {
-        let Some(live) = self.ai.conflict.as_ref() else {
+    pub(crate) fn conflict_modal(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(live) = self.ai.conflict.as_mut() else {
             return div();
         };
         let p = palette();
         let t = i18n::ui();
+        let prompt = live
+            .permission
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|_| !live.stopping)
+            .map(|p| (p.id, p.request.clone()));
+        if let Some((id, q)) = prompt.as_ref()
+            && q.text
+        {
+            if live.reply.as_ref().is_none_or(|(key, _)| key != id) {
+                live.reply = Some((
+                    *id,
+                    cx.new(|cx| {
+                        InputState::new(w, cx)
+                            .masked(q.secret)
+                            .placeholder(t.agent_write)
+                    }),
+                ));
+            }
+        } else {
+            live.reply = None;
+        }
+        let live = self.ai.conflict.as_ref().unwrap();
         let activity = live.activity.lock().unwrap_or_else(|e| e.into_inner());
         let a = &*activity;
         let elapsed = clock(a.elapsed.unwrap_or_else(|| a.started.elapsed()).as_secs());
@@ -464,8 +597,12 @@ impl Desktop {
             .preview
             .as_ref()
             .is_some_and(|p| !p.skipped().is_empty());
-        let heading = if live.applying {
+        let heading = if live.stopping {
+            t.agent_stopping
+        } else if live.applying {
             t.ai_applying
+        } else if prompt.is_some() {
+            t.agent_wait
         } else if partial && !review {
             t.ai_manual_remaining
         } else if review {
@@ -497,7 +634,7 @@ impl Desktop {
                 .text_color(rgb(p.muted))
                 .flex_1(),
             )
-            .when(!live.applying, |r| {
+            .when(!live.applying && !live.stopping, |r| {
                 r.child(
                     row()
                         .id("close-conflict")
@@ -551,39 +688,69 @@ impl Desktop {
             tool = tool.child(i18n::fmt!(agent_last, clock(*sec)));
         }
         body = body.child(tool);
-        let prompt = live
-            .permission
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|req| req.paths.clone());
-        if let Some(paths) = prompt {
-            let mut buttons = row().gap(px(8.));
-            for (id, label, allowed) in [
-                ("agent-allow", t.agent_check, true),
-                ("agent-deny", t.agent_reject, false),
-            ] {
-                buttons = buttons.child(button(id, label, allowed).on_click(cx.listener(
-                    move |s, _, _, cx| {
-                        if let Some(live) = s.ai.conflict.as_ref()
-                            && let Some(req) = live.permission.lock().unwrap().take()
-                        {
-                            let _ = req.answer.send(allowed);
-                        }
-                        cx.notify()
-                    },
-                )));
+        if let Some((id, request)) = prompt {
+            let mut buttons = col().gap(px(6.));
+            for (index, label) in request.choices.into_iter().enumerate() {
+                buttons = buttons.child(
+                    div()
+                        .id(("agent-choice", index))
+                        .w_full()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(rgb(p.hover)))
+                        .child(label)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(live) = s.ai.conflict.as_ref() {
+                                respond(&live.permission, id, Answer::Choice(index))
+                            }
+                            cx.notify();
+                        })),
+                );
             }
             body = body
-                .child(t.agent_wait)
-                .child(t.agent_check_note)
-                .child(paths)
+                .child(div().text_color(rgb(p.warning)).child(request.title))
+                .child(div().min_w_0().text_size(px(13.)).child(request.detail))
                 .child(buttons);
+            if request.text
+                && let Some((_, input)) = live.reply.as_ref()
+            {
+                body =
+                    body.child(
+                        row()
+                            .gap(px(8.))
+                            .child(flex().child(Input::new(input)))
+                            .child(button("agent-answer", t.agent_send, true).on_click(
+                                cx.listener(move |s, _, _, cx| {
+                                    if let Some(live) = s.ai.conflict.as_ref()
+                                        && let Some((current, input)) = &live.reply
+                                        && *current == id
+                                    {
+                                        let text = input.read(cx).value().to_string();
+                                        if !text.trim().is_empty() {
+                                            respond(&live.permission, id, Answer::Text(text))
+                                        }
+                                    }
+                                    cx.notify()
+                                }),
+                            )),
+                    );
+            }
         }
         if let Some(plan) = &live.preview {
+            if let Some(n) = plan.completed_prefix() {
+                body = body.child(div().text_color(rgb(p.warning)).child(i18n::fmt!(
+                    agent_prefix,
+                    n,
+                    n + 1
+                )));
+            }
             body = body.child(self.conflict_files(plan, live, cx));
         } else if !live.applying {
-            if a.files > 0 {
+            if a.files > 0 && (live.builtin || !a.resolved.is_empty() || !a.skipped.is_empty()) {
                 body = body
                     .child(
                         div()
@@ -744,11 +911,13 @@ impl Desktop {
                     .text_color(rgb(p.muted))
                     .child(if live.applying {
                         t.ai_applying
+                    } else if !live.builtin {
+                        t.agent_copy_status
                     } else {
                         t.ai_isolated
                     }),
             )
-            .when(!live.applying, |r| {
+            .when(!live.applying && !live.stopping, |r| {
                 r.child(
                     button(
                         "ai-drop",
@@ -957,6 +1126,47 @@ mod acceptance;
 #[cfg(test)]
 mod tests {
     use super::{Activity, ConflictActivity, FileProgress, clock};
+    #[test]
+    fn replies_are_one_shot_and_waiting_stops_on_cancel() {
+        use super::*;
+        let slot = Pending::default();
+        let token = Cancel::default();
+        let ui = interaction(
+            slot.clone(),
+            Arc::new(Mutex::new(Activity::new())),
+            token.clone(),
+        );
+        let ask = move || {
+            ui(Notice::Ask(Question {
+                title: "approval".into(),
+                detail: String::new(),
+                choices: vec!["once".into()],
+                secret: false,
+                text: false,
+            }))
+        };
+        let wait = || {
+            for _ in 0..200 {
+                if let Some(q) = slot.lock().unwrap().as_ref() {
+                    return q.id;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("request missing")
+        };
+        std::thread::scope(|scope| {
+            let first = scope.spawn(&ask);
+            let id = wait();
+            respond(&slot, id, Answer::Choice(0));
+            assert_eq!(first.join().unwrap().unwrap(), Answer::Choice(0));
+            let second = scope.spawn(&ask);
+            assert_ne!(wait(), id);
+            respond(&slot, id, Answer::Choice(0));
+            token.cancel();
+            assert!(second.join().unwrap().is_err());
+            assert!(slot.lock().unwrap().is_none());
+        });
+    }
     #[test]
     fn agent_retry_and_unconfirmed_switch_never_enter_builtin_provider() {
         use super::Restart::{Retry, SwitchToBuiltin};

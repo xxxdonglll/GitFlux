@@ -15,7 +15,7 @@
 - [ai-core](../../crates/ai-core/src/lib.rs) 定义连接、凭据、权益和生成接口。[ai-deepseek](../../crates/ai-deepseek/src/lib.rs) 实现固定地址的 DeepSeek 调用。[平台层](../../crates/platform/src/credentials.rs)负责 Windows 凭据读写。
 - [features/ai](../../features/ai/src/lib.rs) 只接收受限的差异或冲突快照，负责敏感内容筛选、分段、请求与响应校验。该层无 Git 句柄，模型回复不能指定写入路径。
 - [repo-session](../../crates/repo-session/src/assistant.rs) 在写锁内获取快照，释放锁后等待推理，写入前重新核对仓库与磁盘。[拉取记录](../../crates/repo-session/src/pull.rs)跟随工作树，只保存恢复所需状态，重启后不恢复授权。
-- [conflict-python](../../crates/conflict-python/src/lib.rs) 负责 Windows 隔离脚本、内置 Python 和快照字节的输入输出。模型工具请求和最终写回由 repo-session 分开管理。
+- [本机 Agent 预演](../../crates/repo-session/src/assistant/rehearsal/native.rs)处理文本、表格和二进制结果。内置备用流程仅处理文本。
 - [桌面端](../../apps/desktop/src/assistant.rs)控制候选草稿、任务取消、进度和恢复入口。[实现与验证](ai.md)列出了支持的冲突类型、异常处理与扩展边界。
 
 ## 0.13.0 的拉取与历史界面

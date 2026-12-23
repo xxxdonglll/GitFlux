@@ -7,7 +7,44 @@ fn valid_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// GitFlux names each direct backup ref after the full object ID it protects.
+pub fn history_backup_id<'a>(name: &str, target: &'a str, symref: &str) -> Option<&'a str> {
+    (symref.is_empty() && name.strip_prefix("refs/gitflux/undo/")? == target && valid_id(target))
+        .then_some(target)
+}
+
 impl Git {
+    pub(super) fn delete_backups(&self, expected: &[String]) -> Result<String> {
+        let changed = i18n::ui().history_backup_changed;
+        ensure!(!expected.is_empty(), changed);
+        let refs = self.text(&[
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)%00%(symref)",
+            "refs/gitflux/undo/",
+        ])?;
+        let mut direct: std::collections::HashSet<_> = refs
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\0');
+                history_backup_id(fields.next()?, fields.next()?, fields.next()?)
+            })
+            .collect();
+        // Recheck every old value under Git's ref locks. Never include new backups
+        // created while the confirmation dialog was open.
+        let mut txn = String::from("start\n");
+        for id in expected {
+            ensure!(direct.remove(id.as_str()), changed);
+            txn += &format!("delete refs/gitflux/undo/{id} {id}\n");
+        }
+        txn += "prepare\ncommit\n";
+        self.write(
+            &["update-ref", "--no-deref", "--stdin"],
+            Some(txn.as_bytes()),
+        )
+        .context(i18n::ui().history_backup_delete_failed)?;
+        Ok(i18n::fmt!(history_backups_deleted, expected.len()))
+    }
+
     /// Use all locally known remote branches, even if this branch has no upstream.
     pub fn unpublished(&self, head: &str, c: &Cancel) -> Result<bool> {
         ensure!(valid_id(head), i18n::ui().invalid_commit_id);

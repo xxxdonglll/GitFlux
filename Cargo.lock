@@ -1025,32 +1025,17 @@ version = "0.21.0"
 dependencies = [
  "ai-core",
  "anyhow",
- "conflict-python",
  "conflict-sandbox",
  "i18n",
  "platform",
  "repo-session",
- "reqwest",
  "ring",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
- "tokio",
  "windows-sys 0.61.2",
  "zeroize",
- "zip",
-]
-
-[[package]]
-name = "conflict-python"
-version = "0.21.0"
-dependencies = [
- "anyhow",
- "conflict-sandbox",
- "tempfile",
- "windows-sys 0.61.2",
- "zip",
 ]
 
 [[package]]
@@ -2170,6 +2155,7 @@ dependencies = [
  "gpui-kit",
  "history",
  "i18n",
+ "jiff 0.2.46",
  "platform",
  "raw-window-handle",
  "refs",
@@ -6293,7 +6279,6 @@ dependencies = [
  "ai-core",
  "anyhow",
  "async-channel",
- "conflict-python",
  "conflict-sandbox",
  "git-cli",
  "git-history",

@@ -61,7 +61,7 @@ cd GitFlux
 cargo run --release --locked -p gitflux
 ```
 
-Windows x64 构建会从 Python 官方站点和 PyPI 下载固定版本的嵌入式 Python、openpyxl 与 et-xmlfile，按 [runtime.ps1](../crates/conflict-python/runtime.ps1) 校验 SHA-256。离线环境可设置 `GITFLUX_RUNTIME_CACHE`，指向已准备好 `python.zip`、`openpyxl.whl` 和 `et_xmlfile.whl` 的目录。运行时无须再次下载。
+Windows x64 构建无需下载 Python 和 Excel 运行库。提交说明中的 Excel 摘要由 Rust 在本机生成。非文本冲突可交给本机 Codex 或 DSH，所需的项目工具由用户提供。
 
 运行 `./tools/verify.ps1` 检查格式、执行 Clippy、测试和发布构建。源码构建不会自动替换开发程序。打开仓库可能触发本机钩子、过滤器和凭据助手，建议先用[独立示例仓库](guide.md)验证。
 
@@ -69,7 +69,7 @@ Windows x64 构建会从 Python 官方站点和 PyPI 下载固定版本的嵌入
 
 On Windows x64, install stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools, the Windows SDK and Git for Windows. From the repository root in PowerShell 7, run `cargo run --release --locked -p gitflux`. Use `./tools/verify.ps1` for formatting checks, Clippy, workspace tests and a release build.
 
-For an offline build, point `GITFLUX_RUNTIME_CACHE` at the three pinned archives named in [runtime.ps1](../crates/conflict-python/runtime.ps1). Otherwise the build fetches and verifies the embedded Python and Excel packages.
+Building GitFlux does not download a Python runtime or Excel packages. Rust generates workbook summaries locally. For binary conflicts, Codex or DSH can use the tools available on the user's machine.
 
 Source builds do not replace themselves through the updater. Opening a repository may run Git hooks, filters and credential helpers. Use a trusted repository for testing.
 

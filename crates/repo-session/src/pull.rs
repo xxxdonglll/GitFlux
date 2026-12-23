@@ -1,5 +1,5 @@
 //! A per-worktree journal. Store only Git object identities, never content or authorization.
-use super::{Action, Cancel, Divergence, Repository, Status};
+use super::{Action, Cancel, Divergence, Repository, Status, Transfer};
 use anyhow::{Context, Result, bail, ensure};
 use git_model::{Integration, SyncRequest};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Phase {
     Protect,
     Integrate,
@@ -20,7 +20,7 @@ pub(super) enum Phase {
     Index,
     Done,
 }
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 pub(super) struct Pull {
     pub id: String,
     pub branch: String,
@@ -44,7 +44,7 @@ impl Pull {
         matches!(self.phase, Phase::Conflict | Phase::Applying | Phase::Index)
     }
 }
-pub(super) fn safe_path(root: &Path, name: &str) -> Result<PathBuf> {
+pub(super) fn validate_path(name: &str) -> Result<()> {
     ensure!(
         !name.is_empty()
             && !name.contains(['\\', ':', '\0'])
@@ -54,6 +54,10 @@ pub(super) fn safe_path(root: &Path, name: &str) -> Result<PathBuf> {
                 && !s.ends_with(['.', ' '])),
         i18n::ui().unsupported_path
     );
+    Ok(())
+}
+pub(super) fn safe_path(root: &Path, name: &str) -> Result<PathBuf> {
+    validate_path(name)?;
     let mut path = root.to_owned();
     for part in name.split('/') {
         path.push(part);
@@ -131,6 +135,7 @@ impl Repository {
         git_read::tracked_status(&self.git, &Cancel::default())
     }
     fn finish(&self, t: &mut Pull) -> Result<()> {
+        self.finish_recovery(t)?;
         if t.phase != Phase::Done {
             t.phase = Phase::Done;
             self.log_pull(t, false)?;
@@ -145,6 +150,7 @@ impl Repository {
                 .pull_refs(&t.prefix(), &t.original, t.stash.as_deref(), false)?;
         }
         fs::remove_file(self.journal())?;
+        self.trim_recovery(t)?;
         Ok(())
     }
     fn check_paths(&self, old: &str, other: &str) -> Result<()> {
@@ -165,7 +171,14 @@ impl Repository {
             _ => Ok(false),
         }
     }
-    pub(super) fn integrate_guarded(&self, d: &Divergence, mode: Integration) -> Result<String> {
+    pub(super) fn integrate_guarded(
+        &self,
+        d: &Divergence,
+        mode: Integration,
+        draft: &str,
+        task: &Transfer,
+    ) -> Result<String> {
+        task.prepare_pull()?;
         let (branch, _) = self.git.verify_divergence(d)?;
         ensure!(
             mode != Integration::Rebase || d.preview().is_some(),
@@ -218,6 +231,19 @@ impl Repository {
             operation_head: None,
             staged: vec![],
         };
+        // A clean fast-forward cannot produce a merge or autostash conflict.
+        // Keep Git's normal journal, without scanning every working file.
+        ensure!(
+            !self.recovery_interrupted(),
+            i18n::ui().recovery_interrupted
+        );
+        task.check_pull()?;
+        self.observe_incoming(&t)?;
+        if d.counts().0 > 0 || t.stash.is_some() {
+            self.start_recovery(&t, draft, task)?;
+        } else {
+            task.seal(i18n::ui().updating_working_tree)?;
+        }
         self.git.pull_refs(&t.prefix(), old, d.work(), true)?;
         if let Err(e) = self.log_pull(&t, true) {
             let _ = self.git.pull_refs(&t.prefix(), old, d.work(), false);
@@ -229,18 +255,20 @@ impl Repository {
                     && self.matches_work(Some(id))?,
                 i18n::ui().local_changes_differ_pull_stopped
             );
+            task.begin(i18n::ui().updating_working_tree)?;
             self.git.protect_clean(&paths)?;
         }
         ensure!(
             self.git.tracked_snapshot()?.is_none(),
             i18n::ui().dirty_tree_before_integration
         );
+        task.begin(i18n::ui().integrating_upstream)?;
         t.phase = Phase::Integrate;
         self.log_pull(&t, false)?;
         let result = self
             .check_paths(old, &t.target)
             .and_then(|_| self.git.integrate(d, mode));
-        self.after_git(&mut t, result)
+        self.after_integration(&mut t, result, task)
     }
     pub(super) fn verify_pull_op(&self, t: &Pull, s: &Status) -> Result<String> {
         let (op, target) = if t.rebase {
@@ -286,12 +314,21 @@ impl Repository {
             .collect()
     }
     pub(super) fn after_git(&self, t: &mut Pull, result: Result<String>) -> Result<String> {
+        self.after_integration(t, result, &Transfer::default())
+    }
+    fn after_integration(
+        &self,
+        t: &mut Pull,
+        result: Result<String>,
+        task: &Transfer,
+    ) -> Result<String> {
         let s = self.tracked()?;
         if s.operation.is_some() {
             if s.conflicts > 0 {
                 t.operation_head = Some(self.verify_pull_op(t, &s)?);
                 t.staged = Self::staged_keys(&s);
                 self.log_pull(t, false)?;
+                self.show_recovery(t)?;
                 bail!(i18n::fmt!(pull_conflicts, s.conflicts))
             }
             return result
@@ -318,6 +355,7 @@ impl Repository {
             self.finish(t)?;
             return result;
         }
+        task.begin(i18n::ui().pull_restore_files)?;
         t.phase = Phase::Restore;
         self.log_pull(t, false)?;
         let restored = self.restore(t)?;
@@ -344,6 +382,7 @@ impl Repository {
                 t.phase = Phase::Conflict;
                 t.staged = Self::staged_keys(&current);
                 self.log_pull(t, false)?;
+                self.show_recovery(t)?;
                 bail!(i18n::ui().restore_conflicts)
             }
             result.context(i18n::ui().incomplete_restore)?;
@@ -510,7 +549,7 @@ impl Repository {
             return match self.git.transfer_plan(&plan, &Default::default(), true)? {
                 super::SyncOutcome::Complete(msg) => Ok(msg),
                 super::SyncOutcome::Diverged(d) if d.counts().0 == 0 => {
-                    self.integrate_guarded(&d, Integration::Merge)
+                    self.integrate_guarded(&d, Integration::Merge, "", &Default::default())
                 }
                 _ => bail!(i18n::ui().branches_diverged_choose_how_to_integrate),
             };

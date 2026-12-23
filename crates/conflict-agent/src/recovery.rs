@@ -1,5 +1,5 @@
-//! Rebuild the preview from the original repository, replaying exact, encrypted
-//! replies through the normal validators. Never replay a Git action or command.
+//! Persist identity and the report separately from the local Git rehearsal.
+//! Never replay a command, an approval or an interrupted apply.
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -20,11 +20,40 @@ struct Record {
     source: Option<Baseline>,
     #[serde(default)]
     discarded: bool,
+    #[serde(default)]
+    workspace: bool,
+    #[serde(default)]
+    prepared: bool,
+    #[serde(default)]
+    report: Option<String>,
+    #[serde(default)]
+    control: Option<String>,
     applying: Option<(usize, bool)>,
     model: Option<String>,
     retried: bool,
     requests: Vec<String>,
     pending: Option<String>,
+}
+// Git control paths must still describe the same standalone copy on restart.
+fn control_digest(dir: &Path) -> Result<String> {
+    let git = dir.join(".git");
+    let err = i18n::ui().agent_stale;
+    ensure!(
+        local_chain(&git)
+            && git.symlink_metadata()?.is_dir()
+            && !git.join("commondir").try_exists()?,
+        err
+    );
+    let mut value = String::new();
+    for name in ["config", "objects/info/alternates"] {
+        let file = git.join(name);
+        ensure!(
+            local_chain(&file) && file.symlink_metadata()?.is_file(),
+            err
+        );
+        value.push_str(&digest(fs::File::open(file)?)?);
+    }
+    Ok(value)
 }
 struct Journal {
     root: PathBuf,
@@ -84,6 +113,17 @@ impl Journal {
                 fs::remove_dir(p)?;
             }
         }
+        if self.data.workspace {
+            let workspace = self.root.join("workspace");
+            ensure!(local_chain(&workspace), i18n::ui().agent_stale);
+            if workspace.try_exists()? {
+                ensure!(
+                    workspace.symlink_metadata()?.is_dir(),
+                    i18n::ui().agent_stale
+                );
+                fs::remove_dir_all(workspace)?;
+            }
+        }
         self.lock.clear()
     }
 }
@@ -121,6 +161,7 @@ impl Recovery {
                 preserve: false,
             });
             if let Some(bytes) = prior {
+                journal.preserve = true;
                 journal.data =
                     serde_json::from_slice(&bytes).map_err(|_| anyhow!(i18n::ui().agent_stale))?;
                 ensure!(journal.data.requests.len() <= 512, i18n::ui().agent_stale);
@@ -172,6 +213,58 @@ impl Recovery {
         j.save()?;
         j.account = Some(account);
         Ok(())
+    }
+    pub fn workspace(&self) -> Result<(PathBuf, bool)> {
+        let mut guard = self.0.lock().unwrap();
+        let err = i18n::ui().agent_stale;
+        let j = guard.as_mut().context(err)?;
+        let path = j.root.join("workspace");
+        ensure!(j.account.is_some() && local_chain(&path), err);
+        if j.data.prepared {
+            ensure!(
+                j.data.workspace
+                    && local_chain(&path.join(".git"))
+                    && path.join(".git").symlink_metadata()?.is_dir()
+                    && j.data.control.as_ref() == Some(&control_digest(&path)?),
+                err
+            );
+        } else {
+            ensure!(!path.try_exists()?, err);
+        }
+        j.data.workspace = true;
+        j.save()?;
+        Ok((path, j.data.prepared))
+    }
+    pub(super) fn prepared(&self, dir: &Path) -> Result<Option<String>> {
+        let mut guard = self.0.lock().unwrap();
+        let j = guard.as_mut().context(i18n::ui().agent_stale)?;
+        ensure!(
+            j.account.is_some()
+                && j.data.workspace
+                && dir == j.root.join("workspace")
+                && local_chain(dir),
+            i18n::ui().agent_stale
+        );
+        let control = control_digest(dir)?;
+        ensure!(
+            !j.data.prepared || j.data.control.as_ref() == Some(&control),
+            i18n::ui().agent_stale
+        );
+        j.data.control = Some(control);
+        j.data.prepared = true;
+        j.preserve = true;
+        j.save()?;
+        Ok(j.data.report.clone())
+    }
+    pub(super) fn report(&self, report: &str) -> Result<()> {
+        let mut guard = self.0.lock().unwrap();
+        let j = guard.as_mut().context(i18n::ui().agent_stale)?;
+        ensure!(
+            j.data.prepared && j.account.is_some(),
+            i18n::ui().agent_stale
+        );
+        j.data.report = Some(report.to_owned());
+        j.save()
     }
     pub(super) fn account(&self) -> Result<String> {
         self.0
@@ -359,5 +452,51 @@ fn failed_discard_is_identifiable_and_can_only_retry_cleanup() -> Result<()> {
     recovery.clear()?;
     recovery.clear()?;
     assert!(!entry.exists() && !dir.path().join(platform::subscription::FILE).exists());
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn native_workspace_and_final_report_survive_restart_but_reject_redirection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().to_owned();
+    let reload = || -> Result<Recovery> {
+        let lock = Vault::lock(&root, &|| false)?;
+        let data = lock
+            .read()?
+            .map(|bytes| serde_json::from_slice(&bytes))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Recovery(Arc::new(Mutex::new(Some(Journal {
+            root: root.clone(),
+            lock,
+            data,
+            account: Some("synthetic".into()),
+            position: 0,
+            preserve: true,
+        })))))
+    };
+    let first = reload()?;
+    let (workspace, restore) = first.workspace()?;
+    assert!(!restore);
+    let git = workspace.join(".git");
+    fs::create_dir_all(git.join("objects/info"))?;
+    fs::write(git.join("config"), "clean")?;
+    fs::write(git.join("objects/info/alternates"), "same")?;
+    assert!(first.prepared(&workspace)?.is_none());
+    fs::write(workspace.join("progress"), "draft")?;
+    first.report("per-file decisions")?;
+    drop(first);
+    let second = reload()?;
+    assert_eq!(second.workspace()?, (workspace.clone(), true));
+    assert_eq!(
+        second.prepared(&workspace)?.as_deref(),
+        Some("per-file decisions")
+    );
+    assert_eq!(fs::read(workspace.join("progress"))?, b"draft");
+    fs::write(git.join("config"), "changed")?;
+    assert!(second.workspace().is_err());
+    second.clear()?;
+    assert!(!workspace.exists());
     Ok(())
 }

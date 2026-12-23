@@ -361,6 +361,13 @@ impl Git {
                 );
                 self.write(&["update-ref", "--no-deref", "-d", &r, expected], None)
             }
+            DeleteBackups {
+                repository,
+                expected,
+            } => {
+                ensure!(repository == self.dir(), i18n::ui().history_backup_changed);
+                self.delete_backups(expected)
+            }
             Undo(plan) => self.undo(plan),
             Rewrite { plan, edit } => self.rewrite(plan, edit),
             Resolve {

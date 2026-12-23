@@ -39,7 +39,6 @@ try {
             }
             foreach ($file in $files) { $output.WriteLine([IO.File]::ReadAllText($file.FullName)) }
         }
-        & "$PSScriptRoot/runtime-notices.ps1" ($metadata.build_directory ?? $metadata.target_directory) $output
     } finally { $output.Dispose() }
     @("GitFlux $version | windows-x64 | Authenticode: unsigned | updates: Ed25519", (rustc -V), (git --version),
         "Commit $(git rev-parse HEAD)", "Lockfile SHA-256 $((Get-FileHash Cargo.lock).Hash)",

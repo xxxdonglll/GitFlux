@@ -1,4 +1,4 @@
-//! Keep the lease outside the directory granted to the AppContainer. A host
+//! Keep the lease outside the temporary session directory. A host
 //! crash releases it, so the next launch can remove that run's temporary home.
 use super::*;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -10,7 +10,10 @@ const PREFIX: &str = "gitflux-agent-";
 const LENGTH: usize = 14;
 
 pub(super) fn root() -> Result<PathBuf> {
-    Ok(windows::system_local()?.join("GitFlux/ConflictAgents/runs"))
+    Ok(windows::system_local()?
+        .join("GitFlux")
+        .join("ConflictAgents")
+        .join("runs"))
 }
 
 pub(super) struct Run {

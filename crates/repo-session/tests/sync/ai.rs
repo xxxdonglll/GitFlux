@@ -5,6 +5,8 @@ mod context;
 mod coverage;
 #[path = "manual.rs"]
 mod manual;
+#[path = "recovery.rs"]
+mod recovery;
 #[path = "rehearsal.rs"]
 mod rehearsal;
 use ai_core::{ModelProvider, Request, Response, Stop};

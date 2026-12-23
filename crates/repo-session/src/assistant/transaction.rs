@@ -4,31 +4,54 @@ use git_model::{Change, Side};
 use ring::digest::{SHA256, digest};
 use std::path::Path;
 
-fn prepared(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile> {
+fn prepared(path: &Path, data: &[u8], create: bool) -> Result<tempfile::NamedTempFile> {
     let mut tmp =
         tempfile::NamedTempFile::new_in(path.parent().context(i18n::ui().ai_snapshot_changed)?)?;
-    let meta = path.symlink_metadata()?;
-    ensure!(
-        meta.is_file() && !meta.permissions().readonly(),
-        i18n::ui().ai_snapshot_changed
-    );
-    tmp.as_file().set_permissions(meta.permissions())?;
+    if !create {
+        let meta = path.symlink_metadata()?;
+        ensure!(
+            meta.is_file() && !meta.permissions().readonly(),
+            i18n::ui().ai_snapshot_changed
+        );
+        tmp.as_file().set_permissions(meta.permissions())?;
+    }
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
     Ok(tmp)
 }
-fn matches(repo: &Repository, w: &WriteFile, text: &[u8]) -> Result<bool> {
-    Ok(fs::read(safe_path(repo.path(), &w.name)?)? == text)
+fn matches(repo: &Repository, w: &WriteFile, before: bool) -> Result<bool> {
+    let path = safe_path(repo.path(), &w.name)?;
+    if (before && w.edit == EditKind::Create) || (!before && w.edit == EditKind::Delete) {
+        return Ok(!path.try_exists()?);
+    }
+    Ok(path.symlink_metadata()?.is_file()
+        && &fs::read(path)? == if before { &w.old } else { &w.new })
+}
+fn replace(path: &Path, tmp: Option<tempfile::NamedTempFile>, create: bool) -> Result<()> {
+    match tmp {
+        Some(t) if create => {
+            t.persist_noclobber(path)?;
+        }
+        Some(t) => {
+            t.persist(path)?;
+        }
+        None => fs::remove_file(path)?,
+    }
+    Ok(())
 }
 fn restore(repo: &Repository, done: &[WriteFile]) -> Result<()> {
     for w in done.iter().rev() {
         let path = safe_path(repo.path(), &w.name)?;
-        let tmp = prepared(&path, &w.old)?;
+        let tmp = if w.edit == EditKind::Create {
+            None
+        } else {
+            Some(prepared(&path, &w.old, w.edit == EditKind::Delete)?)
+        };
         ensure!(
-            matches(repo, w, &w.new)?,
+            matches(repo, w, false)?,
             i18n::ui().another_program_changed_the_file
         );
-        tmp.persist(path)?;
+        replace(&path, tmp, w.edit == EditKind::Delete)?;
     }
     Ok(())
 }
@@ -45,7 +68,7 @@ fn snapshot(
         let mut file = fs::File::create_new(dir.path().join(i.to_string()))?;
         file.write_all(&w.old)?;
         file.sync_all()?;
-        manifest.push(serde_json::json!({"path":w.name,"original":i,"sha256_after":format!("{:?}",digest(&SHA256,&w.new))}));
+        manifest.push(serde_json::json!({"path":w.name,"original":i,"created":w.edit==EditKind::Create,"deleted":w.edit==EditKind::Delete,"sha256_after":format!("{:?}",digest(&SHA256,&w.new))}));
     }
     let mut file = fs::File::create_new(dir.path().join("files.json"))?;
     file.write_all(&serde_json::to_vec(
@@ -91,11 +114,18 @@ pub(super) fn apply(
     let mut pending = vec![];
     for w in writes {
         ensure!(
-            !c.cancelled() && matches(repo, w, &w.old)?,
+            !c.cancelled() && matches(repo, w, true)?,
             i18n::ui().ai_snapshot_changed
         );
         let path = safe_path(repo.path(), &w.name)?;
-        pending.push(prepared(&path, &w.new)?);
+        if w.edit == EditKind::Create {
+            fs::create_dir_all(path.parent().context(i18n::ui().invalid_destination)?)?;
+        }
+        pending.push(if w.edit == EditKind::Delete {
+            None
+        } else {
+            Some(prepared(&path, &w.new, w.edit == EditKind::Create)?)
+        });
     }
     let backup = snapshot(repo, writes, round.pull.as_ref())?;
     let mut count = 0;
@@ -113,8 +143,8 @@ pub(super) fn apply(
                 i18n::ui().stopped_restoring_files_for_this_round
             );
             let path = safe_path(repo.path(), &w.name)?;
-            ensure!(matches(repo, w, &w.old)?, i18n::ui().ai_snapshot_changed);
-            tmp.persist(path)?;
+            ensure!(matches(repo, w, true)?, i18n::ui().ai_snapshot_changed);
+            replace(&path, tmp, w.edit == EditKind::Create)?;
             count += 1;
         }
         let now = repo.tracked()?;
@@ -129,7 +159,7 @@ pub(super) fn apply(
         round.check_operation(repo)?;
         library.check(&all)?;
         for w in writes {
-            ensure!(matches(repo, w, &w.new)?, i18n::ui().ai_snapshot_changed)
+            ensure!(matches(repo, w, false)?, i18n::ui().ai_snapshot_changed)
         }
         ensure!(
             !c.cancelled(),
@@ -158,7 +188,7 @@ pub(super) fn apply(
             i18n::ui().ai_snapshot_changed
         );
         for w in writes {
-            ensure!(matches(repo, w, &w.new)?, i18n::ui().ai_snapshot_changed)
+            ensure!(matches(repo, w, false)?, i18n::ui().ai_snapshot_changed)
         }
         library.check(&all)?;
         round.check_operation(repo)?;

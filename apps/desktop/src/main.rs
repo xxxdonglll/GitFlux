@@ -20,7 +20,9 @@ mod layout;
 mod monitor;
 mod navigation;
 mod options;
+mod recovery;
 mod refresh;
+mod submodules;
 mod sync;
 mod timings;
 mod top_menu;
@@ -109,6 +111,7 @@ struct Desktop {
     schedule: Option<Task<()>>,
     identity: Option<(repo_session::Scope, repo_session::Identity)>,
     workflow: Option<repo_session::WorkflowPlan>,
+    modules: submodules::Panel,
     external: Option<external::Launch>,
     commands: Registry,
     active_panel: Option<Box<dyn extension_api::ReadPanel>>,
@@ -171,6 +174,7 @@ struct Desktop {
     focus: FocusHandle,
     amend: Option<commit::Amend>,
     undo: undo::UndoState,
+    recovery: recovery::Panel,
     ai: assistant::State,
     bindings: assistant::Bindings,
     sidebar_scroll: UniformListScrollHandle,
@@ -305,6 +309,7 @@ impl Desktop {
             schedule: None,
             identity: None,
             workflow: None,
+            modules: Default::default(),
             external: None,
             commands,
             active_panel: None,
@@ -369,6 +374,7 @@ impl Desktop {
             focus,
             amend: None,
             undo: Default::default(),
+            recovery: Default::default(),
             ai: Default::default(),
             bindings: Default::default(),
             splitter: None,

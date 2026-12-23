@@ -152,6 +152,7 @@ impl Desktop {
         let task = self.start_transfer(cx);
         self.sync.divergence = None;
         let push = plan.is_push();
+        let draft = self.draft.read(cx).value().to_string();
         let pulling = matches!(plan.op(), Request::Pull { .. });
         if push {
             self.sync.last_push = Some(plan.clone())
@@ -159,7 +160,7 @@ impl Desktop {
         self.repo_window_worker(
             w,
             cx,
-            move || repo.synchronize(&plan, &task),
+            move || repo.synchronize_with_draft(&plan, &task, &draft),
             move |s, result, w, cx| {
                 let cancelled = s.sync.task.take().is_some_and(|t| t.progress().cancelled);
                 s.busy = false;
@@ -188,6 +189,7 @@ impl Desktop {
                         timings::mark("pull_diverged");
                         s.sync.divergence = Some(d);
                     }
+                    Err(_) if cancelled && pulling => s.info(i18n::ui().pull_stopped_before_merge),
                     Err(e)
                         if !cancelled
                             && login == LoginPrompt::Available
@@ -338,18 +340,20 @@ impl Desktop {
         };
         self.form = None;
         self.focus.focus(w, cx);
-        self.busy = true;
-        self.info(i18n::ui().integrating_upstream);
+        let task = self.start_transfer(cx);
+        let draft = self.draft.read(cx).value().to_string();
         worker(
             cx,
-            move || repo.integrate(&d, mode),
+            move || repo.integrate_with_transfer(&d, mode, &draft, &task),
             |s, result, cx| {
+                let cancelled = s.sync.task.take().is_some_and(|t| t.progress().cancelled);
                 s.busy = false;
                 match result {
                     Ok(v) => {
                         timings::mark("pull_integrated");
                         s.info(v)
                     }
+                    Err(_) if cancelled => s.info(i18n::ui().pull_stopped_before_merge),
                     Err(e) => {
                         s.fail(format!("{e:#}"));
                         s.enter_files(cx)

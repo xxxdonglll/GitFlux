@@ -156,7 +156,9 @@ fn export(
         }
     }
     for w in writes {
-        add(&w.name, &w.new)?;
+        if w.edit != EditKind::Delete {
+            add(&w.name, &w.new)?;
+        }
     }
     Ok(())
 }

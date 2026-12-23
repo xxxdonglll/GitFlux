@@ -1,5 +1,5 @@
 //! Only accept known progress stages and numbers. Never forward raw remote messages.
-use super::{Git, wait_for_read};
+use super::{Cancel, Git, wait_for_read};
 use anyhow::{Result, bail, ensure};
 use std::{
     fmt,
@@ -86,6 +86,11 @@ pub struct Progress {
     pub percent: Option<u8>,
     pub cancellable: bool,
     pub cancelled: bool,
+    pub preparing_pull: bool,
+    /// Snapshot paths examined, including deletions. Not a count of files copied.
+    pub files: Option<(usize, usize)>,
+    pub bytes_read: u64,
+    pub elapsed_secs: u64,
 }
 impl Default for Progress {
     fn default() -> Self {
@@ -94,41 +99,105 @@ impl Default for Progress {
             percent: None,
             cancellable: true,
             cancelled: false,
+            preparing_pull: false,
+            files: None,
+            bytes_read: 0,
+            elapsed_secs: 0,
         }
     }
 }
 
-#[derive(Default, Clone)]
-pub struct Transfer(Arc<Mutex<Progress>>, bool);
-impl Transfer {
-    pub fn background() -> Self {
-        Self(Default::default(), true)
-    }
-    pub(super) fn is_background(&self) -> bool {
-        self.1
-    }
-    pub fn progress(&self) -> Progress {
-        *self.0.lock().unwrap()
-    }
-    pub fn cancel(&self) {
-        let mut state = self.0.lock().unwrap();
-        if state.cancellable {
-            state.cancelled = true;
+#[derive(Clone)]
+pub struct Transfer {
+    state: Arc<Mutex<Progress>>,
+    stop: Cancel,
+    started: std::time::Instant,
+    background: bool,
+}
+impl Default for Transfer {
+    fn default() -> Self {
+        Self {
+            state: Default::default(),
+            stop: Cancel::default(),
+            started: std::time::Instant::now(),
+            background: false,
         }
     }
-    pub(crate) fn begin(&self, stage: &'static str) -> Result<()> {
-        let mut state = self.0.lock().unwrap();
+}
+impl Transfer {
+    pub fn background() -> Self {
+        Self {
+            background: true,
+            ..Self::default()
+        }
+    }
+    pub(super) fn is_background(&self) -> bool {
+        self.background
+    }
+    pub fn progress(&self) -> Progress {
+        let mut p = *self.state.lock().unwrap();
+        p.elapsed_secs = self.started.elapsed().as_secs();
+        p
+    }
+    pub fn cancel(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.cancellable {
+            state.cancelled = true;
+            self.stop.cancel();
+        }
+    }
+    pub fn check_pull(&self) -> Result<()> {
+        ensure!(!self.stop.cancelled(), i18n::ui().pull_stopped_before_merge);
+        Ok(())
+    }
+    pub fn prepare_pull(&self) -> Result<()> {
+        self.begin(i18n::ui().pull_checking_changes)?;
+        self.state.lock().unwrap().preparing_pull = true;
+        Ok(())
+    }
+    /// Share the cancellation token with read-only Git enumeration without
+    /// exposing a way to cancel an already sealed operation.
+    pub fn query(&self, git: &Git, args: &[&str], cap: usize) -> Result<Vec<u8>> {
+        let output = git.query(args, &self.stop, cap);
+        self.check_pull()?;
+        output
+    }
+    pub fn start_snapshot(&self, total: usize) -> Result<()> {
+        self.begin(i18n::ui().pull_saving_files)?;
+        let mut state = self.state.lock().unwrap();
+        state.files = Some((0, total));
+        state.bytes_read = 0;
+        Ok(())
+    }
+    pub fn snapshot_progress(&self, paths: usize, bytes: u64) {
+        let mut state = self.state.lock().unwrap();
+        if let Some((done, total)) = state.files {
+            let done = done.saturating_add(paths).min(total);
+            state.files = Some((done, total));
+            state.bytes_read = state.bytes_read.saturating_add(bytes);
+            state.percent = done.saturating_mul(100).checked_div(total).map(|n| n as u8);
+        }
+    }
+    pub fn begin(&self, stage: &'static str) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
         ensure!(!state.cancelled, i18n::ui().transfer_canceled);
         state.stage = stage;
         state.percent = None;
+        state.files = None;
         Ok(())
     }
-    // Cancellation is safe until Git starts changing the working tree.
     pub(crate) fn integrating(&self) -> Result<()> {
-        let mut state = self.0.lock().unwrap();
+        self.seal(i18n::ui().updating_working_tree)
+    }
+    // One gate shared with cancel(). If cancellation wins, the caller must not
+    // publish any recovery references, clean local files or advance HEAD.
+    pub fn seal(&self, stage: &'static str) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
         ensure!(!state.cancelled, i18n::ui().pull_stopped_before_merge);
-        state.stage = i18n::ui().updating_working_tree;
+        state.stage = stage;
+        state.files = None;
         state.percent = None;
+        state.preparing_pull = false;
         state.cancellable = false;
         Ok(())
     }
@@ -154,7 +223,7 @@ impl Transfer {
                     .split_once('%')
                     .and_then(|(v, _)| v.parse::<u8>().ok())
                     .filter(|v| *v <= 100);
-                let mut state = self.0.lock().unwrap();
+                let mut state = self.state.lock().unwrap();
                 state.stage = stage;
                 state.percent = percent;
                 return None;
@@ -256,7 +325,7 @@ impl Git {
     ) -> Result<Vec<u8>> {
         task.begin(stage)?;
         let mut command = self.command(false, args[0]);
-        if task.1 {
+        if task.background {
             command
                 .args(["-c", "credential.interactive=false", "-c", "core.askPass="])
                 .env("GCM_INTERACTIVE", "Never")
@@ -278,10 +347,15 @@ impl Git {
         let listener = task.clone();
         let errors = thread::spawn(move || listener.consume(&mut input));
         let inspect = args[0] == "ls-remote";
+        let cap = if inspect && args.contains(&"refs/heads/*") {
+            16 * 1024 * 1024
+        } else {
+            4096
+        };
         let output = thread::spawn(move || -> std::io::Result<_> {
             let mut src = stdout;
             let data = if inspect {
-                super::read_capped(src.by_ref(), 4096)?
+                super::read_capped(src.by_ref(), cap)?
             } else {
                 Vec::new()
             };
@@ -322,7 +396,7 @@ impl Git {
                 .unwrap_or(Issue::Other(i18n::ui().transfer_failed))
                 .into());
         }
-        ensure!(data.len() <= 4096, i18n::ui().remote_ref_result_too_long);
+        ensure!(data.len() <= cap, i18n::ui().remote_ref_result_too_long);
         Ok(data)
     }
 }
@@ -437,5 +511,32 @@ mod tests {
         t.integrating().unwrap();
         t.cancel();
         assert!(!t.progress().cancelled);
+    }
+}
+
+#[test]
+fn cancellation_and_publication_are_mutually_exclusive() {
+    for _ in 0..32 {
+        let task = Transfer::default();
+        task.start_snapshot(3).unwrap();
+        task.snapshot_progress(1, 1234);
+        let p = task.progress();
+        assert_eq!(p.files, Some((1, 3)));
+        assert_eq!(p.percent, Some(33));
+        assert_eq!(p.bytes_read, 1234);
+        let gate = std::sync::Barrier::new(2);
+        let published = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                gate.wait();
+                task.cancel();
+            });
+            gate.wait();
+            task.seal(i18n::ui().pull_sealing).is_ok()
+        });
+        assert_ne!(published, task.progress().cancelled);
+        assert_eq!(published, task.check_pull().is_ok());
+        if published {
+            assert_eq!(task.progress().files, None);
+        }
     }
 }

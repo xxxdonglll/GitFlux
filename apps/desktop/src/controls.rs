@@ -449,7 +449,11 @@ impl Desktop {
         .detach();
     }
     pub(super) fn accept(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.form.as_ref().is_some_and(|f| f.id == "ai-conflict") {
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|f| matches!(f.id, "ai-conflict" | "pull-recovery"))
+        {
             return;
         }
         if self
@@ -659,10 +663,13 @@ impl Desktop {
         };
         self.run(act, cx)
     }
-    pub fn modal(&self, cx: &mut Context<Self>) -> Div {
+    pub fn modal(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let form = self.form.as_ref().unwrap();
+        if form.id == "pull-recovery" {
+            return self.recovery_modal(cx);
+        }
         if form.id == "ai-conflict" {
-            return self.conflict_modal(cx);
+            return self.conflict_modal(w, cx);
         }
         if form.id == "settings" {
             return self.options_modal(form, cx);
@@ -792,6 +799,9 @@ impl Desktop {
                     "confirm" => match &form.action {
                         Some(FormAction::CleanupPreview(_)) => i18n::ui().agent_cleanup_retry,
                         Some(FormAction::Git(Op::Undo(_))) => i18n::ui().confirm_undo,
+                        Some(FormAction::Git(Op::DeleteBackups { .. })) => {
+                            i18n::ui().confirm_deletion
+                        }
                         Some(FormAction::Worktree(plan)) => match plan.action() {
                             git_model::WorktreeAction::DeleteUntracked => {
                                 i18n::ui().confirm_deletion
@@ -920,6 +930,10 @@ impl Desktop {
             return;
         }
         if k.key == "escape" {
+            if self.form.as_ref().is_some_and(|f| f.id == "pull-recovery") {
+                self.close_recovery(w, cx);
+                return;
+            }
             if self.close_conflict(w, cx) {
                 return;
             }

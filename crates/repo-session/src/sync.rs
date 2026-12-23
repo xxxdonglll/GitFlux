@@ -66,6 +66,14 @@ impl Repository {
         Ok(())
     }
     pub fn synchronize(&self, plan: &SyncPlan, task: &Transfer) -> Result<SyncOutcome> {
+        self.synchronize_with_draft(plan, task, "")
+    }
+    pub fn synchronize_with_draft(
+        &self,
+        plan: &SyncPlan,
+        task: &Transfer,
+        draft: &str,
+    ) -> Result<SyncOutcome> {
         let _guard = self
             .lock
             .lock()
@@ -73,12 +81,17 @@ impl Repository {
         if matches!(plan.op(), SyncRequest::Pull { .. }) {
             self.can_integrate()?
         }
-        let out = match self.git.transfer_plan(plan, task, true) {
+        let mut out = match self.git.transfer_plan(plan, task, true) {
             Ok(SyncOutcome::Diverged(d)) if d.counts().0 == 0 => self
-                .integrate_guarded(&d, Integration::Merge)
+                .integrate_guarded(&d, Integration::Merge, draft, task)
                 .map(SyncOutcome::Complete),
             other => other,
         };
+        if plan.is_push()
+            && let Ok(SyncOutcome::Complete(message)) = &mut out
+        {
+            self.save_push_receipt(plan, message);
+        }
         self.clear_previews();
         out
     }
@@ -87,16 +100,42 @@ impl Repository {
         self.git.preview_pull_rebase(d, c)
     }
     pub fn integrate(&self, d: &Divergence, mode: Integration) -> Result<String> {
+        self.integrate_with_draft(d, mode, "")
+    }
+    pub fn integrate_with_draft(
+        &self,
+        d: &Divergence,
+        mode: Integration,
+        draft: &str,
+    ) -> Result<String> {
+        self.integrate_with_transfer(d, mode, draft, &Transfer::default())
+    }
+    pub fn integrate_with_transfer(
+        &self,
+        d: &Divergence,
+        mode: Integration,
+        draft: &str,
+        task: &Transfer,
+    ) -> Result<String> {
         let _guard = self
             .lock
             .lock()
             .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         self.can_integrate()?;
-        let result = self.integrate_guarded(d, mode);
+        let result = self.integrate_guarded(d, mode, draft, task);
         self.clear_previews();
         result
     }
     pub fn verify_push(&self, plan: &SyncPlan, task: &Transfer) -> Result<String> {
-        self.git.verify_push(plan, task)
+        let mut msg = self.git.verify_push(plan, task)?;
+        self.save_push_receipt(plan, &mut msg);
+        Ok(msg)
+    }
+    // A local bookkeeping error must never prompt the user to repeat a successful push.
+    fn save_push_receipt(&self, plan: &SyncPlan, message: &mut String) {
+        if self.record_push(plan.source()).is_err() {
+            message.push('\n');
+            message.push_str(i18n::ui().recovery_push_warning);
+        }
     }
 }

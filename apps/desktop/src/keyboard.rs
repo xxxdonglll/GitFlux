@@ -142,6 +142,12 @@ impl Desktop {
             return handled;
         }
         if let Some(form) = &self.form {
+            if form.id == "pull-recovery" {
+                if key == "escape" {
+                    self.close_recovery(w, cx);
+                }
+                return true;
+            }
             if key == "escape" {
                 if self.close_conflict(w, cx) {
                     return true;

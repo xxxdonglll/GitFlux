@@ -457,27 +457,27 @@ impl Desktop {
     }
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
         let mut count = 0;
-        let mut groups = Vec::with_capacity(5);
+        let mut groups = Vec::with_capacity(6);
         for (key, label, ico) in [
             ("branches", i18n::ui().local_branches, "git-branch"),
             ("tags", i18n::ui().tag_dialog, "tag"),
             ("remotes", i18n::ui().remotes, "cloud"),
+            ("submodules", i18n::ui().module_group, "boxes"),
             ("stashes", i18n::ui().stash, "archive"),
             ("backups", i18n::ui().history_backups, "archive-restore"),
         ] {
-            if key == "backups" && self.refs.backups.is_empty() {
-                continue;
-            }
             let hide = self.hidden.contains(key);
             let start = count;
             count += 1 + if hide {
                 0
             } else if let Some(rows) = self.branch_trees.rows(key) {
                 rows.len()
+            } else if key == "submodules" {
+                self.modules.rows()
             } else if key == "stashes" {
                 self.refs.stashes.len()
             } else {
-                self.group_items(key).len()
+                self.group_items(key).len() + usize::from(key == "backups")
             };
             groups.push((start, key, label, ico, hide));
         }
@@ -511,6 +511,18 @@ impl Desktop {
                                     .text_color(rgb(palette().muted))
                                     .text_size(px(12.))
                                     .child(ellipsis(label).flex_1())
+                                    .when(key == "submodules", |r| {
+                                        r.on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                                                s.popup(
+                                                    context_menu::Target::Submodules,
+                                                    e.position,
+                                                    cx,
+                                                )
+                                            }),
+                                        )
+                                    })
                                     .child(icon(ico, 14., palette().muted))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         if !s.hidden.remove(key) {
@@ -520,7 +532,32 @@ impl Desktop {
                                     })),
                             );
                         }
-                        let pos = i - start - 1;
+                        let mut pos = i - start - 1;
+                        if key == "submodules" {
+                            return s.submodule_row(pos, cx);
+                        }
+                        if key == "backups" {
+                            if pos == 0 {
+                                return Some(
+                                    row()
+                                        .id("open-recovery")
+                                        .h(px(30.))
+                                        .w_full()
+                                        .pl(px(27.))
+                                        .gap(px(7.))
+                                        .cursor_pointer()
+                                        .hover(|d| d.bg(rgb(palette().hover)))
+                                        .text_color(rgb(palette().link))
+                                        .text_size(px(13.))
+                                        .child(icon("archive-restore", 14., palette().link))
+                                        .child(ellipsis(i18n::ui().recovery_title))
+                                        .on_click(
+                                            cx.listener(|s, _, w, cx| s.open_recovery(w, cx)),
+                                        ),
+                                );
+                            }
+                            pos -= 1;
+                        }
                         let mut depth = 0;
                         let n = if let Some(rows) = s.branch_trees.rows(key) {
                             match rows.get(pos)? {
@@ -658,19 +695,18 @@ impl Desktop {
                                 item = item.child(icon("folder", 13., palette().muted));
                             }
                         }
-                        if matches!(key, "branches" | "remotes" | "tags") {
+                        if matches!(key, "branches" | "remotes" | "tags" | "backups") {
                             let name = target.clone();
                             item = item.on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
                                     use context_menu::Target;
                                     s.popup(
-                                        if key == "tags" {
-                                            Target::Tag(name.clone())
-                                        } else if key == "branches" {
-                                            Target::Branch(name.clone())
-                                        } else {
-                                            Target::Remote(name.clone())
+                                        match key {
+                                            "backups" => Target::Backup(name.clone()),
+                                            "tags" => Target::Tag(name.clone()),
+                                            "branches" => Target::Branch(name.clone()),
+                                            _ => Target::Remote(name.clone()),
                                         },
                                         e.position,
                                         cx,
@@ -808,9 +844,13 @@ impl Desktop {
     fn footer(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let progress = self.sync.progress;
         let transmitting = self.sync.task.is_some();
-        let note = if transmitting {
+        let mut note = if transmitting {
             if progress.cancelled {
                 i18n::ui().stopping_transfer.into()
+            } else if let Some((done, total)) = progress.files {
+                let size = format!("{:.1}", progress.bytes_read as f64 / 1048576.);
+                let files = i18n::fmt!(pull_progress, done, total, size);
+                format!("{} · {files}", progress.stage)
             } else if let Some(p) = progress.percent {
                 format!("{}  {p}%", progress.stage)
             } else {
@@ -821,6 +861,10 @@ impl Desktop {
         } else {
             self.note.lines().next().unwrap_or("").to_owned()
         };
+        if transmitting {
+            let secs = progress.elapsed_secs;
+            note.push_str(&format!("  ·  {:02}:{:02}", secs / 60, secs % 60));
+        }
         row()
             .id("footer")
             .w_full()
@@ -870,7 +914,11 @@ impl Desktop {
                             .cursor_pointer()
                             .px(px(8.))
                             .text_color(rgb(palette().link))
-                            .child(i18n::ui().cancel_transfer_esc)
+                            .child(if progress.preparing_pull {
+                                i18n::ui().pull_cancel_esc
+                            } else {
+                                i18n::ui().cancel_transfer_esc
+                            })
                             .on_click(cx.listener(|s, _, _, cx| {
                                 cx.stop_propagation();
                                 s.cancel_transfer(cx)
@@ -1140,6 +1188,6 @@ impl Render for Desktop {
             .when(self.organizer.is_some(), |r| {
                 r.child(self.history_editor(cx))
             })
-            .when(self.form.is_some(), |r| r.child(self.modal(cx)))
+            .when(self.form.is_some(), |r| r.child(self.modal(w, cx)))
     }
 }

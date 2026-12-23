@@ -4,35 +4,6 @@ use repo_session::{Cancel, PreviewOptions, Repository};
 use std::{process::Command, time::Instant};
 
 #[test]
-#[ignore = "Downloads the selected pinned release to an explicitly isolated local profile."]
-fn install_selected() -> Result<()> {
-    let base = PathBuf::from(std::env::var_os("GITFLUX_TEST_INSTALL").context("test profile")?);
-    ensure!(base.is_absolute() && profile()? == base.join("GitFlux/ConflictAgents"));
-    let kind = if std::env::var_os("GITFLUX_TEST_DSH").is_some() {
-        Kind::Dsh
-    } else {
-        Kind::Codex
-    };
-    let ai = AiPreferences::default();
-    let path = kind.installed_path()?;
-    if !path.exists() {
-        ensure!(kind.install(None, &|| true).is_err() && !path.exists());
-    }
-    let tool = kind.install(None, &|| false)?;
-    let created = path.metadata()?.modified()?;
-    ensure!(tool.official() && tool.path == path);
-    ensure!(Program::verified(kind, &ai, None)?.path == path);
-    kind.install(None, &|| false)?;
-    ensure!(created == path.metadata()?.modified()?);
-    println!(
-        "{} {} installed, detected and reused",
-        kind.label(),
-        kind.version()
-    );
-    Ok(())
-}
-
-#[test]
 #[ignore = "Requires explicit opt-in. Check the DSH catalog without sending a prompt."]
 fn live_catalog() -> Result<()> {
     let program = live_program()?;
@@ -222,7 +193,7 @@ fn live_conflict() -> Result<()> {
     println!(
         "{} {} OK. Replayed preview, applied exactly once, no unmerged stages. {} ms",
         program.kind.label(),
-        program.kind.version(),
+        program.version_label(),
         now.elapsed().as_millis()
     );
     Ok(())

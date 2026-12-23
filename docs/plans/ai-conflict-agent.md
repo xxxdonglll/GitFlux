@@ -13,7 +13,7 @@
 | 环节 | 已确认的行为 |
 | --- | --- |
 | 选择工具 | 点击「AI 自动解决」后，文本、表格及其他二进制冲突都优先交给所选 Agent。ChatGPT 订阅对应 Codex，DeepSeek 对应 DeepSeek Harness（DSH，命令为 `dsh`）。 |
-| 安装与账号 | 自动检测本机工具，缺失时提供一键按需安装。优先复用 Agent 自身登录，未登录时引导授权。允许仅配置 Agent。 |
+| 安装与账号 | 自动检测本机工具，缺失时提示用户自行安装。优先复用 Agent 自身登录，未登录时引导授权。允许仅配置 Agent。 |
 | 项目探索 | 沿用所有仓库共用的三档读取权限。允许在隔离副本内分析历史、编辑冲突和关联文件、运行脚本、导出、编译及测试。超出授权时先说明具体用途并询问。 |
 | 过程可见 | 显示工具、模型、轮次、当前文件、耗时、验证和待接手数量。默认保留最近三条操作，可展开完整记录并随时停止。 |
 | 停止与异常 | 确认前主动停止、关闭或放弃时，终止任务并丢弃预演。意外中断先核对现场，自动恢复一次，仍失败则保留进度，重启软件后可手动继续。 |
@@ -31,14 +31,14 @@
 
 **[打开离线交互原型](./ai-conflict-agent/settings-preview.html)**　可切换服务商、模拟状态、展开配置、查看试运行确认提示。用浏览器打开本地 HTML 即可。账号、版本和所有按钮均为模拟，不会安装程序、登录或请求模型。原有权限选择和帮助文案已简化。
 
-![DeepSeek 已绑定但 DSH 未安装时的设置页示意](./ai-conflict-agent/settings-dsh.png)
+[旧版设置页示意（历史记录，安装入口已移除）](./ai-conflict-agent/settings-dsh.png)
 
 [查看 ChatGPT 订阅与 Codex 可用时的展开图](./ai-conflict-agent/settings-codex.png)
 
 | 检测结果 | 用户能看到和执行的操作 |
 | --- | --- |
 | 检测中 | 显示当前工具和检测状态。切换服务商、修改路径或关闭设置后忽略旧结果。 |
-| 未安装 | 显示「一键安装」「配置与详情」，可以自行指定程序位置。 |
+| 未安装 | 提示用户自行安装，提供「重新检测」「选择程序」。 |
 | 需要登录 | 显示「去登录」，授权完成后重新检测。无法确认身份时显示「账号未确认」。 |
 | 版本不兼容或检测失败 | 说明失败原因，允许检查路径、查看版本与协议、重新检测。 |
 | 待验证 | 说明本地已确认的项目及未知项。提供「试运行」，允许跳过并直接发起冲突任务。 |
@@ -54,9 +54,9 @@
 
 | 模块 | 现有入口 | 计划调整 |
 | --- | --- | --- |
-| 设置与账号 | [服务商设置](../../apps/desktop/src/options/connection.rs)、[订阅](../../apps/desktop/src/options/connection/subscription.rs)、[设置面板](../../apps/desktop/src/options/panel.rs)、[ChatGPT 连接](../../crates/ai-chatgpt/src/lib.rs) | 增加各自的工具路径、独立检测、安装登录引导、可选试运行与中英文提示。 |
+| 设置与账号 | [服务商设置](../../apps/desktop/src/options/connection.rs)、[订阅](../../apps/desktop/src/options/connection/subscription.rs)、[设置面板](../../apps/desktop/src/options/panel.rs)、[ChatGPT 连接](../../crates/ai-chatgpt/src/lib.rs) | 增加各自的工具路径、独立检测、登录引导、可选试运行与中英文提示。 |
 | 桌面任务 | [服务选择](../../apps/desktop/src/assistant/services.rs)、[冲突窗口](../../apps/desktop/src/assistant/conflict.rs) | 将本机工具状态与 GitFlux 已绑定服务分开，显示活动、权限请求、停止、恢复和备用选择。 |
-| Agent 接入 | 新增两个协议适配器，参考[内置 Python 的 Windows 隔离实现](../../crates/conflict-python/src/windows.rs) | 将进程管理、协议事件和项目命令权限分开。外部 Agent 和子进程的隔离效果单独验证。 |
+| Agent 接入 | 新增两个协议适配器，参考早期版本中内置 Python 的 Windows 隔离实现（已移除） | 将进程管理、协议事件和项目命令权限分开。外部 Agent 和子进程的隔离效果单独验证。 |
 | 仓库与验证 | [任务入口](../../crates/repo-session/src/assistant.rs)、[预演](../../crates/repo-session/src/assistant/rehearsal.rs)、[规划](../../crates/repo-session/src/assistant/planning.rs)、[二进制产物](../../crates/repo-session/src/assistant/artifacts.rs)、[验证](../../crates/repo-session/src/assistant/verification.rs) | 构建获准的独立副本，记录依赖和每个候选的验证证据，持久化可恢复状态。 |
 | 应用与说明 | [事务写回](../../crates/repo-session/src/assistant/transaction.rs)、[提交说明](../../crates/repo-session/src/assistant/message.rs) | 校验快照、逐轮回放确认过的文件、保护用户编辑、避免重复写回和追加说明。 |
 | 测试与交付 | [预演用例](../../crates/repo-session/tests/sync/rehearsal.rs)、[二进制用例](../../crates/repo-session/tests/sync/artifacts.rs)、[工作区检查](../../tools/verify.ps1) | 增加协议模拟、权限测试、程序中断与写回故障注入，分别记录两种工具的实测结果。 |
@@ -70,7 +70,7 @@
 | Codex | [Codex App Server](https://developers.openai.com/codex/app-server/) · `codex app-server` | `thread/start`、`turn/start`、操作和授权事件、`turn/interrupt`、`thread/resume`。按实际返回展示登录类型和脱敏身份。 |
 | DSH | [DeepSeek Harness ACP](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md) · `dsh acp` | `session/new`、`session/prompt`、`session/update`、`session/request_permission`、`session/cancel` 和可用的会话恢复能力。握手只证明接口可连接。 |
 
-安装方案参考 [Codex 官方安装入口](https://github.com/openai/codex/blob/main/scripts/install/install.ps1) 和 [DSH 官方项目](https://github.com/deepseek-ai/deepseek-harness)。检测时兼顾 [DSH 桌面版命令入口](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command)。核对 [DSH 凭据来源](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md#credentials)，保持工具登录与 GitFlux 登录独立。任务记录不得保存密钥。
+检测时兼顾 [DSH 桌面版命令入口](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command)。核对 [DSH 凭据来源](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md#credentials)，保持工具登录与 GitFlux 登录独立。任务记录不得保存密钥。
 
 ### 数据流与状态
 
@@ -83,13 +83,13 @@
 
 ## 开发顺序
 
-先用合成数据跑通两个 Agent 的最小任务。确认协议可用后，隔离环境和安装流程可以并行开发。随后接入冲突窗口、文件验证与恢复，最后开放确认写回并做完整回归。
+先用合成数据跑通两个 Agent 的最小任务。确认协议可用后，隔离环境和程序检测可以并行开发。随后接入冲突窗口、文件验证与恢复，最后开放确认写回并做完整回归。
 
 | 阶段 | 前置条件 | 可交付的结果 |
 | --- | --- | --- |
 | 1. 双 Agent 连通性 | 临时 Git 仓库和测试身份 | 两个工具均能接收任务、报告进度和中止 |
 | 2. 工作区隔离 | 1 | 能在授权副本中使用项目工具，原仓库保持不变 |
-| 3. 安装和登录 | 1 | 首次使用者可以准备所选 Agent |
+| 3. 检测和登录 | 1 | 首次使用者可以准备所选 Agent |
 | 4. 进度、授权与备用 | 2、3 | 用户在 GitFlux 中控制整个任务 |
 | 5. 合并与验证 | 4 | 能独立核验结果，区分可用文件和待接手文件 |
 | 6. 异常恢复 | 4、5 | 自动恢复一次，重启后可继续 |
@@ -140,11 +140,11 @@
 - [x] **2B 越界检查**　用受控测试文件、目录链接、子进程和本机测试服务验证。未获准前不能读写授权外的数据或发出项目网络请求，拒绝后其他独立任务仍能继续。关联文件改动不得直接落到原仓库。
 - [x] **2C 原仓库对照**　分别在单轮、多轮、取消、磁盘不足和异常退出时比较初始记录。确认前由 GitFlux 或 Agent 引起的原仓库内容变化为零。用户同时编辑的内容保持用户最新版。
 
-### 阶段 3　自动检测、按需安装与登录
+### 阶段 3　自动检测、试运行与登录
 
 **入口**　在「设置 → AI」当前服务商的操作按钮下方展示「冲突 Agent」。DeepSeek 对应 DSH，ChatGPT 订阅对应 Codex。标题和状态直接可见，未绑定 GitFlux 账号也能配置 Agent。让提示、操作按钮和错误原因靠近对应工具，保持底部保存和取消可用。 [查看离线交互示意](./ai-conflict-agent/settings-preview.html)。
 
-**本地检测**　进入和切换服务商时异步检测该工具，支持「重新检测」。展开「配置与详情」可查看程序位置、版本、协议、登录状态及选择本地程序。先确认来源、版本和接口可用性，缺少时提供一键安装并重新检测。安装包从官方渠道获取并验证，已有可用版本不被静默覆盖。
+**本地检测**　进入和切换服务商时异步检测该工具，支持「重新检测」。展开「配置与详情」可查看程序位置、版本、协议、登录状态及选择本地程序。未检测到 Agent 时仅提示用户自行安装，保留对旧安装目录的识别。
 
 **自动检测范围**　自动检查限于本机可安全读取的程序位置、版本信息、组件和可验证的接口或授权状态。若必须创建会话、加载项目、刷新令牌、联网或启动未经验证的程序才能判定，就显示「待验证」。检测本身不触发安装、登录或模型请求。
 
@@ -152,14 +152,14 @@
 
 **账号**　使用 Agent 自身的登录。缺少授权时进入对应工具的登录流程。显示可确认的模型和服务商原生思考等级。无法确认账号时显示「账号未确认」。提交说明和内置备用方案仍从 GitFlux 自身的配置读取。
 
-**本阶段交付**　设置页状态与配置保存流程，附带离线检测、授权引导、安装和手动试运行的独立记录。
+**本阶段交付**　设置页状态与配置保存流程，附带离线检测、授权引导和手动试运行的独立记录。
 
-- [x] **3A 环境矩阵**　在干净 Windows 用户环境、仅有一个 Agent、两者共存、重复路径和版本不兼容时分别验证。已有可用版本不重复下载，只安装用户选择的工具。安装取消、网络失败或校验失败后仍可重试。
+- [x] **3A 环境矩阵**　在干净 Windows 用户环境、仅有一个 Agent、两者共存、重复路径和版本不兼容时分别验证。仅发现本机已有程序，保留原安装和手动选择。
 - [x] **3B 账号矩阵**　验证仅本机 Agent 登录、仅 GitFlux 登录、不同账号及登录过期。命令存在或协议握手成功不能单独判定模型可用。日志、预览、恢复记录和提交说明均不含登录密钥。
 - [x] **3C 工具状态与操作**　测试未安装、需要登录、检测中、版本不兼容、检测失败、已通过本地检测但模型待验证和确认可用。各状态显示对应操作或原因。上方服务连接成功不得覆盖下方工具状态。缺少工具不影响生成提交说明。
 - [x] **3D 切换与保存**　交替切换两家服务商，模拟旧检测结果延迟返回。状态与路径不能串用，切换不丢未保存的输入。允许仅配置 Agent 后保存。取消放弃路径修改，关闭后忽略迟到的检测事件。
 - [x] **3E 本地检测**　分别追踪打开设置、切换服务商和重新检测触发的 Agent 检查。应无网络、模型、仓库读取或安装行为。仅检测到程序、上方服务绑定或握手成功时，均不得显示模型可用。
-- [x] **3F 手动试运行**　分别覆盖取消确认、正常响应、未授权、超时、无效响应和隔离失败。取消确认后无请求。确认后只向所选 Agent 发起固定测试任务，核对无项目标记、路径、业务文件和历史会话。收到有效响应、确认任务成功并完成清理后才显示「可用」。失败给出原因，不自动切换服务。
+- [x] **3F 手动试运行**　分别覆盖取消确认、正常响应、未授权、超时、无效响应和隔离失败。取消确认后无请求。确认后只向所选 Agent 发起固定测试任务，核对无项目标记、路径、业务文件和历史会话。收到有效响应、确认任务成功并完成清理后才显示「试运行成功」。失败显示阶段、原因和排查建议，错误详情只显示脱敏信息，不自动切换服务。
 - [x] **3G 结果有效性**　修改程序路径、版本、账号或模型后，不再沿用原来的成功状态。旧任务迟到的回复不得覆盖新配置。用户不做试运行也能保存设置并直接发起冲突任务。
 
 ### 阶段 4　接入冲突窗口、授权与人工接管
