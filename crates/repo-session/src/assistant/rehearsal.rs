@@ -65,6 +65,19 @@ pub struct ConflictPreview {
     summary: String,
 }
 impl ConflictPreview {
+    /// Only new GitFlux pulls consult the user's preference.
+    pub fn uses_recovery_setting(&self) -> bool {
+        self.initial
+            .pull
+            .as_ref()
+            .is_some_and(|p| p.configurable_recovery)
+    }
+    pub fn needs_recovery(&self, enabled: bool) -> bool {
+        self.initial
+            .pull
+            .as_ref()
+            .is_some_and(|p| enabled || !p.configurable_recovery)
+    }
     pub fn summary(&self) -> &str {
         &self.summary
     }
@@ -380,18 +393,46 @@ impl Repository {
         &self,
         preview: ConflictPreview,
         original_draft: &str,
+        progress: impl FnMut(usize, bool) -> Result<()>,
+    ) -> ConflictReport {
+        self.apply_conflict_preview_with_recovery(preview, original_draft, false, progress)
+    }
+
+    pub fn apply_conflict_preview_with_recovery(
+        &self,
+        preview: ConflictPreview,
+        original_draft: &str,
+        enabled: bool,
         mut progress: impl FnMut(usize, bool) -> Result<()>,
     ) -> ConflictReport {
         let mut draft = vec![];
-        let result = self.replay_preview(preview, &mut draft, &mut progress, original_draft);
-        ConflictReport { result, draft }
+        let mut retry = false;
+        let result = self.replay_preview(&preview, &mut draft, &mut progress, |round| {
+            if preview.needs_recovery(enabled) {
+                let pull = round
+                    .pull
+                    .as_ref()
+                    .context(i18n::ui().ai_snapshot_changed)?;
+                self.confirm_recovery(pull, original_draft)
+                    .inspect_err(|_| retry = true)?;
+                // A full snapshot may take a long time. Recheck the original preview,
+                // including operation metadata and the Agent's workspace stamp.
+                preview.validate(self, &Cancel::default())?;
+            }
+            Ok(())
+        });
+        ConflictReport {
+            result,
+            draft,
+            retry_preview: retry.then(|| Box::new(preview)),
+        }
     }
     fn replay_preview(
         &self,
-        preview: ConflictPreview,
+        preview: &ConflictPreview,
         draft: &mut Vec<String>,
         progress: &mut dyn FnMut(usize, bool) -> Result<()>,
-        original_draft: &str,
+        mut checkpoint: impl FnMut(&Round) -> Result<()>,
     ) -> Result<String> {
         let c = Cancel::default();
         ensure!(preview.can_apply(), i18n::ui().no_safe_result_to_write);
@@ -422,9 +463,13 @@ impl Repository {
                         && round.message == step.message,
                     stale
                 );
-                for (path, text) in &step.dependencies {
-                    ensure!(fs::read(safe_path(self.path(), path)?)? == *text, stale);
-                }
+                let check_dependencies = || -> Result<()> {
+                    for (path, text) in &step.dependencies {
+                        ensure!(fs::read(safe_path(self.path(), path)?)? == *text, stale);
+                    }
+                    Ok(())
+                };
+                check_dependencies()?;
                 let library = lookup::Library::new(self, &round, &c);
                 if step.writes.is_empty() {
                     ensure!(
@@ -433,7 +478,6 @@ impl Repository {
                     );
                     return Ok(i18n::fmt!(remaining_conflicts, step.skipped.len()));
                 }
-                progress(i + 1, false)?;
                 let (mut more, summary) = self.apply_round(
                     &round,
                     &step.writes,
@@ -441,7 +485,14 @@ impl Repository {
                     &step.notes,
                     draft,
                     &c,
-                    (i == 0).then_some(original_draft),
+                    || {
+                        if i == 0 {
+                            checkpoint(&round)?;
+                        }
+                        // An agent journal must not report a failed backup as a started write.
+                        progress(i + 1, false)?;
+                        check_dependencies()
+                    },
                 )?;
                 if step.message.is_some()
                     && (!step.skipped.is_empty()

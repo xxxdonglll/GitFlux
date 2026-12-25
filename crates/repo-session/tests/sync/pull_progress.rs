@@ -67,17 +67,12 @@ fn large_generated_pull() {
     assert!(run(&f.repo, pull()).is_err());
     eprintln!("conflict={:?}", start.elapsed());
     assert!(!git(p, &["ls-files", "-u"]).is_empty());
-    let g = f.repo.recovery_groups().unwrap().remove(0);
-    let saved: u64 = fs::read_dir(p.join(".git/gitflux-recovery").join(g.id))
-        .unwrap()
-        .map(|e| e.unwrap().metadata().unwrap().len())
-        .sum();
-    eprintln!("saved={saved} bytes");
-    assert!(saved < 270 << 20);
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
+    assert!(!p.join(".git/gitflux-recovery").exists());
 }
 
 #[test]
-fn cancel_snapshot_keeps_work_staging_and_previous_stash_and_retries() {
+fn cancel_pull_keeps_work_staging_and_previous_stash_and_retries() {
     let f = fixture();
     let p = f.repo.path();
     fs::write(p.join("base"), "stashed").unwrap();
@@ -103,25 +98,9 @@ fn cancel_snapshot_keeps_work_staging_and_previous_stash_and_retries() {
     let before = stamp();
     let task = Transfer::default();
     let plan = f.repo.sync_plan(pull()).unwrap();
-    std::thread::scope(|scope| {
-        let handle = scope.spawn(|| f.repo.synchronize(&plan, &task));
-        let mut saw_files = false;
-        while !handle.is_finished() {
-            let progress = task.progress();
-            if let Some((done, total)) = progress.files
-                && progress.bytes_read > 0
-            {
-                assert_eq!(total, 162);
-                assert!(done <= total && progress.cancellable);
-                saw_files = true;
-                task.cancel();
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(handle.join().unwrap().is_err());
-        assert!(saw_files && task.progress().cancelled);
-    });
+    task.cancel();
+    assert!(f.repo.synchronize(&plan, &task).is_err());
+    assert!(task.progress().cancelled);
     assert_eq!(stamp(), before);
     assert!(!f.repo.pull_pending());
     assert!(
@@ -131,21 +110,13 @@ fn cancel_snapshot_keeps_work_staging_and_previous_stash_and_retries() {
         )
         .is_empty()
     );
-    assert_eq!(
-        fs::read_dir(p.join(".git/gitflux-recovery"))
-            .unwrap()
-            .count(),
-        0
-    );
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     assert_eq!(fs::read(p.join("a/b/resource.bytes")).unwrap(), data);
-    assert_eq!(
-        git(p, &["rev-parse", "team/main"]),
-        git(&f.peer, &["rev-parse", "HEAD"])
-    );
     let retry = Transfer::default();
     f.repo
         .synchronize(&f.repo.sync_plan(pull()).unwrap(), &retry)
         .unwrap();
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     retry.cancel();
     assert!(!retry.progress().cancelled && !retry.progress().cancellable);
     assert_eq!(

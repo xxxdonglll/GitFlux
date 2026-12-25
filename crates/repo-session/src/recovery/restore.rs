@@ -395,7 +395,7 @@ impl Repository {
             endpoints: g.endpoints.clone(),
             points: vec![],
         };
-        self.save_point(&mut backup, "backup", draft, Some(before), None)?;
+        self.save_point(&mut backup, "backup", draft, Some(before))?;
         if before.tip != target.tip {
             self.git.recovery_backup_tip(&before.tip)?;
         }

@@ -2,29 +2,54 @@ use super::*;
 use git_model::Action;
 use repo_session::PreviewOptions;
 
-fn finish(repo: &Repository, draft: &str) {
-    let n = std::sync::atomic::AtomicUsize::new(0);
-    let plan = repo
-        .preview_conflicts(
-            &repo.status(&Cancel::default()).unwrap(),
-            repo.active_pull().as_deref(),
-            PreviewOptions {
-                access: Default::default(),
-                model: &Fake(|_: &str| {
-                    answer(&format!(
-                        "joined {}\n",
-                        n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                    ))
-                }),
-                checks: &Default::default(),
-                cancel: &Cancel::default(),
-                observer: &|_| {},
-            },
-        )
-        .unwrap();
-    repo.apply_conflict_preview_with_draft(plan, draft, |_, _| Ok(()))
+fn preview(repo: &Repository, model: &dyn ModelProvider) -> repo_session::ConflictPreview {
+    repo.preview_conflicts(
+        &repo.status(&Cancel::default()).unwrap(),
+        repo.active_pull().as_deref(),
+        PreviewOptions {
+            access: Default::default(),
+            model,
+            checks: &Default::default(),
+            cancel: &Cancel::default(),
+            observer: &|_| {},
+        },
+    )
+    .unwrap()
+}
+
+fn confirm(repo: &Repository, model: &dyn ModelProvider, draft: &str) {
+    let plan = preview(repo, model);
+    repo.apply_conflict_preview_with_recovery(plan, draft, true, |_, _| Ok(()))
         .result
         .unwrap();
+}
+
+fn finish(repo: &Repository, draft: &str) {
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    confirm(
+        repo,
+        &Fake(|_: &str| {
+            answer(&format!(
+                "joined {}\n",
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            ))
+        }),
+        draft,
+    );
+}
+
+fn finish_merge(f: &Fixture) {
+    confirm(
+        &f.repo,
+        &Fake(|s: &str| {
+            answer(if s.contains("margin=5") {
+                "width=40;height=30;margin=5;"
+            } else {
+                "width=40;height=30;margin=1;"
+            })
+        }),
+        "",
+    );
 }
 fn reopen(f: &Fixture) -> Repository {
     Repository::open(f.repo.path(), Path::new("git")).unwrap()
@@ -37,14 +62,7 @@ fn merge_reopens_with_real_stages_and_preserves_later_work() {
     let unmerged = git(p, &["ls-files", "-u"]);
     let conflict = fs::read(p.join("base")).unwrap();
     let msg = fs::read(p.join(".git/MERGE_MSG")).unwrap();
-    let model = Fake(|s: &str| {
-        answer(if s.contains("margin=5") {
-            "width=40;height=30;margin=5;"
-        } else {
-            "width=40;height=30;margin=1;"
-        })
-    });
-    solve(&f, &model).unwrap();
+    finish_merge(&f);
     assert!(!f.repo.pull_pending());
     commit(p, "earlier");
     let earlier = git(p, &["rev-parse", "HEAD"]);
@@ -59,8 +77,8 @@ fn merge_reopens_with_real_stages_and_preserves_later_work() {
     let repo = reopen(&f);
     let groups = repo.recovery_groups().unwrap();
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].points.len(), 2);
-    let plan = repo.plan_recovery(&groups[0].id, 1, "draft").unwrap();
+    assert_eq!(groups[0].points.len(), 1);
+    let plan = repo.plan_recovery(&groups[0].id, 0, "draft").unwrap();
     assert_eq!(plan.reason, None);
     assert!(plan.commits.contains(&earlier));
     assert!(plan.commits.contains(&later));
@@ -115,7 +133,7 @@ fn rebase_reopens_and_can_continue() {
     finish(&f.repo, "manual");
     let repo = reopen(&f);
     let g = repo.recovery_groups().unwrap().remove(0);
-    let plan = repo.plan_recovery(&g.id, 1, "").unwrap();
+    let plan = repo.plan_recovery(&g.id, 0, "").unwrap();
     assert_eq!(plan.reason, None);
     assert_eq!(repo.restore_recovery(&plan, "").unwrap(), "manual");
     assert_eq!(before, git(p, &["ls-files", "-su"]));
@@ -138,7 +156,7 @@ fn rebase_reopens_and_can_continue() {
             .unwrap()
             .points
             .len(),
-        3
+        2
     );
 }
 #[test]
@@ -158,9 +176,9 @@ fn restored_local_conflict_can_be_finished_without_reapplying_the_stash() {
     finish(&f.repo, "work");
     let repo = reopen(&f);
     let g = repo.recovery_groups().unwrap().remove(0);
-    let plan = repo.plan_recovery(&g.id, 1, "").unwrap();
+    let plan = repo.plan_recovery(&g.id, 0, "").unwrap();
     assert!(plan.commits.is_empty());
-    assert_eq!(g.points[1].phase, "work");
+    assert_eq!(g.points[0].phase, "work");
     assert_eq!(repo.restore_recovery(&plan, "").unwrap(), "work");
     assert_eq!(stages, git(p, &["ls-files", "-u"]));
     assert_eq!(data, fs::read(p.join("base")).unwrap());
@@ -175,8 +193,45 @@ fn restored_local_conflict_can_be_finished_without_reapplying_the_stash() {
     assert_eq!(git(p, &["rev-parse", "stash"]), stash);
 }
 
+// A pre-upgrade record written independently of the current snapshot writer.
+fn legacy_group(f: &Fixture, id: &str, paths: &[&str]) {
+    let p = f.repo.path();
+    let dir = p.join(".git/gitflux-recovery").join(id);
+    fs::create_dir_all(&dir).unwrap();
+    let mut files = serde_json::json!({});
+    for path in paths {
+        let bytes = fs::read(p.join(path)).unwrap();
+        let hash = checksum(&bytes);
+        fs::write(dir.join(&hash), bytes).unwrap();
+        files[path] = serde_json::json!({"id":hash,"private":true,"crlf":false,"executable":false});
+    }
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let point = serde_json::to_vec(&serde_json::json!({
+        "head":head,"tip":head,"detached":false,"index":git(p,&["ls-files","--stage","-z"]),
+        "files":files,"state":{},"pull":null,"draft":""
+    }))
+    .unwrap();
+    fs::write(dir.join("0.json"), &point).unwrap();
+    let endpoints = git_cli::Git::open(p, Path::new("git"))
+        .unwrap()
+        .recovery_endpoints()
+        .unwrap();
+    let group = serde_json::to_vec(&serde_json::json!({
+        "id":id,"branch":"main","backup":false,"published":false,"visible":true,
+        "points":[{"time":1,"phase":"pull","checksum":checksum(&point)}],
+        "original":head,"target":git(&f.peer,&["rev-parse","HEAD"]),"results":[],
+        "endpoints":checksum(&serde_json::to_vec(&endpoints).unwrap())
+    }))
+    .unwrap();
+    fs::write(
+        dir.join("record"),
+        [checksum(&group).as_bytes(), b"\n", &group].concat(),
+    )
+    .unwrap();
+}
+
 #[test]
-fn pull_start_preserves_exact_bytes_and_stale_preview_is_safe() {
+fn legacy_pull_start_preserves_exact_bytes_and_stale_preview_is_safe() {
     let f = fixture();
     let p = f.repo.path();
     let first = git(p, &["rev-parse", "HEAD"]);
@@ -190,6 +245,7 @@ fn pull_start_preserves_exact_bytes_and_stale_preview_is_safe() {
     fs::write(p.join("新建.xlsx"), [0, 123, 255]).unwrap();
     change(&f.peer, "remote");
     send(&f);
+    legacy_group(&f, "100", &["base", "空 文件.cs", "新建.xlsx"]);
     assert!(run(&f.repo, pull()).is_err());
     // Tracked files matched by info/exclude must still be backed up. Resolve manually
     // so this test does not require making such a path available to the model.
@@ -224,17 +280,7 @@ fn pull_start_preserves_exact_bytes_and_stale_preview_is_safe() {
 fn pushed_or_unknown_are_read_only() {
     let f = two_stage_fixture();
     let p = f.repo.path();
-    solve(
-        &f,
-        &Fake(|s: &str| {
-            answer(if s.contains("margin=5") {
-                "width=40;height=30;margin=5;"
-            } else {
-                "width=40;height=30;margin=1;"
-            })
-        }),
-    )
-    .unwrap();
+    finish_merge(&f);
     let g = f.repo.recovery_groups().unwrap().remove(0);
     let before = git(p, &["status", "--porcelain"]);
     let plan = f.repo.plan_recovery(&g.id, 0, "").unwrap();
@@ -242,7 +288,7 @@ fn pushed_or_unknown_are_read_only() {
     // Keep the configured endpoint identical but make its repository unavailable.
     let offline = f._tmp.path().join("offline.git");
     fs::rename(&f.bare, &offline).unwrap();
-    let readonly = f.repo.plan_recovery(&g.id, 1, "").unwrap();
+    let readonly = f.repo.plan_recovery(&g.id, 0, "").unwrap();
     assert_eq!(
         readonly.reason.as_deref(),
         Some(i18n::ui().recovery_unknown)
@@ -252,11 +298,11 @@ fn pushed_or_unknown_are_read_only() {
     assert_eq!(git(p, &["status", "--porcelain"]), before);
     fs::rename(&offline, &f.bare).unwrap();
     git(p, &["remote", "set-url", "team", "not-available"]);
-    assert!(f.repo.plan_recovery(&g.id, 1, "").unwrap().reason.is_some());
+    assert!(f.repo.plan_recovery(&g.id, 0, "").unwrap().reason.is_some());
     assert!(f.repo.restore_recovery(&plan, "").is_err());
     git(p, &["remote", "set-url", "team", f.bare.to_str().unwrap()]);
     run(&f.repo, push(false)).unwrap();
-    for i in 0..2 {
+    for i in 0..g.points.len() {
         let mut locked = f.repo.plan_recovery(&g.id, i, "").unwrap();
         assert_eq!(
             locked.reason.as_deref(),
@@ -284,8 +330,7 @@ fn receipt_failure_does_not_report_a_successful_push_as_failed() {
     );
 }
 
-#[test]
-fn separate_confirmations_keep_both_rebase_positions() {
+fn confirm_prefix(enabled: bool) -> (Fixture, String) {
     let f = fixture();
     let p = f.repo.path();
     for value in ["one\n", "two\n", "three\n"] {
@@ -336,10 +381,19 @@ fn separate_confirmations_keep_both_rebase_positions() {
         )
         .unwrap();
     assert_eq!(plan.completed_prefix(), Some(2));
+    assert!(plan.uses_recovery_setting());
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     f.repo
-        .apply_conflict_preview_with_draft(plan, "first", |_, _| Ok(()))
+        .apply_conflict_preview_with_recovery(plan, "first", enabled, |_, _| Ok(()))
         .result
         .unwrap();
+    (f, first)
+}
+
+#[test]
+fn separate_confirmations_keep_both_rebase_positions() {
+    let (f, first) = confirm_prefix(true);
+    let p = f.repo.path();
     let third = git(p, &["ls-files", "-u"]);
     let head = git(p, &["rev-parse", "HEAD"]);
     assert_ne!(first, third);
@@ -348,31 +402,67 @@ fn separate_confirmations_keep_both_rebase_positions() {
     let blocked = p
         .join(".git/gitflux-recovery")
         .join(&prior[0].id)
-        .join("2.json");
+        .join(format!("{}.json", prior[0].points.len()));
     fs::create_dir(&blocked).unwrap();
-    assert!(solve(&f, &Fake(|_: &str| answer("third attempt"))).is_err());
+    assert_eq!(prior[0].points.len(), 1);
+    let retry = preview(&f.repo, &Fake(|_: &str| answer("third attempt")));
+    let failed = f
+        .repo
+        .apply_conflict_preview_with_recovery(retry, "third", true, |_, _| {
+            panic!("journal advanced")
+        });
+    assert!(failed.result.is_err() && failed.draft.is_empty());
     assert_eq!(f.repo.recovery_groups().unwrap(), prior);
     assert_eq!(git(p, &["ls-files", "-u"]), third);
     assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
-    fs::remove_dir(blocked).unwrap();
-    finish(&f.repo, "third");
+    fs::remove_dir(&blocked).unwrap();
+    // Also fail the final atomic record replace, after the new Git refs were pinned.
+    #[cfg(windows)]
+    let failed = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let record = blocked.with_file_name("record");
+        let guard = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(record)
+            .unwrap();
+        let refs = git(p, &["for-each-ref", "refs/gitflux/recovery"]);
+        let report = f.repo.apply_conflict_preview_with_recovery(
+            *failed.retry_preview.unwrap(),
+            "third",
+            true,
+            |_, _| panic!("journal advanced"),
+        );
+        drop(guard);
+        assert!(report.result.is_err() && report.draft.is_empty());
+        assert_eq!(f.repo.recovery_groups().unwrap(), prior);
+        assert_eq!(git(p, &["for-each-ref", "refs/gitflux/recovery"]), refs);
+        assert_eq!(git(p, &["ls-files", "-u"]), third);
+        report
+    };
+    f.repo
+        .apply_conflict_preview_with_recovery(
+            *failed.retry_preview.unwrap(),
+            "third",
+            true,
+            |_, _| Ok(()),
+        )
+        .result
+        .unwrap();
     let repo = reopen(&f);
     let groups = repo.recovery_groups().unwrap();
     assert_eq!(groups.len(), 1);
     let g = &groups[0];
-    assert_eq!(g.points.len(), 3);
-    for (n, msg) in [(2, "third"), (1, "first"), (0, "initial draft")] {
+    assert_eq!(g.points.len(), 2);
+    for (n, msg) in [(1, "third"), (0, "first")] {
         let preview = repo.plan_recovery(&g.id, n, "").unwrap();
         assert_eq!(preview.reason, None);
         assert_eq!(repo.restore_recovery(&preview, "").unwrap(), msg);
-        if n == 2 {
+        if n == 1 {
             assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
             assert_eq!(git(p, &["ls-files", "-u"]), third);
-        } else if n == 1 {
-            assert_eq!(git(p, &["ls-files", "-u"]), first);
         } else {
-            assert!(!repo.pull_pending());
-            assert_eq!(git(p, &["branch", "--show-current"]), "main");
+            assert_eq!(git(p, &["ls-files", "-u"]), first);
         }
     }
 }
@@ -413,7 +503,14 @@ fn retains_three_groups_and_checks_removal_before_saving() {
     fs::remove_file(unknown).unwrap();
     let plan = f.repo.plan_recovery(&groups[0].id, 0, "").unwrap();
     f.repo.restore_recovery(&plan, "").unwrap();
-    f.repo.apply_retention(policy).unwrap();
+    // Restoring an AI point reopens the active pull. A stale deletion plan is unsafe.
+    assert!(f.repo.apply_retention(policy).is_err());
+    fs::write(p.join("base"), "manual").unwrap();
+    git(p, &["add", "base"]);
+    f.repo.resume_pull().unwrap();
+    f.repo
+        .apply_retention(f.repo.plan_retention(1).unwrap())
+        .unwrap();
     let repo = reopen(&f);
     assert_eq!(repo.recovery_limit().unwrap(), 1);
     let groups = repo.recovery_groups().unwrap();
@@ -461,15 +558,25 @@ fn branches_keep_separate_groups_and_defer_eviction_until_completion() {
         );
         let id = f.repo.active_pull().unwrap();
         let groups = f.repo.recovery_groups().unwrap();
-        assert!(groups.iter().any(|g| g.id == id && g.branch == branch));
+        assert!(groups.iter().all(|g| g.id != id));
         if step == 2 {
-            assert_eq!(groups.len(), 3);
+            assert_eq!(groups.len(), 2);
             assert!(groups.iter().any(|g| g.id == last_main));
             assert!(f.repo.plan_retention(1).unwrap().remove.is_empty());
         }
-        fs::write(p.join("base"), format!("remote-{step}")).unwrap();
-        git(p, &["add", "base"]);
-        f.repo.resume_pull().unwrap();
+        confirm(
+            &f.repo,
+            &Fake(|_: &str| answer(&format!("remote-{step}"))),
+            "",
+        );
+        assert!(
+            f.repo
+                .recovery_groups()
+                .unwrap()
+                .iter()
+                .any(|g| g.id == id && g.branch == branch)
+        );
+        git(p, &["restore", "--worktree", "--", "base"]);
         if branch == "main" {
             last_main = id;
         } else {
@@ -550,17 +657,7 @@ fn ignored_collision_and_corrupt_backup_do_not_write() {
 fn external_push_on_another_branch_remains_read_only_after_remote_moves() {
     let f = two_stage_fixture();
     let p = f.repo.path();
-    solve(
-        &f,
-        &Fake(|s: &str| {
-            answer(if s.contains("margin=5") {
-                "width=40;height=30;margin=5;"
-            } else {
-                "width=40;height=30;margin=1;"
-            })
-        }),
-    )
-    .unwrap();
+    finish_merge(&f);
     let g = f.repo.recovery_groups().unwrap().remove(0);
     git(
         p,
@@ -581,7 +678,7 @@ fn external_push_on_another_branch_remains_read_only_after_remote_moves() {
     git(&f.peer, &["push", "origin", "--delete", "other"]);
     assert_eq!(
         reopen(&f)
-            .plan_recovery(&g.id, 1, "")
+            .plan_recovery(&g.id, 0, "")
             .unwrap()
             .reason
             .as_deref(),
@@ -705,4 +802,237 @@ fn clean_pull_large_files_and_recovery_footprint() {
     eprintln!(
         "Recovery benchmark: files={count} binary={size} raw_git={raw:?} clean={ordinary:?} conflict={capture:?} preview={preview:?} restore={restore:?} group_bytes={saved}"
     );
+}
+
+#[test]
+fn changing_setting_only_affects_the_next_confirmation() {
+    for first_enabled in [true, false] {
+        let (f, first) = confirm_prefix(first_enabled);
+        let p = f.repo.path();
+        let third = git(p, &["ls-files", "-u"]);
+        let before = f.repo.recovery_groups().unwrap();
+        assert_eq!(before.len(), usize::from(first_enabled));
+        let repo = reopen(&f);
+        let plan = preview(&repo, &Fake(|_: &str| answer("third")));
+        assert!(plan.uses_recovery_setting());
+        repo.apply_conflict_preview_with_recovery(plan, "third", !first_enabled, |_, _| Ok(()))
+            .result
+            .unwrap();
+        let groups = repo.recovery_groups().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].points.len(), 1);
+        if first_enabled {
+            assert_eq!(groups[0].points, before[0].points);
+        }
+        let restore = repo.plan_recovery(&groups[0].id, 0, "").unwrap();
+        let draft = repo.restore_recovery(&restore, "").unwrap();
+        let expected = if first_enabled {
+            ("first", first)
+        } else {
+            ("third", third)
+        };
+        assert_eq!((draft.as_str(), git(p, &["ls-files", "-u"])), expected);
+    }
+}
+
+fn local_conflict() -> Fixture {
+    let f = fixture();
+    fs::write(f.repo.path().join("base"), "local").unwrap();
+    change(&f.peer, "remote");
+    send(&f);
+    assert!(run(&f.repo, pull()).is_err());
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
+    f
+}
+
+#[test]
+fn first_point_pin_failure_retains_preview_and_allows_retry_or_manual_completion() {
+    for manual in [false, true] {
+        let f = local_conflict();
+        let p = f.repo.path();
+        let id = f.repo.active_pull().unwrap();
+        let path = p.join(".git/refs/gitflux/recovery").join(&id);
+        fs::create_dir_all(&path).unwrap();
+        let obstacle = path.join("p0");
+        fs::write(&obstacle, "blocked").unwrap();
+        let plan = preview(&f.repo, &Fake(|_: &str| answer("merged")));
+        let index = git(p, &["ls-files", "-s"]);
+        let bytes = fs::read(p.join("base")).unwrap();
+        let report = f
+            .repo
+            .apply_conflict_preview_with_recovery(plan, "draft", true, |_, _| {
+                panic!("write started")
+            });
+        assert!(report.result.is_err() && report.draft.is_empty());
+        assert_eq!(git(p, &["ls-files", "-s"]), index);
+        assert_eq!(fs::read(p.join("base")).unwrap(), bytes);
+        assert!(f.repo.recovery_groups().unwrap().is_empty());
+        assert!(!p.join(".git/gitflux-recovery").join(&id).exists());
+        fs::remove_file(obstacle).unwrap();
+        let plan = *report.retry_preview.unwrap();
+        if manual {
+            drop(plan);
+            fs::write(p.join("base"), "manual").unwrap();
+            git(p, &["add", "base"]);
+            f.repo.resume_pull().unwrap();
+            assert!(f.repo.recovery_groups().unwrap().is_empty());
+        } else {
+            f.repo
+                .apply_conflict_preview_with_recovery(plan, "draft", true, |_, _| Ok(()))
+                .result
+                .unwrap();
+            let groups = f.repo.recovery_groups().unwrap();
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0].points.len(), 1);
+            assert_eq!(groups[0].points[0].phase, "work");
+        }
+        assert!(!f.repo.pull_pending());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_untracked_file_only_blocks_opt_in_and_retry_rejects_stale_input() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = fixture();
+    let p = f.repo.path();
+    fs::write(p.join("base"), "local").unwrap();
+    fs::write(p.join("private.bytes"), "locked").unwrap();
+    change(&f.peer, "remote");
+    send(&f);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(p.join("private.bytes"))
+        .unwrap();
+    assert!(run(&f.repo, pull()).is_err());
+    assert!(f.repo.pull_pending());
+    drop(lock);
+    let plan = preview(&f.repo, &Fake(|_: &str| answer("merged")));
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(p.join("private.bytes"))
+        .unwrap();
+    let report = f
+        .repo
+        .apply_conflict_preview_with_recovery(plan, "draft", true, |_, _| panic!("write started"));
+    assert!(format!("{:#}", report.result.unwrap_err()).contains("private.bytes"));
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
+    drop(lock);
+    fs::write(p.join("base"), "user edit").unwrap();
+    let stale = f.repo.apply_conflict_preview_with_recovery(
+        *report.retry_preview.unwrap(),
+        "draft",
+        false,
+        |_, _| panic!("stale"),
+    );
+    assert!(stale.result.is_err() && stale.retry_preview.is_none());
+    assert_eq!(fs::read(p.join("base")).unwrap(), b"user edit");
+}
+
+#[test]
+fn interrupted_restore_blocks_even_when_disabled() {
+    let f = local_conflict();
+    let p = f.repo.path();
+    let plan = preview(&f.repo, &Fake(|_: &str| answer("merged")));
+    let index = git(p, &["ls-files", "-s"]);
+    fs::write(p.join(".git/gitflux-restore.json"), "unverified").unwrap();
+    let result = f.repo.apply_conflict_preview(plan);
+    assert!(result.result.is_err() && result.retry_preview.is_none());
+    assert_eq!(git(p, &["ls-files", "-s"]), index);
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
+}
+
+#[test]
+fn old_pull_journals_still_checkpoint_with_or_without_an_existing_group() {
+    for existing in [false, true] {
+        let f = local_conflict();
+        let id = f.repo.active_pull().unwrap();
+        let journal = f.repo.path().join(".git/gitflux-pull.json");
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        assert_eq!(
+            old.as_object_mut().unwrap().remove("configurable_recovery"),
+            Some(true.into())
+        );
+        fs::write(&journal, serde_json::to_vec(&old).unwrap()).unwrap();
+        if existing {
+            legacy_group(&f, &id, &["base"]);
+        }
+        let repo = reopen(&f);
+        let plan = preview(&repo, &Fake(|_: &str| answer("merged")));
+        assert!(!plan.uses_recovery_setting() && plan.needs_recovery(false));
+        repo.apply_conflict_preview(plan).result.unwrap();
+        let groups = repo.recovery_groups().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].points.len(), 1 + usize::from(existing));
+        assert_eq!(groups[0].points.last().unwrap().phase, "work");
+    }
+}
+
+#[test]
+fn confirming_only_the_text_file_saves_the_entire_pull_conflict() {
+    let f = fixture();
+    let p = f.repo.path();
+    for (root, n) in [(p, 1), (&*f.peer, 2)] {
+        fs::write(root.join("asset.bytes"), [0, n]).unwrap();
+        fs::write(root.join("base"), format!("side {n}\n")).unwrap();
+        git(root, &["add", "base", "asset.bytes"]);
+        git(root, &["commit", "-m", "parallel"]);
+    }
+    send(&f);
+    let SyncOutcome::Diverged(d) = run(&f.repo, pull()).unwrap() else {
+        panic!()
+    };
+    assert!(f.repo.integrate(&d, Integration::Merge).is_err());
+    let stages = git(p, &["ls-files", "-u"]);
+    let binary = git(p, &["ls-files", "-u", "--", "asset.bytes"]);
+    let plan = preview(&f.repo, &Fake(|_: &str| answer("merged")));
+    assert_eq!(plan.files().count(), 1);
+    assert_eq!(plan.skipped().len(), 1);
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
+    f.repo
+        .apply_conflict_preview_with_recovery(plan, "before partial", true, |_, _| Ok(()))
+        .result
+        .unwrap();
+    assert_eq!(git(p, &["ls-files", "-u"]), binary);
+    assert_eq!(git(p, &["show", ":base"]), "merged");
+    git(p, &["add", "asset.bytes"]);
+    git(p, &["commit", "--no-edit"]);
+    f.repo.resume_pull().unwrap();
+    let groups = f.repo.recovery_groups().unwrap();
+    assert_eq!(groups[0].points.len(), 1);
+    let restore = f.repo.plan_recovery(&groups[0].id, 0, "").unwrap();
+    assert_eq!(
+        f.repo.restore_recovery(&restore, "").unwrap(),
+        "before partial"
+    );
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+}
+
+#[test]
+fn legacy_and_new_points_share_publication_guards() {
+    let f = fixture();
+    let p = f.repo.path();
+    change(&f.peer, "upstream");
+    send(&f);
+    legacy_group(&f, "101", &["base"]);
+    run(&f.repo, pull()).unwrap();
+    commit(p, "private");
+    let allowed = f.repo.plan_recovery("101", 0, "").unwrap();
+    assert_eq!(allowed.reason, None);
+    let offline = f._tmp.path().join("offline.git");
+    fs::rename(&f.bare, &offline).unwrap();
+    let denied = f.repo.plan_recovery("101", 0, "").unwrap();
+    assert_eq!(denied.reason.as_deref(), Some(i18n::ui().recovery_unknown));
+    assert!(!f.repo.recovery_diff(&denied, "base").unwrap().is_empty());
+    fs::rename(&offline, &f.bare).unwrap();
+    run(&f.repo, push(false)).unwrap();
+    let denied = reopen(&f).plan_recovery("101", 0, "").unwrap();
+    assert_eq!(
+        denied.reason.as_deref(),
+        Some(i18n::ui().recovery_published)
+    );
+    assert!(f.repo.restore_recovery(&allowed, "").is_err());
 }

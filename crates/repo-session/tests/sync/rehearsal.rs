@@ -65,6 +65,7 @@ fn two_round_confirmation() {
         })
         .result
         .unwrap();
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     assert_eq!(events, [(1, false), (1, true), (2, false), (2, true)]);
     assert_eq!(git(f.repo.path(), &["show", "HEAD:base"]), "two");
     assert_eq!(*calls.lock().unwrap(), 2);
@@ -104,10 +105,14 @@ fn restore_and_discard() {
     });
     let plan = preview(&f, &model, &Cancel::default()).unwrap();
     assert_eq!(plan.rounds(), 2);
+    assert!(plan.uses_recovery_setting());
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     drop(plan);
     assert_eq!(snapshot(&f), before);
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     let plan = preview(&f, &model, &Cancel::default()).unwrap();
     f.repo.apply_conflict_preview(plan).result.unwrap();
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     assert!(!f.repo.pull_pending());
     assert!(
         fs::read_to_string(f.repo.path().join("base"))
@@ -417,7 +422,7 @@ fn agent_stamp_and_failed_intent_protect_the_original() {
             anyhow::bail!("simulated failed journal")
         });
     assert_eq!(observed, [(1, false)]);
-    assert!(report.result.is_err());
+    assert!(report.result.is_err() && report.retry_preview.is_none());
     assert!(report.draft.is_empty());
     assert_eq!(before, snapshot(&f));
     assert_eq!(stamp, f.repo.conflict_stamp(&c).unwrap());
@@ -450,7 +455,7 @@ fn failed_acknowledgement_cannot_repeat_an_advanced_round() {
         }
         Ok(())
     });
-    assert!(report.result.is_err());
+    assert!(report.result.is_err() && report.retry_preview.is_none());
     assert_eq!(events, [(1, false), (1, true)]);
     let after = snapshot(&f);
     assert_ne!(after.0, entry.0);

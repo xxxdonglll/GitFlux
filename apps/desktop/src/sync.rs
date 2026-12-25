@@ -152,7 +152,6 @@ impl Desktop {
         let task = self.start_transfer(cx);
         self.sync.divergence = None;
         let push = plan.is_push();
-        let draft = self.draft.read(cx).value().to_string();
         let pulling = matches!(plan.op(), Request::Pull { .. });
         if push {
             self.sync.last_push = Some(plan.clone())
@@ -160,7 +159,7 @@ impl Desktop {
         self.repo_window_worker(
             w,
             cx,
-            move || repo.synchronize_with_draft(&plan, &task, &draft),
+            move || repo.synchronize(&plan, &task),
             move |s, result, w, cx| {
                 let cancelled = s.sync.task.take().is_some_and(|t| t.progress().cancelled);
                 s.busy = false;
@@ -341,10 +340,9 @@ impl Desktop {
         self.form = None;
         self.focus.focus(w, cx);
         let task = self.start_transfer(cx);
-        let draft = self.draft.read(cx).value().to_string();
         worker(
             cx,
-            move || repo.integrate_with_transfer(&d, mode, &draft, &task),
+            move || repo.integrate_with_transfer(&d, mode, "", &task),
             |s, result, cx| {
                 let cancelled = s.sync.task.take().is_some_and(|t| t.progress().cancelled);
                 s.busy = false;

@@ -1,4 +1,4 @@
-# GitFlux 0.22.1 · Windows x64
+# GitFlux 0.23.0 · Windows x64
 
 ## Language and installation
 
@@ -16,7 +16,9 @@ For conflicts, choose an installed copy of Codex (ChatGPT) or DSH (DeepSeek) und
 
 AI conflict resolution uses separate checks and may send complete files, both sides, the base and related code, including uncommitted work. Local Codex and DSH agents may use their own permissions to run project tools or scripts and send results, including complete tables, to the model. The built-in fallback handles text only. Review the preview before applying verified results and resolve remaining files manually. Discarding the preview keeps your original conflicts intact. Only use these features where your project allows it.
 
-During a pull, press Esc while the cancel button is visible to stop safely. After a conflict, open History backups → Pull conflict recovery on the same branch. Compare changes before restoring the state before the pull or an AI change. GitFlux checks push status and backs up your work before restoring. Open Submodules in the sidebar to inspect, initialize or update them.
+Pulls temporarily protect tracked changes and skip full backups. Press Esc while the cancel button is visible. Settings → Repo & sync lets you enable recovery points before applying AI results to GitFlux pull conflicts. This setting is off by default and applies to all repositories for the current user. If a backup fails, the preview stays open for retry. In History backups → Pull conflict recovery, you can compare saved states, including older pre-pull records. GitFlux checks push status and saves current work separately before restoring. Published or unverifiable changes are view-only.
+
+Open Submodules in the sidebar to inspect, initialize or update them.
 
 ## 界面与输出语言
 
@@ -136,7 +138,8 @@ During a pull, press Esc while the cancel button is visible to stop safely. Afte
 - 点击工具栏的云朵图标可添加远端。「仓库」菜单可修改地址或移除本地远端配置。移除会删除对应的跟踪引用，服务器仓库保持不变。地址不接受密码、令牌、查询串或片段。HTTPS 使用系统 Git 凭据服务，SSH 使用本机密钥和代理。
 - Ctrl+Shift+F 获取选定远端的分支。需要标签时使用「仓库 → 获取分支与标签」。可单独推送指定标签，已有同名标签不会强制覆盖。
 - Ctrl+Shift+L 拉取。GitFlux 会自动保护已跟踪文件的修改，并在整合后恢复。可以快进时直接更新，分叉时选择合并或变基。选择「预览变基…」可查看上游目标、本地独有提交和恢复方式。确认前不会改写分支。确认时重新核对分支、上游、地址和工作区，保存本地历史备份后才执行。变基会重新生成本地提交，取消选择会保留已抓取的引用。可从「历史备份」新建恢复分支。冲突可在文件状态中逐项解决、继续或中止。
-- 拉取备份时，状态栏会显示进度。取消按钮可用时，按 Esc 即可停止。发生冲突后，可在原分支的「历史备份 → 拉取冲突恢复」中查看差异，回到拉取前或某次应用 AI 结果前。GitFlux 先核实推送状态，再备份当前工作并恢复。相关提交已推送或无法核实时只能查看差异。
+- 普通拉取会临时保护已跟踪的修改，跳过整仓备份。取消按钮可用时可按 Esc 停止。在「设置 → 仓库与同步」开启「应用 AI 结果前创建恢复点」后，确认应用 GitFlux 拉取冲突的 AI 结果时才会保存完整现场。开关默认关闭，本机当前用户的所有仓库共用。备份失败会保留预演，可在窗口内重试或调整开关。
+- 在原分支打开「历史备份 → 拉取冲突恢复」，可查看应用 AI 结果前及旧版「拉取前」的记录。相关提交已推送或无法核实时只能查看差异。恢复前会独立备份当前工作。
 - 在侧栏展开「子模块」查看状态。双击可打开子模块或预览初始化，右键可更新单个子模块或从分组标题递归更新全部。
 - Ctrl+Shift+P 推送。首次推送需要选择远端和分支，成功后设置上游。请核对实际地址、分支和对象 ID。仅在确认需要重写历史时使用「仓库 → 受保护推送」。先获取并检查预期远端提交，其他人已推进分支时推送会被拒绝。
 - 克隆、获取、拉取的网络阶段及推送期间，底部显示阶段和可用的百分比。点「取消传输」或按 Esc 可请求停止。开始整合工作区后需按 Git 冲突恢复流程处理。中止克隆后先检查目标目录，程序不会自动删除文件。

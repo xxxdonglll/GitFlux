@@ -90,16 +90,12 @@ pub(super) fn scan(
     root: &Path,
     rows: BTreeMap<&str, Vec<&str>>,
     dir: Option<&Path>,
-    task: Option<&Transfer>,
 ) -> Result<BTreeMap<String, File>> {
     // A gitlink belongs to the parent index. Don't inspect the nested checkout.
     let rows: Vec<_> = rows
         .into_iter()
         .filter(|(_, e)| e.is_empty() || !e.iter().all(|v| v.starts_with("160000 ")))
         .collect();
-    if let Some(t) = task {
-        t.start_snapshot(rows.len())?;
-    }
     let next = AtomicUsize::new(0);
     const BLOCK: usize = 32;
     let worker = || -> Result<Vec<(String, File)>> {
@@ -111,9 +107,6 @@ pub(super) fn scan(
                 break;
             }
             for (name, entries) in &rows[start..(start + BLOCK).min(rows.len())] {
-                if let Some(t) = task {
-                    t.check_pull()?;
-                }
                 let stage = entries
                     .first()
                     .filter(|s| s.ends_with(" 0"))
@@ -121,15 +114,12 @@ pub(super) fn scan(
                 let file = reader
                     .open(root, name)
                     .and_then(|src| {
-                        src.map(|src| File::capture_open(src, stage, dir, &mut reader.buf, task))
+                        src.map(|src| File::capture_open(src, stage, dir, &mut reader.buf))
                             .transpose()
                     })
                     .with_context(|| format!("{} · {name}", i18n::ui().recovery_locked))?;
                 if let Some(file) = file {
                     files.push((name.to_string(), file));
-                }
-                if let Some(t) = task {
-                    t.snapshot_progress(1, 0);
                 }
             }
         }

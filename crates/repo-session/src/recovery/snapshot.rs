@@ -101,7 +101,7 @@ fn normalize_crlf(raw: &[u8]) -> Option<Vec<u8>> {
 
 impl File {
     pub(super) fn capture(path: &Path, stage: Option<&str>, dir: Option<&Path>) -> Result<Self> {
-        Self::capture_open(fs::File::open(path)?, stage, dir, &mut Vec::new(), None)
+        Self::capture_open(fs::File::open(path)?, stage, dir, &mut Vec::new())
     }
 
     fn capture_open(
@@ -109,7 +109,6 @@ impl File {
         stage: Option<&str>,
         dir: Option<&Path>,
         buf: &mut Vec<u8>,
-        task: Option<&Transfer>,
     ) -> Result<Self> {
         use std::io::Seek;
         let meta = src.metadata()?;
@@ -127,22 +126,12 @@ impl File {
             crlf,
             executable,
         };
-        let report = |bytes: usize| -> Result<()> {
-            if let Some(t) = task {
-                t.check_pull()?;
-                t.snapshot_progress(0, bytes as u64);
-            }
-            Ok(())
-        };
         // Buffer ordinary files once. Keep the original bytes for CRLF checks
         // and private backups. Never infer equality from Git status or timestamps.
         let buffered = meta.len() <= 16 * 1024 * 1024;
         let id = if buffered {
             buf.resize(meta.len() as usize, 0);
-            for chunk in buf.chunks_mut(256 * 1024) {
-                src.read_exact(chunk)?;
-                report(chunk.len())?;
-            }
+            src.read_exact(buf)?;
             ensure!(
                 src.metadata()?.len() == meta.len(),
                 i18n::ui().repository_changed_before_write
@@ -177,7 +166,6 @@ impl File {
                     break;
                 }
                 total += n as u64;
-                report(n)?;
                 sha.update(&buf[..n]);
                 if let Some(h) = &mut blob {
                     h.update(&buf[..n]);
@@ -199,18 +187,10 @@ impl File {
             if !dst.try_exists()? {
                 let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
                 if buffered {
-                    for chunk in buf.chunks(256 * 1024) {
-                        if let Some(t) = task {
-                            t.check_pull()?;
-                        }
-                        tmp.write_all(chunk)?;
-                    }
+                    tmp.write_all(buf)?;
                 } else {
                     src.rewind()?;
                     loop {
-                        if let Some(t) = task {
-                            t.check_pull()?;
-                        }
                         let n = src.read(buf)?;
                         if n == 0 {
                             break;
@@ -230,9 +210,6 @@ impl File {
             let mut sha = Hasher::new(&SHA256);
             buf.resize(256 * 1024, 0);
             loop {
-                if let Some(t) = task {
-                    t.check_pull()?;
-                }
                 let n = saved.read(buf)?;
                 if n == 0 {
                     break;
@@ -351,18 +328,6 @@ impl Repository {
         dir: Option<&Path>,
         draft: &str,
     ) -> Result<Snapshot> {
-        self.snapshot_observed(branch, dir, draft, None)
-    }
-    pub(super) fn snapshot_observed(
-        &self,
-        branch: &str,
-        dir: Option<&Path>,
-        draft: &str,
-        task: Option<&Transfer>,
-    ) -> Result<Snapshot> {
-        if let Some(t) = task {
-            t.check_pull()?;
-        }
         let git = &self.git;
         let root = git.git_dir();
         let pull = if self.pull_pending() {
@@ -431,10 +396,7 @@ impl Repository {
             pull.is_some() || !state.contains_key("MERGE_HEAD"),
             i18n::ui().recovery_other
         );
-        let query = |args: &[&str]| match task {
-            Some(t) => t.query(git, args, MAX_LIST),
-            None => git.query(args, &Cancel::default(), MAX_LIST),
-        };
+        let query = |args: &[&str]| git.query(args, &Cancel::default(), MAX_LIST);
         let index = String::from_utf8(query(&["ls-files", "--stage", "-z"])?)?;
         let others = String::from_utf8(query(&[
             "ls-files",
@@ -446,10 +408,7 @@ impl Repository {
         for name in others.split_terminator('\0') {
             rows.entry(name).or_default();
         }
-        let files = reader::scan(self.path(), rows, dir, task);
-        if let Some(t) = task {
-            t.check_pull()?;
-        }
+        let files = reader::scan(self.path(), rows, dir);
         let s = Snapshot {
             head,
             tip,
@@ -499,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_listing_reports_deleted_and_skips_gitlinks() -> Result<()> {
+    fn snapshot_listing_skips_deleted_files_and_gitlinks() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
         fs::create_dir(root.join("dir"))?;
@@ -509,16 +468,11 @@ mod tests {
             ("dir/missing", vec!["100644 1234 0"]),
             ("module", vec!["160000 1234 0"]),
         ]);
-        let task = Transfer::default();
-        let files = reader::scan(root, rows, None, Some(&task))?;
+        let files = reader::scan(root, rows, None)?;
         assert_eq!(files.len(), 1);
         assert!(files.contains_key("dir/a"));
-        let state = task.progress();
-        assert_eq!(state.files, Some((2, 2)));
-        assert_eq!(state.percent, Some(100));
-        assert_eq!(state.bytes_read, 5);
         let outside = BTreeMap::from([("../outside", Vec::new())]);
-        assert!(reader::scan(root, outside, None, None).is_err());
+        assert!(reader::scan(root, outside, None).is_err());
         Ok(())
     }
 }

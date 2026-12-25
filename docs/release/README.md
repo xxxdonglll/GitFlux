@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.23.0 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.0/SHA256SUMS.txt) · [恢复点使用指南](../guide.md#恢复拉取前或应用-ai-结果前的状态)
+
+1. 分别开启和关闭全局开关，检查普通拉取跳过整仓备份，保留网络进度、取消和本地修改保护。核对新安装和旧版升级时的默认值、跨仓库保存、取消与每分支保留组数。
+2. 检查确认应用前按需保存、分次确认归组、部分应用和多轮变基。模拟配置读取或备份失败，确认写回暂停、预演保留。核对预演内开关、跳过备份的提示和重试。
+3. 验证旧记录兼容、恢复前另存当前工作及远端状态不明时的只读保护。核对主分支检查与 v0.23.0 标签对应同一提交，验证安装、便携、升级和回滚流程，复核五项附件、摘要和公开更新通道签名。
+
 ## 0.22.1 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.22.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.22.1/SHA256SUMS.txt) · [ChatGPT 和 DeepSeek 实测](../plans/ai-conflict-agent/live-022.md)

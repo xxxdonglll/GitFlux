@@ -118,7 +118,6 @@ impl Repository {
         phase: &str,
         draft: &str,
         expected: Option<&Snapshot>,
-        task: Option<&Transfer>,
     ) -> Result<()> {
         let dir = self.group_dir(&g.id)?;
         let pending = if g.points.is_empty() {
@@ -131,7 +130,7 @@ impl Repository {
         let work = pending
             .as_ref()
             .map_or(dir.as_path(), pending::Pending::path);
-        let point = self.snapshot_observed(&g.branch, Some(work), draft, task)?;
+        let point = self.snapshot(&g.branch, Some(work), draft)?;
         if let Some(expected) = expected {
             ensure!(point == *expected, i18n::ui().restore_target_changed);
         }
@@ -140,19 +139,32 @@ impl Repository {
         let file = safe_path(work, &format!("{n}.json"))?;
         store(&file, &bytes)?;
         ensure!(fs::read(&file)? == bytes, i18n::ui().invalid_pull_record);
-        if let Some(t) = task {
-            t.seal(i18n::ui().pull_sealing)?;
-        }
-        if let Some(pending) = pending {
-            pending.publish(&dir)?;
-        }
-        point.pin(self, &g.id, n, &g.target)?;
         g.points.push(RecoveryPoint {
             time: (now()? / 1_000_000_000) as u64,
             phase: phase.into(),
             checksum: hash(&bytes),
         });
-        self.save_group(g)
+        // A first checkpoint must never expose a numeric directory without a record.
+        // For an append the old record remains authoritative until the atomic replace.
+        let record = safe_path(work, "record")?;
+        if pending.is_some() {
+            document(&record, g)?;
+            ensure!(
+                read::<RecoveryGroup>(&record)? == *g,
+                i18n::ui().invalid_pull_record
+            );
+        }
+        point.pin(self, &g.id, n, &g.target)?;
+        let result = match pending {
+            Some(dir_to_publish) => dir_to_publish.publish(&dir),
+            None => document(&record, g),
+        };
+        if let Err(error) = result {
+            // Only roll back pins created for this attempt, never earlier rounds.
+            self.git.drop_recovery_point_refs(&g.id, n)?;
+            return Err(error);
+        }
+        Ok(())
     }
     fn load_point(&self, g: &RecoveryGroup, n: usize) -> Result<Snapshot> {
         let info = g.points.get(n).context(i18n::ui().invalid_pull_record)?;
@@ -162,23 +174,6 @@ impl Repository {
         let point: Snapshot = serde_json::from_slice(&data)?;
         point.validate(&g.branch)?;
         Ok(point)
-    }
-    pub(super) fn start_recovery(&self, t: &Pull, draft: &str, task: &Transfer) -> Result<()> {
-        task.begin(i18n::ui().pull_listing_files)?;
-        let mut g = RecoveryGroup {
-            id: t.id.clone(),
-            branch: t.branch.clone(),
-            backup: false,
-            published: false,
-            visible: false,
-            original: t.original.clone(),
-            target: t.target.clone(),
-            points: vec![],
-            results: BTreeSet::new(),
-            imports: BTreeSet::new(),
-            endpoints: self.endpoint_key().unwrap_or_default(),
-        };
-        self.save_point(&mut g, "pull", draft, None, Some(task))
     }
     pub(super) fn show_recovery(&self, t: &Pull) -> Result<()> {
         // An older pull or an isolated rehearsal has no private checkpoint directory.
@@ -195,12 +190,8 @@ impl Repository {
         self.save_group(&g)
     }
     pub(super) fn confirm_recovery(&self, t: &Pull, draft: &str) -> Result<()> {
-        ensure!(
-            !self.recovery_interrupted(),
-            i18n::ui().recovery_interrupted
-        );
         if !self.group_dir(&t.id)?.try_exists()? {
-            // Upgrade in the middle of a pull. Do not invent a pre-pull snapshot.
+            // First opt-in confirmation, or an older pull without a group.
             let mut g = RecoveryGroup {
                 id: t.id.clone(),
                 branch: t.branch.clone(),
@@ -214,11 +205,11 @@ impl Repository {
                 imports: BTreeSet::new(),
                 endpoints: self.endpoint_key().unwrap_or_default(),
             };
-            return self.save_point(&mut g, Self::checkpoint_phase(t), draft, None, None);
+            return self.save_point(&mut g, Self::checkpoint_phase(t), draft, None);
         }
         let mut g = self.group(&t.id)?;
         g.visible = true;
-        self.save_point(&mut g, Self::checkpoint_phase(t), draft, None, None)
+        self.save_point(&mut g, Self::checkpoint_phase(t), draft, None)
     }
     fn checkpoint_phase(t: &Pull) -> &'static str {
         if t.restoring() {

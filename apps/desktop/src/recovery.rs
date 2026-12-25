@@ -1,6 +1,6 @@
 //! Pull checkpoints are separate from undo's commit-only branch entries.
 use super::*;
-use repo_session::{RecoveryGroup, RecoveryPlan, RecoveryPoint};
+use repo_session::{RecoveryGroup, RecoveryPlan};
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -23,7 +23,8 @@ pub(super) fn time(seconds: u64) -> String {
         })
         .unwrap_or_default()
 }
-fn label(point: &RecoveryPoint, n: usize) -> String {
+fn label(group: &RecoveryGroup, n: usize) -> String {
+    let point = &group.points[n];
     let t = i18n::ui();
     let phase = match point.phase.as_str() {
         "pull" => return t.recovery_before_pull.into(),
@@ -32,7 +33,8 @@ fn label(point: &RecoveryPoint, n: usize) -> String {
         "rebase" => t.rebase,
         _ => t.restore_local_changes,
     };
-    format!("{} #{} · {phase}", t.recovery_before_ai, n.max(1))
+    let ordinal = n + usize::from(group.points[0].phase != "pull");
+    format!("{} #{ordinal} · {phase}", t.recovery_before_ai)
 }
 impl Desktop {
     pub(super) fn check_recovery_on_open(&self, cx: &mut Context<Self>) {
@@ -251,7 +253,7 @@ impl Desktop {
                     "{}   ·   {}   ·   {}",
                     g.branch,
                     time(pt.time),
-                    label(pt, n)
+                    label(g, n)
                 ))
                 .text_color(rgb(p.link)),
             );
@@ -385,9 +387,9 @@ impl Desktop {
                     count += 1;
                     let latest = n + 1 == g.points.len() && !g.backup;
                     let title = if n > 0 {
-                        format!("{}   ·   {}", label(pt, n), time(pt.time))
+                        format!("{}   ·   {}", label(g, n), time(pt.time))
                     } else {
-                        label(pt, n)
+                        label(g, n)
                     };
                     group = group.child(
                         row().gap(px(8.)).child(ellipsis(title).flex_1()).child(

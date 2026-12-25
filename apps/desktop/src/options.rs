@@ -38,6 +38,7 @@ pub(super) struct Options {
     local: bool,
     display: [native::Display; 2],
     trusted: bool,
+    ai_recovery: bool,
     error: String,
     initial: Option<Snapshot>,
     bound: bool,
@@ -61,15 +62,15 @@ struct Snapshot {
     ai: native::AiPreferences,
     display: [native::Display; 2],
     trusted: bool,
+    ai_recovery: bool,
     theme: native::ThemePreference,
     language: i18n::Language,
     ai_language: i18n::Language,
     access: ai_core::RepoAccess,
 }
 impl Desktop {
-    fn settings_snapshot(&self, cx: &Context<Self>) -> Option<Snapshot> {
-        let form = self.form.as_ref().filter(|f| f.id == "settings")?;
-        Some(Snapshot {
+    fn settings_snapshot(&self, form: &Form, cx: &Context<Self>) -> Snapshot {
+        Snapshot {
             ai: self.ai_selection(cx),
             rules: self.options.rules.rows.clone(),
             full_analysis: self.options.rules.full_analysis,
@@ -82,19 +83,34 @@ impl Desktop {
                 .collect(),
             display: self.options.display.clone(),
             trusted: self.options.trusted,
+            ai_recovery: self.options.ai_recovery,
             theme: self.appearance.choice,
             language: i18n::language(),
             ai_language: self.options.ai_language,
             access: self.options.access,
-        })
+        }
+    }
+    fn settings_unchanged_except_recovery(&self, form: &Form, cx: &Context<Self>) -> bool {
+        let Some(initial) = &self.options.initial else {
+            return false;
+        };
+        let mut current = self.settings_snapshot(form, cx);
+        current.ai_recovery = initial.ai_recovery;
+        !self.options.remove_key
+            && form.fields[ApiKey as usize].read(cx).text().len() == 0
+            && !form.fields.iter().any(|i| i.read(cx).is_composing())
+            && current == *initial
     }
     pub(super) fn clean_settings(&self, cx: &Context<Self>) -> bool {
         self.form.as_ref().is_some_and(|f| {
             f.id == "settings"
-                && !self.options.remove_key
-                && f.fields[ApiKey as usize].read(cx).text().len() == 0
-                && !f.fields.iter().any(|i| i.read(cx).is_composing())
-        }) && self.settings_snapshot(cx) == self.options.initial
+                && self.settings_unchanged_except_recovery(f, cx)
+                && self
+                    .options
+                    .initial
+                    .as_ref()
+                    .is_some_and(|v| v.ai_recovery == self.options.ai_recovery)
+        })
     }
     pub(super) fn select_options_tab(
         &mut self,
@@ -175,6 +191,7 @@ impl Desktop {
             local: project.display.is_some(),
             display: [global, local],
             trusted: project.trusted,
+            ai_recovery: self.prefs.ai_recovery,
             ..Default::default()
         };
         self.form = Some(Form {
@@ -184,7 +201,10 @@ impl Desktop {
             fields,
             action: None,
         });
-        self.options.initial = self.settings_snapshot(cx);
+        self.options.initial = self
+            .form
+            .as_ref()
+            .map(|form| self.settings_snapshot(form, cx));
         self.probe_connection(cx);
         self.focus.focus(w, cx);
         self.probe_tools(cx)
@@ -238,6 +258,7 @@ impl Desktop {
         p.language = i18n::language();
         p.ai_language = self.options.ai_language;
         p.ai_access = self.options.access;
+        p.ai_recovery = self.options.ai_recovery;
         p.git = value(GitPath).into();
         p.display = display(0, Font, Size)?;
         p.tools = native::Tools {
@@ -309,6 +330,29 @@ impl Desktop {
     }
 
     pub(super) fn save_options(&mut self, form: Form, cx: &mut Context<Self>) {
+        // A global-only edit must work even if the active repository is unavailable.
+        let enabled = self.options.ai_recovery;
+        if self
+            .options
+            .initial
+            .as_ref()
+            .is_some_and(|v| v.ai_recovery != enabled)
+            && self.settings_unchanged_except_recovery(&form, cx)
+        {
+            match native::Preferences::save_ai_recovery(enabled) {
+                Ok(()) => {
+                    self.prefs.ai_recovery = enabled;
+                    timings::mark("settings_saved");
+                    self.info(i18n::ui().options_saved);
+                }
+                Err(error) => {
+                    self.options.error = format!("{error:#}");
+                    self.form = Some(form);
+                    self.fail(i18n::ui().options_not_saved);
+                }
+            }
+            return;
+        }
         let retention = if let Some(repo) = &self.repo {
             let plan = (|| -> Result<_> {
                 let n = form.fields[RecoveryCount as usize]
@@ -432,6 +476,7 @@ impl Desktop {
             move |s, result, cx| {
                 s.busy = false;
                 s.options.saving = false;
+                let mut retention_failed = false;
                 let result = result.and_then(|(prefs, report)| {
                     // Session and layout may have changed while a path was being probed.
                     let mut current = s.prefs.clone();
@@ -442,6 +487,7 @@ impl Desktop {
                     current.language = prefs.language;
                     current.ai_language = prefs.ai_language;
                     current.ai_access = prefs.ai_access;
+                    current.ai_recovery = prefs.ai_recovery;
                     current.display = prefs.display;
                     current.ai = prefs.ai;
                     current.commit_rules = prefs.commit_rules;
@@ -452,9 +498,6 @@ impl Desktop {
                             error
                         }
                     })?;
-                    if let (Some(repo), Some(plan)) = (&s.repo, retention) {
-                        repo.apply_retention(plan)?;
-                    }
                     if s.prefs.git != current.git {
                         s.tab_history.retain(&[]);
                     }
@@ -465,6 +508,12 @@ impl Desktop {
                         s.invalidate_description();
                     }
                     s.prefs = current;
+                    if let (Some(repo), Some(plan)) = (&s.repo, retention)
+                        && let Err(error) = repo.apply_retention(plan)
+                    {
+                        retention_failed = true;
+                        return Err(error.context(i18n::ui().retention_save_failed));
+                    }
                     Ok(report)
                 });
                 s.refresh_bindings(cx);
@@ -472,7 +521,11 @@ impl Desktop {
                     Err(e) => {
                         s.options.error = format!("{e:#}");
                         s.form = Some(form);
-                        s.fail(i18n::ui().options_not_saved)
+                        s.fail(if retention_failed {
+                            i18n::ui().retention_save_failed
+                        } else {
+                            i18n::ui().options_not_saved
+                        })
                     }
                     Ok(report) => {
                         if display_changed {

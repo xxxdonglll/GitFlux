@@ -22,6 +22,9 @@ pub(super) enum Phase {
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 pub(super) struct Pull {
+    // Old journals (including those embedded in snapshots) always checkpointed AI writes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub configurable_recovery: bool,
     pub id: String,
     pub branch: String,
     pub original: String,
@@ -175,7 +178,6 @@ impl Repository {
         &self,
         d: &Divergence,
         mode: Integration,
-        draft: &str,
         task: &Transfer,
     ) -> Result<String> {
         task.prepare_pull()?;
@@ -217,6 +219,7 @@ impl Repository {
             i18n::ui().cannot_stash_all_current_changes
         );
         let mut t = Pull {
+            configurable_recovery: true,
             id: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_nanos()
@@ -231,19 +234,14 @@ impl Repository {
             operation_head: None,
             staged: vec![],
         };
-        // A clean fast-forward cannot produce a merge or autostash conflict.
-        // Keep Git's normal journal, without scanning every working file.
         ensure!(
             !self.recovery_interrupted(),
             i18n::ui().recovery_interrupted
         );
         task.check_pull()?;
         self.observe_incoming(&t)?;
-        if d.counts().0 > 0 || t.stash.is_some() {
-            self.start_recovery(&t, draft, task)?;
-        } else {
-            task.seal(i18n::ui().updating_working_tree)?;
-        }
+        // Stop accepting cancellation before publishing refs or touching local changes.
+        task.seal(i18n::ui().updating_working_tree)?;
         self.git.pull_refs(&t.prefix(), old, d.work(), true)?;
         if let Err(e) = self.log_pull(&t, true) {
             let _ = self.git.pull_refs(&t.prefix(), old, d.work(), false);
@@ -549,7 +547,7 @@ impl Repository {
             return match self.git.transfer_plan(&plan, &Default::default(), true)? {
                 super::SyncOutcome::Complete(msg) => Ok(msg),
                 super::SyncOutcome::Diverged(d) if d.counts().0 == 0 => {
-                    self.integrate_guarded(&d, Integration::Merge, "", &Default::default())
+                    self.integrate_guarded(&d, Integration::Merge, &Default::default())
                 }
                 _ => bail!(i18n::ui().branches_diverged_choose_how_to_integrate),
             };

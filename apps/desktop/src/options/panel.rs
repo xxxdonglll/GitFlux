@@ -1,6 +1,46 @@
 use super::*;
 
 impl Desktop {
+    pub(crate) fn recovery_toggle(enabled: bool) -> Stateful<Div> {
+        let t = i18n::ui();
+        let p = palette();
+        row()
+            .id("ai-recovery")
+            .gap(px(10.))
+            .cursor_pointer()
+            .child(
+                col()
+                    .flex_1()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.muted))
+                            .child(t.ai_recovery_scope),
+                    )
+                    .child(div().child(t.ai_recovery_toggle)),
+            )
+            .child(
+                div()
+                    .text_color(rgb(if enabled { p.link } else { p.muted }))
+                    .child(if enabled {
+                        t.ai_recovery_on
+                    } else {
+                        t.ai_recovery_off
+                    }),
+            )
+            .child(
+                row()
+                    .w(px(34.))
+                    .h(px(20.))
+                    .px(px(3.))
+                    .rounded(px(10.))
+                    .bg(rgb(if enabled { p.primary } else { p.muted }))
+                    .when(enabled, |r| r.justify_end())
+                    .child(div().size(px(14.)).rounded(px(7.)).bg(rgb(p.on_fill))),
+            )
+    }
+
     fn pick_exe(&self, field: Entity<InputState>, w: &mut Window, cx: &mut Context<Self>) {
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -275,6 +315,20 @@ impl Desktop {
                 body = body.child(hint(i18n::ui().tool_arguments_hint))
             }
             Panel::Repository => {
+                body = body
+                    .child(Self::recovery_toggle(o.ai_recovery).on_click(cx.listener(
+                        |s, _, _, cx| {
+                            s.options.ai_recovery = !s.options.ai_recovery;
+                            cx.notify();
+                        },
+                    )))
+                    .child(hint(i18n::ui().ai_recovery_hint))
+                    .child(divider())
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(i18n::ui().ai_recovery_current),
+                    );
                 if let Some(repo) = &self.repo {
                     body = body
                         .child(ellipsis(repo.path().display().to_string()))

@@ -14,6 +14,7 @@ use std::{
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub ai_recovery: bool,
     pub theme: ThemePreference,
     pub language: i18n::Language,
     pub ai_language: i18n::Language,
@@ -302,10 +303,40 @@ fn settings_write_error(error: std::io::Error) -> anyhow::Error {
 }
 
 impl Preferences {
+    fn path() -> Result<PathBuf> {
+        data_file().context(i18n::ui().cannot_locate_local_settings_folder)
+    }
+    fn read_settings(path: &Path) -> Result<serde_json::Value> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
+            Err(e) => return Err(e).context(i18n::ui().settings_read_failed),
+        };
+        let settings: serde_json::Value =
+            serde_json::from_slice(&bytes).context(i18n::ui().settings_read_failed)?;
+        anyhow::ensure!(settings.is_object(), i18n::ui().settings_read_failed);
+        Ok(settings)
+    }
+    fn read_at(path: &Path) -> Result<Self> {
+        Self::deserialize(&Self::read_settings(path)?).context(i18n::ui().settings_read_failed)
+    }
+
+    /// A missing field defaults off. An unreadable file is not consent to skip protection.
+    pub fn saved_ai_recovery() -> Result<bool> {
+        Ok(Self::read_at(&Self::path()?)?.ai_recovery)
+    }
+    pub fn save_ai_recovery(enabled: bool) -> Result<()> {
+        Self::save_ai_recovery_at(&Self::path()?, enabled)
+    }
+    fn save_ai_recovery_at(path: &Path, enabled: bool) -> Result<()> {
+        let mut latest = Self::read_settings(path)?;
+        Self::deserialize(&latest).context(i18n::ui().settings_read_failed)?;
+        latest["ai_recovery"] = enabled.into();
+        Self::write_at(path, &latest)
+    }
     pub fn load() -> Self {
-        let mut conf: Self = data_file()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|v| serde_json::from_slice(&v).ok())
+        let mut conf = Self::path()
+            .and_then(|p| Self::read_at(&p))
             .unwrap_or_default();
         if conf.display.validate().is_err() {
             conf.display = Display::default()
@@ -321,10 +352,22 @@ impl Preferences {
         conf
     }
     pub fn save(&self) -> Result<()> {
-        let p = data_file().context(i18n::ui().cannot_locate_local_settings_folder)?;
+        let path = Self::path()?;
+        Self::read_at(&path)?;
+        Self::write_at(&path, self)
+    }
+    /// Session/layout changes must not replace a repaired or externally updated switch.
+    pub fn save_session(&mut self) -> Result<()> {
+        self.save_session_at(&Self::path()?)
+    }
+    fn save_session_at(&mut self, path: &Path) -> Result<()> {
+        self.ai_recovery = Self::read_at(path)?.ai_recovery;
+        Self::write_at(path, self)
+    }
+    fn write_at(p: &Path, value: &impl Serialize) -> Result<()> {
         fs::create_dir_all(p.parent().unwrap()).map_err(settings_write_error)?;
         let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
-        let data = serde_json::to_vec_pretty(self)?;
+        let data = serde_json::to_vec_pretty(value)?;
         fs::write(&tmp, data).map_err(settings_write_error)?;
         fs::rename(&tmp, p)
             .inspect_err(|_| {
@@ -462,5 +505,72 @@ pub fn edit_file(root: &Path, relative: &str) -> Result<()> {
         .arg(path)
         .spawn()
         .context(i18n::ui().cannot_open_external_editor)?;
+    Ok(())
+}
+
+#[test]
+fn ai_recovery_preferences_are_global_opt_in_and_preserve_other_settings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.json");
+    assert!(!Preferences::read_at(&path)?.ai_recovery);
+    fs::write(&path, br#"{"projects":{"A":{},"B":{}},"future":7}"#)?;
+    let mut session = Preferences::read_at(&path)?;
+    assert!(!session.ai_recovery);
+    Preferences::save_ai_recovery_at(&path, true)?;
+    assert_eq!(
+        Preferences::read_settings(&path)?,
+        serde_json::json!({"projects":{"A":{},"B":{}},"future":7,"ai_recovery":true})
+    );
+    session.remember(Path::new("A"));
+    session.save_session_at(&path)?;
+    assert!(session.ai_recovery);
+    session.remember(Path::new("B"));
+    session.save_session_at(&path)?;
+    let mut draft = Preferences::read_at(&path)?;
+    assert!(draft.ai_recovery);
+    draft.ai_recovery = false;
+    drop(draft);
+    assert!(Preferences::read_at(&path)?.ai_recovery);
+    Preferences::save_ai_recovery_at(&path, false)?;
+    let prefs = Preferences::read_at(&path)?;
+    assert!(!prefs.ai_recovery);
+    assert_eq!(prefs.tabs.len(), 2);
+    assert_eq!(prefs.projects.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn broken_settings_survive_session_saves_and_failed_switch_writes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.json");
+    let mut session = Preferences::default();
+    for corrupt in [
+        "{",
+        "[]",
+        r#"{"ai_recovery":null}"#,
+        r#"{"ai_recovery":"false"}"#,
+    ] {
+        fs::write(&path, corrupt)?;
+        assert!(Preferences::read_at(&path).is_err());
+        assert!(session.save_session_at(&path).is_err());
+        assert!(Preferences::save_ai_recovery_at(&path, false).is_err());
+        assert_eq!(fs::read_to_string(&path)?, corrupt);
+    }
+    fs::write(&path, br#"{"ai_recovery":true}"#)?;
+    fs::create_dir(path.with_extension(format!("{}.tmp", std::process::id())))?;
+    assert!(Preferences::save_ai_recovery_at(&path, false).is_err());
+    assert!(Preferences::read_at(&path)?.ai_recovery);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)?;
+        assert!(Preferences::read_at(&path).is_err());
+        assert!(session.save_session_at(&path).is_err());
+        drop(lock);
+        assert!(Preferences::read_at(&path)?.ai_recovery);
+    }
     Ok(())
 }

@@ -494,7 +494,7 @@ impl Repository {
                             &notes,
                             &mut session.draft,
                             c,
-                            None,
+                            || Ok(()),
                         )?
                         .0;
                     if manual_rebase(&round) {

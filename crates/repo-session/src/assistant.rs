@@ -91,6 +91,8 @@ impl Round {
 
 /// Keep successfully applied draft notes even if a subsequent step fails.
 pub struct ConflictReport {
+    /// Returned only when saving the pre-apply checkpoint failed before any write.
+    pub retry_preview: Option<Box<ConflictPreview>>,
     pub result: Result<String>,
     pub draft: Vec<String>,
 }
@@ -416,7 +418,7 @@ impl Repository {
         notes: &[String],
         draft: &mut Vec<String>,
         c: &Cancel,
-        checkpoint: Option<&str>,
+        before_write: impl FnOnce() -> Result<()>,
     ) -> Result<(bool, String)> {
         let _guard = self
             .lock
@@ -455,10 +457,13 @@ impl Repository {
             notes.join(" · ")
         );
         ensure!(!writes.is_empty(), i18n::fmt!(no_safe_resolutions, summary));
-        if let (Some(pull), Some(text)) = (&round.pull, checkpoint) {
-            self.confirm_recovery(pull, text)?;
-            round.check_operation(self)?;
+        if round.pull.is_some() {
+            ensure!(
+                !self.recovery_interrupted(),
+                i18n::ui().recovery_interrupted
+            );
         }
+        before_write()?;
         let current = transaction::apply(self, round, writes, library, c)?;
         let entries = entries(writes);
         if let Some(message) = &round.message {
@@ -564,6 +569,7 @@ impl Repository {
         };
         let result = self.solve_rounds(&mut session, model, c, progress, checks);
         ConflictReport {
+            retry_preview: None,
             result,
             draft: session.draft,
         }
@@ -650,7 +656,19 @@ impl Repository {
                     &notes,
                     &mut session.draft,
                     c,
-                    (index == 0 && session.trial.is_none()).then_some(""),
+                    || {
+                        // Direct solves are not user confirmations. Only legacy journals
+                        // require their original automatic checkpoint.
+                        if index == 0
+                            && session.trial.is_none()
+                            && let Some(pull) = &round.pull
+                            && !pull.configurable_recovery
+                        {
+                            self.confirm_recovery(pull, "")?;
+                            round.check_operation(self)?;
+                        }
+                        Ok(())
+                    },
                 )?;
                 if session.trial.is_some() && rehearsal::manual_rebase(&round) {
                     (self.advance_preview_rebase()?, result.1)

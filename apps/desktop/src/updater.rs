@@ -225,7 +225,7 @@ impl Desktop {
         if !i.alone() {
             return;
         }
-        let save = || -> Result<()> {
+        let mut save = || -> Result<()> {
             let drafts = self
                 .drafts
                 .iter()
@@ -235,7 +235,7 @@ impl Desktop {
                 })
                 .collect();
             self.prefs
-                .save()
+                .save_session()
                 .context(i18n::ui().update_settings_failed)?;
             i.install
                 .save_drafts(&drafts)

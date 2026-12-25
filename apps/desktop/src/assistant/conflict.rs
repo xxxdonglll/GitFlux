@@ -5,6 +5,9 @@ use conflict_agent::{Agent, Answer, Interaction, Kind, Notice, Program, Question
 use repo_session::{ConflictActivity, ConflictPreview, PreviewOptions};
 use std::{collections::HashSet, sync::Mutex, time::Instant};
 
+mod checkpoint;
+use checkpoint::Checkpoint;
+
 struct Activity {
     model: Option<String>,
     started: Instant,
@@ -89,6 +92,7 @@ pub(super) struct Live {
     preview: Option<ConflictPreview>,
     failure: Option<String>,
     applying: bool,
+    checkpoint: Checkpoint,
     stopping: bool,
     selected: Option<(usize, usize, String)>,
     recovery: conflict_agent::Recovery,
@@ -246,6 +250,7 @@ impl Desktop {
             preview: None,
             failure: None,
             applying: false,
+            checkpoint: Checkpoint::default(),
             stopping: false,
             selected: None,
         });
@@ -434,6 +439,10 @@ impl Desktop {
         if live.applying || live.stopping {
             return true;
         }
+        if live.checkpoint.edit.take().is_some() {
+            cx.notify();
+            return true;
+        }
         let native = !live.builtin;
         if native && let Some(job) = self.ai.job.as_ref() {
             live.stopping = true;
@@ -500,16 +509,45 @@ impl Desktop {
             action: Some(FormAction::CleanupPreview(records)),
         });
     }
-    fn approve_conflict(&mut self, cx: &mut Context<Self>) {
+    fn approve_conflict(&mut self, explicit_skip: bool, cx: &mut Context<Self>) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
         let Some(live) = self.ai.conflict.as_mut() else {
             return;
         };
-        let Some(preview) = live.preview.take() else {
+        let Some(plan) = &live.preview else { return };
+        if !plan.can_apply() || live.applying || live.stopping || live.checkpoint.edit.is_some() {
             return;
+        }
+        let enabled = if plan.uses_recovery_setting() {
+            let Some(value) = live
+                .checkpoint
+                .confirm(native::Preferences::saved_ai_recovery(), explicit_skip)
+            else {
+                cx.notify();
+                return;
+            };
+            value
+        } else {
+            false
         };
+        live.checkpoint.saving = plan.needs_recovery(enabled);
+        let (started, writing) = async_channel::bounded(1);
+        if live.checkpoint.saving {
+            cx.spawn(async move |this, cx| {
+                if writing.recv().await.is_ok() {
+                    let _ = this.update(cx, |s, cx| {
+                        if let Some(live) = &mut s.ai.conflict {
+                            live.checkpoint.saving = false;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+        let preview = live.preview.take().unwrap();
         let recovery = live.recovery.clone();
         live.applying = true;
         let original_draft = self.draft.read(cx).value().to_string();
@@ -519,10 +557,16 @@ impl Desktop {
             cx,
             move || {
                 Ok(i18n::with_output(language, || {
-                    let report = repo.apply_conflict_preview_with_draft(
+                    let report = repo.apply_conflict_preview_with_recovery(
                         preview,
                         &original_draft,
-                        |round, complete| recovery.applying(round, complete),
+                        enabled,
+                        |round, complete| {
+                            if round == 1 && !complete {
+                                let _ = started.try_send(());
+                            }
+                            recovery.applying(round, complete)
+                        },
                     );
                     let cleanup = if report.result.is_ok() {
                         recovery.clear().err().map(|error| (recovery, error))
@@ -532,8 +576,18 @@ impl Desktop {
                     (report, cleanup)
                 }))
             },
-            move |s, out, cx| {
+            move |s, mut out, cx| {
                 if s.epoch.repo != epoch {
+                    return;
+                }
+                if let Ok((report, _)) = &mut out
+                    && let Some(preview) = report.retry_preview.take()
+                    && let Err(error) = &report.result
+                    && let Some(live) = &mut s.ai.conflict
+                {
+                    live.applying = false;
+                    live.preview = Some(*preview);
+                    live.checkpoint.failed(error);
                     return;
                 }
                 let mut cleanup = None;
@@ -597,10 +651,15 @@ impl Desktop {
             .preview
             .as_ref()
             .is_some_and(|p| !p.skipped().is_empty());
+        let stage = if live.checkpoint.saving {
+            t.ai_recovery_saving
+        } else {
+            t.ai_applying
+        };
         let heading = if live.stopping {
             t.agent_stopping
         } else if live.applying {
-            t.ai_applying
+            stage
         } else if prompt.is_some() {
             t.agent_wait
         } else if partial && !review {
@@ -741,6 +800,11 @@ impl Desktop {
             }
         }
         if let Some(plan) = &live.preview {
+            body = body.child(self.checkpoint_controls(
+                &live.checkpoint,
+                plan.uses_recovery_setting(),
+                cx,
+            ));
             if let Some(n) = plan.completed_prefix() {
                 body = body.child(div().text_color(rgb(p.warning)).child(i18n::fmt!(
                     agent_prefix,
@@ -901,6 +965,8 @@ impl Desktop {
                 );
             }
         }
+        let editing = live.checkpoint.edit.is_some();
+        let explicit_skip = live.checkpoint.warn;
         let footer = row()
             .gap(px(9.))
             .flex_shrink_0()
@@ -910,14 +976,14 @@ impl Desktop {
                     .text_size(px(12.))
                     .text_color(rgb(p.muted))
                     .child(if live.applying {
-                        t.ai_applying
+                        stage
                     } else if !live.builtin {
                         t.agent_copy_status
                     } else {
                         t.ai_isolated
                     }),
             )
-            .when(!live.applying && !live.stopping, |r| {
+            .when(!editing && !live.applying && !live.stopping, |r| {
                 r.child(
                     button(
                         "ai-drop",
@@ -933,18 +999,24 @@ impl Desktop {
                     })),
                 )
             })
-            .when(review, |r| {
+            .when(review && !editing, |r| {
                 r.child(
                     button(
-                        "ai-approve",
-                        if partial {
-                            t.ai_apply_partial
+                        if explicit_skip {
+                            "ai-approve-without-backup"
                         } else {
-                            t.ai_apply_preview
+                            "ai-approve"
                         },
+                        live.checkpoint.label(partial),
                         true,
                     )
-                    .on_click(cx.listener(|s, _, _, cx| s.approve_conflict(cx))),
+                    .on_click(cx.listener(
+                        move |s, event: &ClickEvent, _, cx| {
+                            if event.click_count() <= 1 {
+                                s.approve_conflict(explicit_skip, cx);
+                            }
+                        },
+                    )),
                 )
             });
         let panel = col()

@@ -847,10 +847,6 @@ impl Desktop {
         let mut note = if transmitting {
             if progress.cancelled {
                 i18n::ui().stopping_transfer.into()
-            } else if let Some((done, total)) = progress.files {
-                let size = format!("{:.1}", progress.bytes_read as f64 / 1048576.);
-                let files = i18n::fmt!(pull_progress, done, total, size);
-                format!("{} · {files}", progress.stage)
             } else if let Some(p) = progress.percent {
                 format!("{}  {p}%", progress.stage)
             } else {
@@ -1135,7 +1131,7 @@ impl Render for Desktop {
                         }
                         s.prefs.layout = Some(s.desired);
                         cx.notify();
-                        if let Err(e) = s.prefs.save() {
+                        if let Err(e) = s.prefs.save_session() {
                             s.fail(e)
                         }
                     }

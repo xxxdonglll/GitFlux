@@ -266,6 +266,7 @@ fn divergent_pull_requires_a_choice_then_preserves_both_sides() {
         };
         assert!(git(p, &["for-each-ref", &backup]).is_empty());
         f.repo.integrate(&d, mode).unwrap();
+        assert!(f.repo.recovery_groups().unwrap().is_empty());
         if mode == Integration::Rebase {
             assert_eq!(git(p, &["rev-parse", &backup]), d.plan().source());
         } else {

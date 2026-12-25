@@ -87,9 +87,6 @@ pub struct Progress {
     pub cancellable: bool,
     pub cancelled: bool,
     pub preparing_pull: bool,
-    /// Snapshot paths examined, including deletions. Not a count of files copied.
-    pub files: Option<(usize, usize)>,
-    pub bytes_read: u64,
     pub elapsed_secs: u64,
 }
 impl Default for Progress {
@@ -100,8 +97,6 @@ impl Default for Progress {
             cancellable: true,
             cancelled: false,
             preparing_pull: false,
-            files: None,
-            bytes_read: 0,
             elapsed_secs: 0,
         }
     }
@@ -155,35 +150,11 @@ impl Transfer {
         self.state.lock().unwrap().preparing_pull = true;
         Ok(())
     }
-    /// Share the cancellation token with read-only Git enumeration without
-    /// exposing a way to cancel an already sealed operation.
-    pub fn query(&self, git: &Git, args: &[&str], cap: usize) -> Result<Vec<u8>> {
-        let output = git.query(args, &self.stop, cap);
-        self.check_pull()?;
-        output
-    }
-    pub fn start_snapshot(&self, total: usize) -> Result<()> {
-        self.begin(i18n::ui().pull_saving_files)?;
-        let mut state = self.state.lock().unwrap();
-        state.files = Some((0, total));
-        state.bytes_read = 0;
-        Ok(())
-    }
-    pub fn snapshot_progress(&self, paths: usize, bytes: u64) {
-        let mut state = self.state.lock().unwrap();
-        if let Some((done, total)) = state.files {
-            let done = done.saturating_add(paths).min(total);
-            state.files = Some((done, total));
-            state.bytes_read = state.bytes_read.saturating_add(bytes);
-            state.percent = done.saturating_mul(100).checked_div(total).map(|n| n as u8);
-        }
-    }
     pub fn begin(&self, stage: &'static str) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         ensure!(!state.cancelled, i18n::ui().transfer_canceled);
         state.stage = stage;
         state.percent = None;
-        state.files = None;
         Ok(())
     }
     pub(crate) fn integrating(&self) -> Result<()> {
@@ -195,7 +166,6 @@ impl Transfer {
         let mut state = self.state.lock().unwrap();
         ensure!(!state.cancelled, i18n::ui().pull_stopped_before_merge);
         state.stage = stage;
-        state.files = None;
         state.percent = None;
         state.preparing_pull = false;
         state.cancellable = false;
@@ -518,12 +488,8 @@ mod tests {
 fn cancellation_and_publication_are_mutually_exclusive() {
     for _ in 0..32 {
         let task = Transfer::default();
-        task.start_snapshot(3).unwrap();
-        task.snapshot_progress(1, 1234);
-        let p = task.progress();
-        assert_eq!(p.files, Some((1, 3)));
-        assert_eq!(p.percent, Some(33));
-        assert_eq!(p.bytes_read, 1234);
+        task.prepare_pull().unwrap();
+        assert!(task.progress().preparing_pull);
         let gate = std::sync::Barrier::new(2);
         let published = std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -531,12 +497,12 @@ fn cancellation_and_publication_are_mutually_exclusive() {
                 task.cancel();
             });
             gate.wait();
-            task.seal(i18n::ui().pull_sealing).is_ok()
+            task.seal(i18n::ui().updating_working_tree).is_ok()
         });
         assert_ne!(published, task.progress().cancelled);
         assert_eq!(published, task.check_pull().is_ok());
         if published {
-            assert_eq!(task.progress().files, None);
+            assert!(!task.progress().preparing_pull);
         }
     }
 }

@@ -261,6 +261,7 @@ fn fast_forward_restores_both_layers_without_touching_stash_stack() {
     commit(&f.peer, "other");
     send(&f);
     run(&f.repo, pull()).unwrap();
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     assert_eq!(git(p, &["show", ":base"]), "index");
     assert_eq!(fs::read_to_string(p.join("base")).unwrap(), "disk");
     assert_eq!(git(p, &["rev-parse", "stash"]), prior);
@@ -277,6 +278,7 @@ fn only_restore_conflict_no_extra_commit_and_reload() {
     let head = git(p, &["rev-parse", "HEAD"]);
     assert_eq!(git(&f.peer, &["rev-parse", "HEAD"]), head);
     let reopened = Repository::open(p, Path::new("git")).unwrap();
+    assert!(reopened.recovery_groups().unwrap().is_empty());
     let id = reopened.active_pull().unwrap();
     reopened
         .solve_pull(
@@ -289,6 +291,7 @@ fn only_restore_conflict_no_extra_commit_and_reload() {
             |_| {},
         )
         .unwrap();
+    assert!(reopened.recovery_groups().unwrap().is_empty());
     assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
     assert_eq!(git(p, &["show", ":base"]), "server");
     assert_eq!(

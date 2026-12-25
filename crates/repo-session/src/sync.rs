@@ -72,7 +72,7 @@ impl Repository {
         &self,
         plan: &SyncPlan,
         task: &Transfer,
-        draft: &str,
+        _draft: &str,
     ) -> Result<SyncOutcome> {
         let _guard = self
             .lock
@@ -83,7 +83,7 @@ impl Repository {
         }
         let mut out = match self.git.transfer_plan(plan, task, true) {
             Ok(SyncOutcome::Diverged(d)) if d.counts().0 == 0 => self
-                .integrate_guarded(&d, Integration::Merge, draft, task)
+                .integrate_guarded(&d, Integration::Merge, task)
                 .map(SyncOutcome::Complete),
             other => other,
         };
@@ -114,7 +114,7 @@ impl Repository {
         &self,
         d: &Divergence,
         mode: Integration,
-        draft: &str,
+        _draft: &str,
         task: &Transfer,
     ) -> Result<String> {
         let _guard = self
@@ -122,7 +122,7 @@ impl Repository {
             .lock()
             .map_err(|_| anyhow::anyhow!(i18n::ui().repository_task_failed))?;
         self.can_integrate()?;
-        let result = self.integrate_guarded(d, mode, draft, task);
+        let result = self.integrate_guarded(d, mode, task);
         self.clear_previews();
         result
     }

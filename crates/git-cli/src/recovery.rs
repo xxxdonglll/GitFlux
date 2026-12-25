@@ -58,7 +58,12 @@ impl Git {
         Ok(())
     }
     pub fn drop_recovery_refs(&self, group: &str) -> Result<()> {
-        let root = prefix(group)? + "/";
+        self.drop_pins(prefix(group)? + "/")
+    }
+    pub fn drop_recovery_point_refs(&self, group: &str, point: usize) -> Result<()> {
+        self.drop_pins(format!("{}/p{point}/", prefix(group)?))
+    }
+    fn drop_pins(&self, root: String) -> Result<()> {
         let lines = self.text(&["for-each-ref", "--format=%(refname) %(objectname)", &root])?;
         let mut edits = String::new();
         for l in lines.lines() {

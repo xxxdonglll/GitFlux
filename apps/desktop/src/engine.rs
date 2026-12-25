@@ -176,7 +176,7 @@ impl Desktop {
         }
     }
     pub fn save_session(&mut self) {
-        if let Err(e) = self.prefs.save() {
+        if let Err(e) = self.prefs.save_session() {
             self.fail(e);
         }
     }
@@ -278,7 +278,7 @@ impl Desktop {
                 s.prefs.remember(&root);
                 s.tab_history.retain(&s.prefs.tabs);
                 s.info(i18n::ui().ready);
-                if !unchanged && let Err(e) = s.prefs.save() {
+                if !unchanged && let Err(e) = s.prefs.save_session() {
                     s.fail(e)
                 }
                 s.amend = None;
@@ -666,7 +666,7 @@ impl Desktop {
             self.prefs
                 .views
                 .insert(g.path().to_owned(), self.history_view);
-            if let Err(e) = self.prefs.save() {
+            if let Err(e) = self.prefs.save_session() {
                 self.fail(e)
             }
         }

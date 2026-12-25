@@ -102,8 +102,12 @@ fn mixed_discard_apply_and_manual_finish() {
     drop(plan);
     assert_eq!(git(p, &["ls-files", "-s"]), before);
     let plan = preview(&f, &model, &c).unwrap();
-    let report = f.repo.apply_conflict_preview(plan);
+    assert!(!plan.uses_recovery_setting() && !plan.needs_recovery(true));
+    let report = f
+        .repo
+        .apply_conflict_preview_with_recovery(plan, "", true, |_, _| Ok(()));
     report.result.unwrap();
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     assert_eq!(fs::read(p.join("a.bytes")).unwrap(), raw()[2]);
     assert_eq!(fs::read(p.join("c.xlsx")).unwrap(), sheet);
     assert_eq!(git(p, &["ls-files", "-u"]), pending);
@@ -188,7 +192,13 @@ fn all_skipped_never_applies() {
     )
     .unwrap();
     assert!(!plan.can_apply());
-    assert!(f.repo.apply_conflict_preview(plan).result.is_err());
+    assert!(
+        f.repo
+            .apply_conflict_preview_with_recovery(plan, "", true, |_, _| Ok(()))
+            .result
+            .is_err()
+    );
+    assert!(f.repo.recovery_groups().unwrap().is_empty());
     assert_eq!(before, git(f.repo.path(), &["ls-files", "-u"]));
 }
 

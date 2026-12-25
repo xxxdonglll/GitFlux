@@ -1,5 +1,5 @@
-//! A pull can be cancelled (or the application closed) while we build the first
-//! checkpoint. Keep it outside the numeric namespace until the snapshot is ready.
+//! A failed or interrupted checkpoint must not appear as a recovery group.
+//! Keep it outside the numeric namespace until the snapshot is ready.
 use super::*;
 
 const PREFIX: &str = "preparing-";
@@ -85,7 +85,7 @@ fn sweep(root: &Path, name: &str) -> Result<()> {
     let _lease = Lease { path, _file: file };
     let dir = safe_path(root, stem)?;
     // Only the flat data files produced by this version are eligible. Never
-    // descend into a directory or remove a completed or unfamiliar record.
+    // descend into a directory or remove an unfamiliar record.
     let mut files = Vec::new();
     for item in fs::read_dir(&dir)? {
         let item = item?;
@@ -95,6 +95,7 @@ fn sweep(root: &Path, name: &str) -> Result<()> {
             .map_err(|_| anyhow::anyhow!(i18n::ui().invalid_pull_record))?;
         if !(item.file_type()?.is_file()
             && (name == "0.json"
+                || name == "record"
                 || name.len() == 64 && name.bytes().all(|v| v.is_ascii_hexdigit())
                 || name.strip_prefix(".tmp").is_some_and(|suffix| {
                     suffix.len() == 6 && suffix.bytes().all(|v| v.is_ascii_alphanumeric())

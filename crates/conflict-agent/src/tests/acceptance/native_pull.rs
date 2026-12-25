@@ -128,7 +128,6 @@ fn run(partial: bool) -> Result<()> {
     f.git(&["add", "local.txt"])?;
     f.write("local.txt", "unsaved\n")?;
     f.write("scratch.txt", "untracked\n")?;
-    let start = f.snapshot()?;
     let op = repo.sync_plan(SyncRequest::Pull {
         branch: "main".into(),
         upstream: "origin/main".into(),
@@ -168,8 +167,10 @@ fn run(partial: bool) -> Result<()> {
     }
     ensure!(notes[0].contains("1280") && notes[0].contains("900"));
     ensure!(notes[1].contains("15") && notes[1].contains("12"));
-    let report = repo
-        .apply_conflict_preview_with_draft(plan, "before apply", |n, done| rec.applying(n, done));
+    let report =
+        repo.apply_conflict_preview_with_recovery(plan, "before apply", true, |n, done| {
+            rec.applying(n, done)
+        });
     report.result?;
     rec.clear()?;
     ensure!(
@@ -211,8 +212,8 @@ fn run(partial: bool) -> Result<()> {
         .into_iter()
         .find(|g| !g.backup)
         .context("missing group")?;
-    ensure!(g.points.len() == 2);
-    let restore = r.plan_recovery(&g.id, 1, "after merge")?;
+    ensure!(g.points.len() == 1);
+    let restore = r.plan_recovery(&g.id, 0, "after merge")?;
     ensure!(restore.reason.is_none(), "{:?}", restore.reason);
     ensure!(r.restore_recovery(&restore, "after merge")? == "before apply");
     ensure!(
@@ -220,15 +221,6 @@ fn run(partial: bool) -> Result<()> {
         "conflict not restored"
     );
     println!("restored pre-apply conflict and draft");
-    let r = f.repo()?;
-    let restore = r.plan_recovery(&g.id, 0, "before apply")?;
-    ensure!(restore.reason.is_none(), "{:?}", restore.reason);
-    ensure!(r.restore_recovery(&restore, "before apply")? == "before pull");
-    ensure!(
-        f.snapshot()? == start && !f.repo()?.pull_pending(),
-        "original state not restored"
-    );
-    println!("restored pre-pull HEAD, index, working files and draft");
     Ok(())
 }
 
@@ -269,7 +261,6 @@ fn rebase_partial() -> Result<()> {
     f.write(SETTINGS, config(900))?;
     f.write(BINARY, binary(3))?;
     f.commit("Raise height to 900 and change opaque asset")?;
-    let before = f.snapshot()?;
     let op = repo.sync_plan(SyncRequest::Pull {
         branch: "main".into(),
         upstream: "origin/main".into(),
@@ -298,8 +289,10 @@ fn rebase_partial() -> Result<()> {
         ensure!(text.contains(["720", "900"][i]));
         notes.push(text.to_owned());
     }
-    repo.apply_conflict_preview_with_draft(plan, "before apply", |n, done| rec.applying(n, done))
-        .result?;
+    repo.apply_conflict_preview_with_recovery(plan, "before apply", true, |n, done| {
+        rec.applying(n, done)
+    })
+    .result?;
     rec.clear()?;
     ensure!(f.git(&["show", "HEAD:display.ini"])? == b"width=1280\nheight=720\n");
     ensure!(f.git(&["show", ":display.ini"])? == b"width=1280\nheight=900\n");
@@ -315,13 +308,12 @@ fn rebase_partial() -> Result<()> {
     }
     ensure!(!repo.pull_pending());
     let group = f.repo()?.recovery_groups()?.remove(0);
-    for (i, draft, expected) in [(1, "before apply", first), (0, "before rebase", before)] {
-        let r = f.repo()?;
-        let plan = r.plan_recovery(&group.id, i, "")?;
-        ensure!(plan.reason.is_none(), "{:?}", plan.reason);
-        ensure!(r.restore_recovery(&plan, "")? == draft);
-        ensure!(f.snapshot()? == expected, "rebase restore {i} differs");
-    }
-    println!("2 rebase rounds, 3 binary stages, both drafts and recovery points OK");
+    ensure!(group.points.len() == 1);
+    let r = f.repo()?;
+    let plan = r.plan_recovery(&group.id, 0, "")?;
+    ensure!(plan.reason.is_none(), "{:?}", plan.reason);
+    ensure!(r.restore_recovery(&plan, "")? == "before apply");
+    ensure!(f.snapshot()? == first, "rebase restore differs");
+    println!("2 rebase rounds, 3 binary stages, one checkpoint OK");
     Ok(())
 }

@@ -1,3 +1,3 @@
-修复 AI 遗漏冲突说明的问题。预览和提交说明逐点列出双方改动、处理结果和理由。缺少必要说明的文件保留冲突，其他已解决项仍可应用。
+普通拉取跳过整仓备份，仍临时保护已跟踪的修改。可在「设置 → 仓库与同步」开启应用 AI 结果前的恢复点，默认关闭，所有仓库共用。备份失败会保留预演，可重试或调整设置。旧版记录仍可查看。
 
-AI previews and commit messages now explain both sides, the result and the reason for each conflict. Files with missing details stay unresolved. You can apply the rest.
+Pulls skip full backups and still protect tracked changes. In Settings → Repo & sync, you can enable recovery points before applying AI results. This setting defaults to off across all repositories. If a backup fails, you can retry or change the setting without losing your preview. Older records remain available.
