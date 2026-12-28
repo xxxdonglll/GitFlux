@@ -1045,6 +1045,9 @@ fn external_link_preflight_before_any_replacement() {
     let p = f.repo.path();
     let outside = f._tmp.path().join("outside-test");
     fs::write(&outside, "private target content").unwrap();
+    // legacy_group stores a private copy. A file identical to its index blob
+    // would be recaptured as a Git object instead, obscuring the link check.
+    fs::write(p.join("base"), "saved work").unwrap();
     legacy_group(&f, "123", &["base"]);
     let dir = p.join(".git/gitflux-recovery/123");
     let mut point: serde_json::Value =
@@ -1093,7 +1096,12 @@ fn external_link_preflight_before_any_replacement() {
         assert_eq!(repo.recovery_groups().unwrap().len(), 1);
     } else {
         result.unwrap();
-        assert_eq!(fs::read(p.join("base")).unwrap(), b"base");
+        assert_eq!(fs::read(p.join("base")).unwrap(), b"saved work");
+        assert_eq!(fs::read_link(p.join("ext")).unwrap(), outside);
+        assert_eq!(
+            fs::read_link(p.join("missing-dir")).unwrap(),
+            Path::new("../not-there")
+        );
         assert!(p.join("ext").is_symlink());
         assert!(p.join("missing-dir").is_symlink());
         assert!(
