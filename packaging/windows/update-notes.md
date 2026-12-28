@@ -1,3 +1,3 @@
-普通拉取跳过整仓备份，仍临时保护已跟踪的修改。可在「设置 → 仓库与同步」开启应用 AI 结果前的恢复点，默认关闭，所有仓库共用。备份失败会保留预演，可重试或调整设置。旧版记录仍可查看。
+修复无关子模块或符号链接导致 AI 预演中断的问题。可先应用已解决的普通文件，再手动处理子模块或链接冲突。恢复点保留链接指向，恢复前可核对目标。
 
-Pulls skip full backups and still protect tracked changes. In Settings → Repo & sync, you can enable recovery points before applying AI results. This setting defaults to off across all repositories. If a backup fails, you can retry or change the setting without losing your preview. Older records remain available.
+Unrelated submodules and symlinks no longer interrupt AI previews. Apply resolved files first, then handle submodule or symlink conflicts manually. Review saved symlink destinations before restoring.

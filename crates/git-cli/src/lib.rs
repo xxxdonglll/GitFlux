@@ -197,6 +197,8 @@ impl Git {
             None,
         )?;
         for (key, val) in [
+            // Replays must never materialize a live link into the source or outside the copy.
+            ("core.symlinks", "false"),
             ("commit.gpgSign", "false"),
             ("rerere.enabled", "false"),
             ("gc.auto", "0"),

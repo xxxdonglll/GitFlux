@@ -20,7 +20,9 @@ fn index(repo: &Repository, c: &Cancel) -> Result<Index> {
     let data = repo.git.query(&["ls-files", "--stage", "-z"], c, LIST)?;
     for line in std::str::from_utf8(&data)?.split_terminator('\0') {
         let (info, path) = line.split_once('\t').context(i18n::ui().unsupported_path)?;
-        out.insert(path.to_owned(), info.to_owned());
+        let stages = out.entry(path.to_owned()).or_default();
+        stages.push_str(info);
+        stages.push('\0');
     }
     Ok(out)
 }
@@ -49,7 +51,13 @@ fn extra(repo: &Repository, access: RepoAccess, c: &Cancel) -> Result<Vec<String
         .map(str::to_owned)
         .collect())
 }
-fn context_files(from: &Repository, to: &Repository, access: RepoAccess, c: &Cancel) -> Result<()> {
+fn context_files(
+    from: &Repository,
+    to: &Repository,
+    access: RepoAccess,
+    c: &Cancel,
+    protected: &protected::Paths,
+) -> Result<()> {
     if access == RepoAccess::Git {
         let dirty = from.git.query(
             &["diff-files", "--diff-filter=MDT", "--name-only", "-z"],
@@ -63,7 +71,7 @@ fn context_files(from: &Repository, to: &Repository, access: RepoAccess, c: &Can
         for group in names.chunks(16) {
             let mut args = vec!["--literal-pathspecs", "checkout-index", "-f", "--"];
             for &name in group {
-                if !conflicts.iter().any(|u| u.path == name) {
+                if !protected.contains(name) && !conflicts.iter().any(|u| u.path == name) {
                     safe_path(to.path(), name)?;
                     args.push(name);
                 }
@@ -75,6 +83,13 @@ fn context_files(from: &Repository, to: &Repository, access: RepoAccess, c: &Can
     }
     for path in extra(from, access, c)? {
         ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+        if protected.overlaps(&path)
+            || crate::links::leaf(from.path(), &path)?
+                .symlink_metadata()?
+                .is_symlink()
+        {
+            continue;
+        }
         let src = safe_path(from.path(), &path)?;
         let dest = safe_path(to.path(), &path)?;
         ensure!(
@@ -250,7 +265,7 @@ impl Repository {
     /// A local Agent can read every file in its rehearsal. Bind visible
     /// working changes as well as the staged Git objects to the task.
     pub fn native_stamp(&self, access: RepoAccess, c: &Cancel) -> Result<ai_core::ConflictStamp> {
-        let mut stamp = self.conflict_stamp(c)?;
+        let (mut stamp, protected) = self.stamp_and_paths(c)?;
         if access != RepoAccess::Git {
             let mut names = extra(self, access, c)?;
             let changes = self
@@ -269,6 +284,18 @@ impl Repository {
                 ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
                 hash.update(name.as_bytes());
                 hash.update(&[0]);
+                if protected.overlaps(&name) {
+                    continue;
+                }
+                let leaf = crate::links::leaf(self.path(), &name)?;
+                if let Some(meta) = crate::links::metadata(&leaf)?
+                    && meta.is_symlink()
+                {
+                    hash.update(&serde_json::to_vec(&crate::links::Link::read(
+                        &leaf, &meta,
+                    )?)?);
+                    continue;
+                }
                 let file = safe_path(self.path(), &name)?;
                 if !file.try_exists()? {
                     hash.update(&u64::MAX.to_be_bytes());
@@ -276,17 +303,7 @@ impl Repository {
                 }
                 let meta = file.symlink_metadata()?;
                 ensure!(meta.is_file(), i18n::ui().unsupported_path);
-                hash.update(&meta.len().to_be_bytes());
-                let mut file = fs::File::open(file)?;
-                let mut buf = [0; 65536];
-                loop {
-                    ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
-                    let n = std::io::Read::read(&mut file, &mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    hash.update(&buf[..n]);
-                }
+                protected::hash_file(&file, &mut hash, c)?;
             }
             stamp.files = hash.finish().as_ref().to_vec();
         }
@@ -328,8 +345,8 @@ impl Repository {
             stale
         );
         let verify = Self::wrap(self.git.rehearsal(temp.path())?)?;
-        let stamp = operation(self, Some(verify.git.git_dir()), c)?;
-        context_files(self, &verify, access, c)?;
+        let (stamp, mut protected) = inspect(self, Some(verify.git.git_dir()), c)?;
+        context_files(self, &verify, access, c, &protected)?;
         let work = if resume {
             ensure!(workspace.join(".git").symlink_metadata()?.is_dir(), stale);
             Self::wrap(git_cli::Git::new(workspace, self.git.executable()))?
@@ -340,7 +357,7 @@ impl Repository {
                 operation(self, Some(work.git.git_dir()), c)? == stamp,
                 stale
             );
-            context_files(self, &work, access, c)?;
+            context_files(self, &work, access, c, &protected)?;
             work
         };
         let start = rev(&verify, "HEAD")?;
@@ -353,7 +370,16 @@ impl Repository {
             initial.phase().0,
         ));
         baseline.verify(&self.native_stamp(access, c)?)?;
-        let report = report::Notes::parse(&run(workspace)?);
+        let report = if initial
+            .status
+            .unmerged
+            .iter()
+            .all(|u| protected::reason(u).is_some())
+        {
+            report::Notes::default()
+        } else {
+            report::Notes::parse(&run(workspace)?)
+        };
         ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
         observer(ConflictActivity::Status(i18n::ui().agent_review.into()));
         ensure!(
@@ -416,9 +442,25 @@ impl Repository {
                     }
                 }
                 let mut paths = changed_paths(&verify, &work, commit, c)?;
+                for name in &paths {
+                    protected.allow(name)?;
+                }
+                if commit.is_none() {
+                    protected.verify_copy(&verify, &work, c)?;
+                }
                 paths.extend(conflict_paths.iter().cloned());
                 for name in paths {
                     let conflict = conflict_paths.contains(&name);
+                    if let Some(reason) = round
+                        .status
+                        .unmerged
+                        .iter()
+                        .find(|u| u.path == name)
+                        .and_then(protected::reason)
+                    {
+                        skipped.push((name, reason.into()));
+                        continue;
+                    }
                     let record = report.get(rounds.len() + 1, &name);
                     if commit.is_none() && pending.iter().any(|u| u.path == name) {
                         if conflict {
@@ -556,6 +598,7 @@ impl Repository {
             if !more {
                 break;
             }
+            protected = protected::Paths::read(&verify, c)?;
             observer(ConflictActivity::Round(
                 rounds.len() + 1,
                 verify.tracked()?.conflicts,

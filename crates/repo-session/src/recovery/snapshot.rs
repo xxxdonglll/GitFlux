@@ -1,4 +1,5 @@
 use super::*;
+use crate::links::{self, Link};
 use ring::digest::{Context as Hasher, SHA1_FOR_LEGACY_USE_ONLY};
 use std::io::Read;
 mod reader;
@@ -22,13 +23,50 @@ pub(super) struct File {
     crlf: bool,
     executable: bool,
 }
+// Legacy snapshots contain a File directly. A link has no file ID, so
+// older readers cannot accidentally install a link as an ordinary file.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub(super) enum Entry {
+    File(File),
+    Link(Link),
+}
+impl Entry {
+    pub(super) fn verify(&self, root: &Path, name: &str) -> Result<()> {
+        let stage = match self {
+            Self::File(f) if !f.private => Some(f.id.as_str()),
+            _ => None,
+        };
+        let actual = reader::Reader::default().capture(root, name, stage, None)?;
+        ensure!(
+            actual.as_ref() == Some(self),
+            i18n::ui().repository_changed_before_write
+        );
+        Ok(())
+    }
+
+    pub(super) fn prepare(
+        &self,
+        repo: &Repository,
+        dir: &Path,
+        temp: &Path,
+        name: &str,
+    ) -> Result<()> {
+        match self {
+            Self::File(f) => f.write(temp, &f.bytes(repo, dir)?),
+            Self::Link(link) => link
+                .create(temp)
+                .with_context(|| format!("{} · {name}", i18n::ui().recovery_link_failed)),
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Snapshot {
     pub head: String,
     pub tip: String,
     pub detached: bool,
     pub index: String,
-    pub files: BTreeMap<String, File>,
+    pub files: BTreeMap<String, Entry>,
     pub state: BTreeMap<String, Vec<u8>>,
     pub pull: Option<Pull>,
     pub draft: String,
@@ -294,7 +332,10 @@ impl Snapshot {
             }
         }
         ensure!(
-            self.files.values().all(|f| oid(&f.id)),
+            self.files.values().all(|f| match f {
+                Entry::File(f) => oid(&f.id),
+                Entry::Link(_) => true,
+            }),
             i18n::ui().invalid_pull_record
         );
         index_rows(&self.index)?;

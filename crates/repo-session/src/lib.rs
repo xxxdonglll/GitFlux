@@ -18,6 +18,7 @@ pub use assistant::{
     ConflictActivity, ConflictPreview, ConflictReport, NativePreviewOptions, PendingMessage,
     PreviewOptions, Verification, append_resolutions, preserve_resolutions,
 };
+mod links;
 mod preview;
 mod pull;
 mod recent_history;

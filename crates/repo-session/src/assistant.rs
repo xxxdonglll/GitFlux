@@ -375,6 +375,9 @@ impl Repository {
         for f in &status.unmerged {
             ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
             let input = (|| -> Result<Input> {
+                if let Some(reason) = rehearsal::protected::reason(f) {
+                    bail!(reason)
+                }
                 ensure!(
                     lookup::allowed(&f.path)
                         && (!ignored.contains(&f.path) || access == Some(RepoAccess::All)),
@@ -463,6 +466,7 @@ impl Repository {
                 i18n::ui().recovery_interrupted
             );
         }
+        rehearsal::protected::check_writes(self, writes, c)?;
         before_write()?;
         let current = transaction::apply(self, round, writes, library, c)?;
         let entries = entries(writes);

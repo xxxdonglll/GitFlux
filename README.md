@@ -12,7 +12,7 @@
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.23.0][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.23.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
@@ -44,6 +44,8 @@ Windows x64 · [v0.23.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 ![GitFlux 对照 main 和 feature/compact 的分页改动。](docs/showcase/conflict.png)
 
 **逐点核对，再确认写回。** 每个冲突点分别列出双方改了什么、最终怎么处理和原因。GitFlux 会将这些记录追加到对应轮次的提交说明。缺少必要说明的文件会保留冲突。点击「应用已解决项」可先应用其他结果，剩余冲突手动接手。多轮变基只应用从起点连续核对通过的轮次。
+
+无关的子模块和符号链接不会打断普通文件的预演。若它们本身发生冲突，GitFlux 会列出需手动处理的路径。恢复点保存符号链接本身，恢复前可核对链接指向。
 
 本机 Agent 可以使用自己的工具处理 Excel 和其他非文本文件。这些工具可能访问预演副本外的文件，放弃预演无法撤销这些外部操作。
 
@@ -145,7 +147,7 @@ Windows x64 · [v0.23.0][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.0/GitFlux-0.23.0-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.0/GitFlux-0.23.0-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.0
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.0/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/GitFlux-0.23.1-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/GitFlux-0.23.1-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.1
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/SHA256SUMS.txt

@@ -5,6 +5,8 @@ use ring::digest::{Context as Hash, SHA256};
 use std::path::{Path, PathBuf};
 
 mod native;
+pub(super) mod protected;
+type Signature = (Vec<u8>, Vec<u8>);
 pub use native::NativePreviewOptions;
 pub enum ConflictActivity {
     Round(usize, usize, &'static str),
@@ -140,7 +142,14 @@ impl ConflictPreview {
     }
 }
 // No git config, executable hooks, shared worktree pointers, or object writes to the source.
-fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<(Vec<u8>, Vec<u8>)> {
+fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<Signature> {
+    Ok(inspect(repo, dest, c)?.0)
+}
+fn inspect(
+    repo: &Repository,
+    dest: Option<&Path>,
+    c: &Cancel,
+) -> Result<(Signature, protected::Paths)> {
     let root = repo.git.git_dir();
     let mut digest = Hash::new(&SHA256);
     let mut names: Vec<String> = [
@@ -213,6 +222,9 @@ fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<(Vec<
         .git
         .query(&["ls-files", "--stage", "-z"], c, 128 * 1024 * 1024)?;
     let index = ring::digest::digest(&SHA256, &listing);
+    let listing = std::str::from_utf8(&listing)?;
+    let protected = protected::Paths::parse(listing)?;
+    protected.stamp(repo.path(), &mut digest, c)?;
     if let Some(dir) = dest {
         fs::copy(safe_path(root, "index")?, dir.join("index"))?;
         for name in ["info/exclude", "info/attributes", "shallow"] {
@@ -224,20 +236,17 @@ fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<(Vec<
             }
         }
         let target = dir.parent().context(i18n::ui().invalid_destination)?;
+        protected.populate(repo, target, c)?;
         let mut last = "";
-        for entry in std::str::from_utf8(&listing)?.split_terminator('\0') {
+        for entry in listing.split_terminator('\0') {
             ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
-            let (meta, path) = entry
+            let (_, path) = entry
                 .split_once('\t')
                 .context(i18n::ui().unsupported_path)?;
-            if path == last {
+            if path == last || protected.contains(path) {
                 continue;
             }
             last = path;
-            ensure!(
-                meta.starts_with("100"),
-                i18n::fmt!(round_stop, path, i18n::ui().ai_rehearse_unsupported)
-            );
             let src = safe_path(repo.path(), path)?;
             if !src.try_exists()? {
                 continue;
@@ -248,7 +257,10 @@ fn operation(repo: &Repository, dest: Option<&Path>, c: &Cancel) -> Result<(Vec<
             fs::copy(src, dst)?;
         }
     }
-    Ok((digest.finish().as_ref().to_vec(), index.as_ref().to_vec()))
+    Ok((
+        (digest.finish().as_ref().to_vec(), index.as_ref().to_vec()),
+        protected,
+    ))
 }
 
 pub(super) fn manual_rebase(round: &Round) -> bool {
@@ -271,7 +283,10 @@ impl Repository {
     /// Recompute before resuming an interrupted Agent request. Dependencies
     /// requested later are validated by matching each full input separately.
     pub fn conflict_stamp(&self, c: &Cancel) -> Result<ai_core::ConflictStamp> {
-        let (operation, index) = operation(self, None, c)?;
+        Ok(self.stamp_and_paths(c)?.0)
+    }
+    fn stamp_and_paths(&self, c: &Cancel) -> Result<(ai_core::ConflictStamp, protected::Paths)> {
+        let ((operation, index), protected) = inspect(self, None, c)?;
         let status = self.tracked()?;
         let head = ring::digest::digest(&SHA256, format!("{:?}", status.head).as_bytes())
             .as_ref()
@@ -279,31 +294,27 @@ impl Repository {
         let mut hash = Hash::new(&SHA256);
         for f in &status.unmerged {
             ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
+            if protected.contains(&f.path) {
+                continue;
+            }
             let file = safe_path(self.path(), &f.path)?;
             if file.try_exists()? {
                 let meta = file.symlink_metadata()?;
                 ensure!(meta.is_file(), i18n::ui().unsupported_path);
-                hash.update(&meta.len().to_be_bytes());
-                let mut file = fs::File::open(file)?;
-                let mut buf = [0; 65536];
-                loop {
-                    ensure!(!c.cancelled(), i18n::ui().ai_processing_stopped);
-                    let n = std::io::Read::read(&mut file, &mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    hash.update(&buf[..n]);
-                }
+                protected::hash_file(&file, &mut hash, c)?;
             } else {
                 hash.update(&u64::MAX.to_be_bytes());
             }
         }
-        Ok(ai_core::ConflictStamp {
-            head,
-            operation,
-            index,
-            files: hash.finish().as_ref().to_vec(),
-        })
+        Ok((
+            ai_core::ConflictStamp {
+                head,
+                operation,
+                index,
+                files: hash.finish().as_ref().to_vec(),
+            },
+            protected,
+        ))
     }
     pub fn preview_conflicts(
         &self,

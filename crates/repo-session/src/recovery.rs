@@ -381,7 +381,10 @@ impl Repository {
         let mut verified = BTreeSet::new();
         for n in 0..g.points.len() {
             for file in self.load_point(&g, n)?.files.into_values() {
-                if file.private && verified.insert(file.id.clone()) {
+                if let snapshot::Entry::File(file) = file
+                    && file.private
+                    && verified.insert(file.id.clone())
+                {
                     let path = safe_path(&dir, &file.id)?;
                     ensure!(
                         snapshot::File::capture(&path, None, None)?.id == file.id,

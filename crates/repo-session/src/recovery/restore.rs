@@ -1,5 +1,6 @@
 use super::*;
-use snapshot::index_rows;
+use crate::links;
+use snapshot::{Entry, index_rows};
 use std::sync::MutexGuard;
 
 pub struct RecoveryPlan {
@@ -11,6 +12,20 @@ pub struct RecoveryPlan {
     number: usize,
     before: Snapshot,
     after: Snapshot,
+}
+impl RecoveryPlan {
+    /// Only the links that will actually be recreated need a warning.
+    pub fn links_to_restore(&self) -> impl Iterator<Item = (&str, String)> {
+        self.after
+            .files
+            .iter()
+            .filter_map(|(name, item)| match item {
+                Entry::Link(link) if self.before.files.get(name) != Some(item) => {
+                    Some((name.as_str(), link.describe()))
+                }
+                _ => None,
+            })
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct Pending {
@@ -193,7 +208,9 @@ impl Repository {
                 );
                 continue;
             }
-            if !current.files.contains_key(name) && safe_path(self.path(), name)?.try_exists()? {
+            if !current.files.contains_key(name)
+                && links::metadata(&links::leaf(self.path(), name)?)?.is_some()
+            {
                 bail!(i18n::fmt!(recovery_path_conflict, name))
             }
         }
@@ -261,24 +278,20 @@ impl Repository {
             i18n::ui().restore_target_changed
         );
         let dir = self.group_dir(&p.group.id)?;
-        let path = safe_path(self.path(), name)?;
         let from = if let Some(src) = p.before.files.get(name) {
-            ensure!(
-                snapshot::File::capture(&path, (!src.private).then_some(src.id.as_str()), None)?
-                    == *src,
-                i18n::ui().restore_target_changed
-            );
-            fs::read(path)?
+            src.verify(self.path(), name)?;
+            match src {
+                Entry::File(_) => fs::read(safe_path(self.path(), name)?)?,
+                Entry::Link(link) => link.describe().into_bytes(),
+            }
         } else {
             vec![]
         };
-        let to = p
-            .after
-            .files
-            .get(name)
-            .map(|f| f.bytes(self, &dir))
-            .transpose()?
-            .unwrap_or_default();
+        let to = match p.after.files.get(name) {
+            Some(Entry::File(f)) => f.bytes(self, &dir)?,
+            Some(Entry::Link(link)) => link.describe().into_bytes(),
+            None => vec![],
+        };
         let mut out = String::new();
         let old = index_rows(&p.before.index)?;
         let new = index_rows(&p.after.index)?;
@@ -367,16 +380,15 @@ impl Repository {
             .filter(|n| before.files.get(*n) != target.files.get(*n))
             .collect();
         for (i, name) in paths.iter().enumerate() {
-            let path = safe_path(self.path(), name)?;
+            let path = links::leaf(self.path(), name)?;
             if let Some(file) = target.files.get(*name) {
-                file.write(
-                    &prepared.path().join(i.to_string()),
-                    &file.bytes(self, &dir)?,
-                )?;
+                file.prepare(self, &dir, &prepared.path().join(i.to_string()), name)?;
             }
-            if path.try_exists()? {
+            if let Some(meta) = links::metadata(&path)?
+                && !meta.is_symlink()
+            {
                 ensure!(
-                    !path.metadata()?.permissions().readonly(),
+                    meta.is_file() && !meta.permissions().readonly(),
                     "{} · {name}",
                     i18n::ui().recovery_locked
                 );
@@ -431,30 +443,48 @@ impl Repository {
                 i18n::ui().restore_target_changed
             );
             for (i, name) in paths.into_iter().enumerate() {
-                let path = safe_path(self.path(), name)?;
-                if let Some(src) = before.files.get(name) {
-                    let actual = snapshot::File::capture(
-                        &path,
-                        (!src.private).then_some(src.id.as_str()),
-                        None,
-                    )?;
-                    ensure!(&actual == src, i18n::ui().repository_changed_before_write);
+                let path = links::leaf(self.path(), name)?;
+                let old = before.files.get(name);
+                if let Some(src) = old {
+                    src.verify(self.path(), name)?;
                 } else {
                     ensure!(
-                        !path.try_exists()?,
+                        links::metadata(&path)?.is_none(),
                         i18n::ui().repository_changed_before_write
                     );
                 }
-                if target.files.contains_key(name) {
+                let new = target.files.get(name);
+                let temp = prepared.path().join(i.to_string());
+                if new.is_some() {
                     fs::create_dir_all(path.parent().context(i18n::ui().invalid_destination)?)?;
-                    let temp = prepared.path().join(i.to_string());
-                    if before.files.contains_key(name) {
-                        fs::rename(temp, path)?;
-                    } else {
-                        fs::hard_link(temp, path)?;
+                }
+                if matches!(old, Some(Entry::Link(_))) || matches!(new, Some(Entry::Link(_))) {
+                    // Move the leaf itself (even a dangling directory link). Never
+                    // open its target, hard-link it, or remove a directory tree.
+                    let saved = prepared.path().join(format!("old-{i}"));
+                    if old.is_some() {
+                        fs::rename(&path, &saved)?;
+                    }
+                    let installed = match new {
+                        Some(Entry::Link(link)) => link.create(&path),
+                        Some(Entry::File(_)) => fs::hard_link(temp, &path).map_err(Into::into),
+                        None => Ok(()),
+                    };
+                    if let Err(error) = installed {
+                        if old.is_some() && links::metadata(&path)?.is_none() {
+                            fs::rename(saved, &path)?;
+                        }
+                        return Err(
+                            error.context(format!("{} · {name}", i18n::ui().restore_inconsistent))
+                        );
                     }
                 } else {
-                    fs::remove_file(path)?;
+                    let path = safe_path(self.path(), name)?;
+                    match (old, new) {
+                        (Some(_), Some(_)) => fs::rename(temp, path)?,
+                        (None, Some(_)) => fs::hard_link(temp, path)?,
+                        (_, None) => fs::remove_file(path)?,
+                    }
                 }
             }
             self.write_state(before, target)?;

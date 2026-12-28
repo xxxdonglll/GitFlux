@@ -317,6 +317,23 @@ impl Desktop {
                         .child(t.recovery_compare_backup),
                 );
             }
+            let mut links = plan.links_to_restore().peekable();
+            if links.peek().is_some() {
+                let mut notice = col()
+                    .gap(px(5.))
+                    .rounded(px(6.))
+                    .bg(rgb(p.warning_bg))
+                    .p(px(10.))
+                    .child(
+                        div()
+                            .text_color(rgb(p.warning))
+                            .child(t.recovery_link_notice),
+                    );
+                for (name, target) in links {
+                    notice = notice.child(div().child(format!("{name} · {target}")));
+                }
+                body = body.child(notice);
+            }
             if !plan.commits.is_empty() {
                 body = body
                     .child(div().child(format!(

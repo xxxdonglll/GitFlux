@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.23.1 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/SHA256SUMS.txt) · [恢复点使用指南](../guide.md#恢复拉取前或应用-ai-结果前的状态)
+
+1. 在恢复本地修改时，验证未初始化、缺少配置映射及已检出的子模块和无关符号链接不会阻断普通冲突预演。检查混合冲突部分应用后保留其余索引阶段，手动解决后可以继续。
+2. 核对恢复点保留链接指向、Windows 文本检出和恢复前自动备份。检查外部目标在同一窗口确认，权限不足时写入前停止，目录联接仍受保护。真实链接重建需在有相应权限的系统上单独验证。
+3. 核对主分支检查和 v0.23.1 标签对应同一提交，演练安装、便携、升级和回滚，核验五项发布附件、摘要和公开更新通道签名。
+
 ## 0.23.0 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.0) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.0/SHA256SUMS.txt) · [恢复点使用指南](../guide.md#恢复拉取前或应用-ai-结果前的状态)

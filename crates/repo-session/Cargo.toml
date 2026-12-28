@@ -23,6 +23,9 @@ ring.workspace = true
 regex = "1"
 similar = "2.7"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+
 [dev-dependencies]
 zip.workspace = true
 ai-chatgpt.workspace = true

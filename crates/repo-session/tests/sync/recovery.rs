@@ -1036,3 +1036,73 @@ fn legacy_and_new_points_share_publication_guards() {
     );
     assert!(f.repo.restore_recovery(&allowed, "").is_err());
 }
+
+// Simulate a point from a machine allowed to create symlinks. This exercises
+// parsing, diff, confirmation and preflight even on a locked-down Windows host.
+#[test]
+fn external_link_preflight_before_any_replacement() {
+    let f = fixture();
+    let p = f.repo.path();
+    let outside = f._tmp.path().join("outside-test");
+    fs::write(&outside, "private target content").unwrap();
+    legacy_group(&f, "123", &["base"]);
+    let dir = p.join(".git/gitflux-recovery/123");
+    let mut point: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("0.json")).unwrap()).unwrap();
+    point["files"]["ext"] = serde_json::json!({"target":outside.as_os_str(),"directory":false});
+    point["files"]["missing-dir"] = serde_json::json!({"target":std::ffi::OsString::from("../not-there"),"directory":cfg!(windows)});
+    let data = serde_json::to_vec(&point).unwrap();
+    fs::write(dir.join("0.json"), &data).unwrap();
+    let mut group: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("record")).unwrap()[65..]).unwrap();
+    group["points"][0]["checksum"] = checksum(&data).into();
+    let record = serde_json::to_vec(&group).unwrap();
+    fs::write(
+        dir.join("record"),
+        [checksum(&record).as_bytes(), b"\n", &record].concat(),
+    )
+    .unwrap();
+    fs::write(p.join("base"), "local unsaved").unwrap();
+    let old_index = git(p, &["ls-files", "-s"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let repo = reopen(&f);
+    let plan = repo.plan_recovery("123", 0, "").unwrap();
+    assert!(plan.reason.is_none(), "{:?}", plan.reason);
+    let links = plan.links_to_restore().collect::<Vec<_>>();
+    assert_eq!(links.len(), 2);
+    assert!(links[0].1.contains("outside-test"));
+    assert!(links[1].1.contains("not-there"));
+    let diff = repo.recovery_diff(&plan, "ext").unwrap();
+    assert!(diff.contains("outside-test") && !diff.contains("private target content"));
+    #[cfg(windows)]
+    let denied = std::os::windows::fs::symlink_file(&outside, f._tmp.path().join("probe"))
+        .is_err_and(|e| e.raw_os_error() == Some(1314));
+    #[cfg(not(windows))]
+    let denied = false;
+    let result = repo.restore_recovery(&plan, "");
+    if denied {
+        let reason = format!("{:#}", result.unwrap_err());
+        assert!(
+            reason.contains("ext") && reason.contains(i18n::ui().recovery_link_failed),
+            "{reason}"
+        );
+        assert_eq!(fs::read(p.join("base")).unwrap(), b"local unsaved");
+        assert_eq!(git(p, &["ls-files", "-s"]), old_index);
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
+        assert!(!repo.recovery_interrupted());
+        assert_eq!(repo.recovery_groups().unwrap().len(), 1);
+    } else {
+        result.unwrap();
+        assert_eq!(fs::read(p.join("base")).unwrap(), b"base");
+        assert!(p.join("ext").is_symlink());
+        assert!(p.join("missing-dir").is_symlink());
+        assert!(
+            repo.plan_recovery("123", 0, "")
+                .unwrap()
+                .links_to_restore()
+                .next()
+                .is_none()
+        );
+    }
+    assert_eq!(fs::read(outside).unwrap(), b"private target content");
+}

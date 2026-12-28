@@ -3,6 +3,8 @@ use repo_session::{ConflictPreview, PreviewOptions};
 #[cfg(windows)]
 #[path = "artifacts.rs"]
 mod artifacts;
+#[path = "special.rs"]
+mod special;
 fn preview(f: &Fixture, model: &dyn ModelProvider, c: &Cancel) -> anyhow::Result<ConflictPreview> {
     f.repo.preview_conflicts(
         &f.repo.status(c)?,
