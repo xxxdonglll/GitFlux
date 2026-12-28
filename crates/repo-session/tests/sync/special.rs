@@ -338,6 +338,29 @@ fn protected_paths_survive_replayed_commits() {
     assert_eq!(fs::read(p.join("shared")).unwrap(), b"../outside");
 }
 
+fn finish_reopened_pull_and_restore_backup(p: &Path, draft: &str) {
+    let repo = Repository::open(p, Path::new("git")).unwrap();
+    let backup = repo
+        .recovery_groups()
+        .unwrap()
+        .into_iter()
+        .find(|g| g.backup)
+        .unwrap();
+    // The safety backup belongs to the state after the original pull
+    // finished. It cannot replace a newly reopened, unresolved pull.
+    assert!(repo.pull_pending());
+    let blocked = repo.plan_recovery(&backup.id, 0, draft).unwrap();
+    assert_eq!(blocked.reason.as_deref(), Some(i18n::ui().recovery_other));
+    fs::write(p.join("base"), "resolved manually\n").unwrap();
+    git(p, &["add", "base"]);
+    repo.resume_pull().unwrap();
+    assert!(!repo.pull_pending());
+    let undo = repo.plan_recovery(&backup.id, 0, draft).unwrap();
+    assert_eq!(undo.reason, None);
+    repo.restore_recovery(&undo, draft).unwrap();
+    assert_eq!(fs::read(p.join("base")).unwrap(), b"combined\n");
+}
+
 #[test]
 #[cfg_attr(
     windows,
@@ -403,15 +426,7 @@ fn real_link_round_trip_including_dangling_and_external_targets() {
         fs::read_link(p.join("dangling")).unwrap(),
         Path::new("../does-not-exist")
     );
-    let repo = Repository::open(p, Path::new("git")).unwrap();
-    let backup = repo
-        .recovery_groups()
-        .unwrap()
-        .into_iter()
-        .find(|g| g.backup)
-        .unwrap();
-    let undo = repo.plan_recovery(&backup.id, 0, "links").unwrap();
-    repo.restore_recovery(&undo, "links").unwrap();
+    finish_reopened_pull_and_restore_backup(p, "links");
     assert_eq!(fs::read(p.join("shared")).unwrap(), b"text replacement");
     assert!(!p.join("dangling").is_symlink());
     #[cfg(windows)]
@@ -456,6 +471,9 @@ fn missing_module_and_text_link_restore_without_touching_external_file() {
     assert!(!p.join("shared").is_symlink());
     assert!(git(p, &["ls-files", "-s", "shared"]).starts_with("120000 "));
     assert!(!p.join("Server/config").exists());
+    finish_reopened_pull_and_restore_backup(p, "saved");
+    assert_eq!(fs::read(p.join("shared")).unwrap(), b"new link text");
+    assert!(!p.join("shared").is_symlink());
     #[cfg(windows)]
     drop(guard);
     assert_eq!(fs::read(outside).unwrap(), b"secret sentinel");
