@@ -121,10 +121,11 @@ pub(super) fn collect(
             let mut writes = Vec::new();
             let mut asset_checked = false;
             let mut plan = plan;
-            for (((f, _), value), explanation) in group
+            for ((((f, _), value), explanation), outcomes) in group
                 .iter()
                 .zip(&mut plan.resolved)
                 .zip(&mut plan.explanations)
+                .zip(&mut plan.outcomes)
             {
                 let Some(text) = value.take() else { continue };
                 let w = WriteFile {
@@ -133,6 +134,7 @@ pub(super) fn collect(
                     old: f.disk.clone(),
                     new: text.into_bytes(),
                     explanation: std::mem::take(explanation),
+                    outcomes: std::mem::take(outcomes),
                     preview: None,
                     conflict: true,
                     worktree_only: false,

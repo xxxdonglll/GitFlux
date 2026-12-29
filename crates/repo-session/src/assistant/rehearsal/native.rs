@@ -222,15 +222,16 @@ fn edit(
     let old = old.unwrap_or_default();
     let new = new.unwrap_or_default();
     let mut preview = None;
-    let note = if conflict {
+    let (note, outcomes) = if conflict {
         let Some(decisions) = record.and_then(|f| f.decisions(&old)) else {
             return Ok(None);
         };
         decisions
     } else {
-        record
+        let note = record
             .and_then(report::File::note)
-            .unwrap_or_else(|| i18n::ui().agent_no_note.into())
+            .unwrap_or_else(|| i18n::ui().agent_no_note.into());
+        (note, vec![])
     };
     let reason = match edit {
         EditKind::Create => format!("{} · {note}", i18n::ui().agent_added),
@@ -259,6 +260,7 @@ fn edit(
         preview,
         worktree_only: false,
         explanation: reason,
+        outcomes,
     }))
 }
 impl Repository {
@@ -314,6 +316,16 @@ impl Repository {
         expected: &Status,
         pull: Option<&str>,
         opts: NativePreviewOptions<'_>,
+        run: impl FnOnce(&Path) -> Result<String>,
+    ) -> Result<ConflictPreview> {
+        self.preview_native_with_policy(expected, pull, opts, CommitPolicy::ContinuePull, run)
+    }
+    pub fn preview_native_with_policy(
+        &self,
+        expected: &Status,
+        pull: Option<&str>,
+        opts: NativePreviewOptions<'_>,
+        policy: CommitPolicy,
         run: impl FnOnce(&Path) -> Result<String>,
     ) -> Result<ConflictPreview> {
         let NativePreviewOptions {
@@ -531,6 +543,7 @@ impl Repository {
                     more = verify
                         .apply_round(
                             &round,
+                            policy,
                             &writes,
                             &library,
                             &notes,
@@ -617,6 +630,7 @@ impl Repository {
             }
         }
         let preview = ConflictPreview {
+            policy,
             root: self.path().to_owned(),
             initial,
             access,

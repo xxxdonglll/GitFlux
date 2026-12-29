@@ -45,7 +45,7 @@ impl Checkpoint {
         self.error = None;
     }
 
-    pub(super) fn label(&self, partial: bool) -> &'static str {
+    pub(super) fn label(&self, partial: bool, rebase: bool) -> &'static str {
         let t = i18n::ui();
         if self.warn {
             if partial {
@@ -57,6 +57,8 @@ impl Checkpoint {
             t.ai_recovery_retry
         } else if partial {
             t.ai_apply_partial
+        } else if rebase {
+            t.ai_rebase_confirm
         } else {
             t.ai_apply_preview
         }
@@ -188,8 +190,11 @@ mod tests {
             } else {
                 assert_eq!(state.confirm(Ok(false), false), None);
             }
-            assert_eq!(state.label(false), i18n::ui().ai_recovery_skip);
-            assert_eq!(state.label(true), i18n::ui().ai_recovery_skip_partial);
+            assert_eq!(state.label(false, true), i18n::ui().ai_recovery_skip);
+            assert_eq!(
+                state.label(true, false),
+                i18n::ui().ai_recovery_skip_partial
+            );
             assert_eq!(state.confirm(Ok(false), false), None);
             assert_eq!(state.confirm(Ok(false), true), Some(false));
             assert_eq!(state.confirm(Ok(true), true), Some(true));

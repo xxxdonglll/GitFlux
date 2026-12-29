@@ -23,6 +23,9 @@ pub struct Rpc {
     pub(super) dsh_account: bool,
     pub(super) tokens: Option<u64>,
     pub(super) interact: Option<Interaction>,
+    pub(super) authorized_copy: Option<PathBuf>,
+    // Only the live patch's identity and paths. Never cache its diff.
+    pending_edit: Option<(String, Vec<PathBuf>)>,
     pub(super) submitted: bool,
     kind: Kind,
     next: u64,
@@ -86,6 +89,8 @@ impl Rpc {
             dsh_account: false,
             tokens: None,
             interact: None,
+            authorized_copy: None,
+            pending_edit: None,
             submitted: false,
             kind,
             next: 0,
@@ -321,6 +326,7 @@ impl Rpc {
             stop,
         )?;
         let turn = id(&start["turn"]["id"])?;
+        self.pending_edit = None;
         self.cancel = Some(
             json!({"method":"turn/interrupt","id":self.next+1,"params":{"threadId":thread,"turnId":turn}}),
         );
@@ -350,7 +356,13 @@ impl Rpc {
                     self.tokens = p["tokenUsage"]["total"]["totalTokens"].as_u64();
                 }
                 Some("item/agentMessage/delta") if p["turnId"] == turn => feedback(),
+                Some("item/fileChange/patchUpdated") if p["turnId"] == turn => {
+                    self.track_edit(&p["itemId"], &p["changes"]);
+                }
                 Some("item/started") if p["turnId"] == turn && self.interact.is_some() => {
+                    if p["item"]["type"] == "fileChange" {
+                        self.track_edit(&p["item"]["id"], &p["item"]["changes"]);
+                    }
                     if let Some(
                         tool @ ("commandExecution"
                         | "fileChange"
@@ -360,11 +372,18 @@ impl Rpc {
                         | "dynamicToolCall"),
                     ) = p["item"]["type"].as_str()
                     {
-                        self.activity(&format!("▶ {tool}"))?;
+                        self.activity(if tool == "fileChange" {
+                            i18n::ui().ai_tool_edit
+                        } else {
+                            i18n::ui().ai_tool_exec
+                        })?;
                     }
                 }
                 Some("item/completed") if p["turnId"] == turn => {
                     let item = &p["item"];
+                    if item["type"] == "fileChange" {
+                        self.pending_edit = None;
+                    }
                     match item["type"].as_str() {
                         Some("agentMessage") if item["phase"] != "commentary" => {
                             let text = item["text"].as_str().context(i18n::ui().agent_protocol)?;
@@ -373,16 +392,8 @@ impl Rpc {
                         Some("agentMessage") => {
                             self.activity(item["text"].as_str().unwrap_or_default())?
                         }
-                        Some(
-                            tool
-                            @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch"),
-                        ) => {
+                        Some("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch") => {
                             ensure!(self.interact.is_some(), i18n::ui().agent_denied);
-                            self.activity(&format!(
-                                "{} · {}",
-                                tool,
-                                item["status"].as_str().unwrap_or_default()
-                            ))?;
                         }
                         _ => {}
                     }
@@ -487,6 +498,7 @@ impl Rpc {
         let deadline = Instant::now() + WAIT;
         let mut answer = String::new();
         let mut shown = 0;
+        let mut in_report = false;
         loop {
             let m = self.receive(stop, deadline)?;
             if m["id"] == n {
@@ -514,23 +526,31 @@ impl Rpc {
                             .context(i18n::ui().agent_protocol)?,
                     );
                     ensure!(answer.len() <= MAX, i18n::ui().agent_protocol);
-                    if answer.len() - shown >= 200 || answer.ends_with('\n') {
-                        self.activity(&answer[shown..])?;
-                        shown = answer.len();
+                    // The report marker and its JSON may span arbitrary chunks.
+                    // Publish only complete lines before that marker.
+                    if !in_report && let Some(end) = answer[shown..].rfind('\n') {
+                        let lines = &answer[shown..=shown + end];
+                        let visible = lines.split_once("GITFLUX_REPORT").map_or(lines, |v| v.0);
+                        self.activity(visible)?;
+                        in_report = visible.len() != lines.len();
+                        shown += lines.len();
                     }
                     feedback()
                 }
                 Some("tool_call" | "tool_call_update") => {
                     ensure!(self.interact.is_some(), i18n::ui().agent_denied);
-                    if shown < answer.len() {
+                    if !in_report
+                        && shown < answer.len()
+                        && !answer[shown..].contains("GITFLUX_REPORT")
+                    {
                         self.activity(&answer[shown..])?;
                         shown = answer.len();
                     }
-                    self.activity(&format!(
-                        "{} · {}",
-                        update["title"].as_str().unwrap_or("DSH"),
-                        update["status"].as_str().unwrap_or_default()
-                    ))?;
+                    self.activity(if update["kind"] == "edit" {
+                        i18n::ui().ai_tool_edit
+                    } else {
+                        i18n::ui().ai_tool_exec
+                    })?;
                 }
                 _ => {}
             }

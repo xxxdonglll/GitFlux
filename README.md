@@ -8,18 +8,18 @@
 
 **简体中文**　·　[English](README.en.md)
 
-按行暂存代码，用 **ChatGPT 或 DeepSeek** 生成提交说明。合并有冲突时，先看 AI 的解决方案，再决定是否应用。
+按行暂存代码，用 **ChatGPT 或 DeepSeek** 生成提交说明。合并遇到冲突时，可以让 AI 处理，最后由你提交。
 
 [![下载安装版 EXE](docs/showcase/download-setup.svg)][setup] [![下载便携版 ZIP](docs/showcase/download-portable.svg)][portable]
 
-Windows x64 · [v0.23.1][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.23.2][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
 | 在 GitFlux 里 | 你可以这样做 |
 | --- | --- |
 | **AI 自动生成提交说明** | 从暂存改动起草说明，查看哪些文件已分析，核对后再提交。 |
-| **AI 自动解决冲突** | 本机 Agent 在 Git 副本里预演，逐文件审阅差异，确认后可只应用已解决的部分。 |
+| **AI 自动解决冲突** | 在已信任的仓库中可开启一键处理。普通合并自动写回通过校验的结果，剩余冲突交给你。 |
 | **拉取冲突恢复** | 普通拉取只临时保护已跟踪的修改。在「设置 → 仓库与同步」可为所有仓库开启应用 AI 结果前的恢复点，默认关闭。[历史备份](docs/guide.md#恢复拉取前或应用-ai-结果前的状态)保留旧版「拉取前」记录，恢复前会另存当前工作。 |
 | **子模块管理** | 在[侧栏](docs/guide.md#子模块)查看状态，打开、初始化或更新子模块。 |
 | **快速浏览大仓库** | 扫描工作区时就能查看历史。百万提交仓库刷新已加载的 2 万条记录，中位耗时 **377 ms**。[历史实测](#大仓库性能) |
@@ -35,7 +35,7 @@ Windows x64 · [v0.23.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 - **分析详情**显示当前阶段、等待时间、文件覆盖和可用的 Token 用量。临时请求失败后自动重试一次，仍失败可在当前会话中继续。
 - **独立设置**允许为提交说明和冲突处理分别选择服务。可以使用中文界面生成英文说明。对常规 Excel 配置表，GitFlux 在本地比较后只发送摘要。
 
-## AI 自动解决冲突，应用前逐项检查
+## AI 解决冲突，最后由你提交
 
 在「设置 → AI → 冲突 Agent」中配置 **Codex（ChatGPT）** 或 **DSH（DeepSeek）**，可以复用受支持的本机登录。[查看配置和计费说明](docs/guide.md#在-windows-x64-上配置冲突-agent)。
 
@@ -43,7 +43,7 @@ Windows x64 · [v0.23.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 ![GitFlux 对照 main 和 feature/compact 的分页改动。](docs/showcase/conflict.png)
 
-**逐点核对，再确认写回。** 每个冲突点分别列出双方改了什么、最终怎么处理和原因。GitFlux 会将这些记录追加到对应轮次的提交说明。缺少必要说明的文件会保留冲突。点击「应用已解决项」可先应用其他结果，剩余冲突手动接手。多轮变基只应用从起点连续核对通过的轮次。
+**想减少确认步骤？** 在「设置 → 仓库与同步」信任项目，再到「设置 → AI」开启「在所有已信任的仓库中一键解决冲突」并保存。普通合并自动写回并暂存已解决项。检查一行解决摘要后，点「继续合并」提交。变基先预演各轮，最后统一确认一次。开关默认关闭，未信任的仓库保留逐次确认。
 
 无关的子模块和符号链接不会打断普通文件的预演。若它们本身发生冲突，GitFlux 会列出需手动处理的路径。恢复点保存符号链接本身，恢复前可核对链接指向。
 
@@ -147,7 +147,7 @@ Windows x64 · [v0.23.1][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 [发布说明][release] · [安装与卸载](packaging/windows/START.md) · [操作指南](docs/guide.md) · [源码构建](docs/README.md#从源码构建) · [开发手册](docs/README.md) · [反馈问题](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/GitFlux-0.23.1-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/GitFlux-0.23.1-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.1
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.2/GitFlux-0.23.2-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.2/GitFlux-0.23.2-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.2
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.2/SHA256SUMS.txt

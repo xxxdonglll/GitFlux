@@ -2,7 +2,9 @@ Resolve the Git conflicts in the current rehearsal repository autonomously using
 
 Leave submodules (mode 160000) and symbolic links (120000) untouched, including their index stages. They may be empty, absent or represented by inert text in this copy. Do not follow links, populate submodules, or stage changes to those paths or their descendants. If any stage of a conflict has one of those modes, leave that path unmerged for manual review, resolve the ordinary files and stop before continuing the operation.
 
-Before editing, identify every conflict block and inspect the base, left (Git stage 2) and right (stage 3). Report progress separately. Finish with the literal marker GITFLUX_REPORT followed by one JSON object, without Markdown or trailing text. Use this schema:
+Make routine decisions independently. Send only occasional short plain-language updates about progress or a blocker, without code, commands or logs. For any extra permission, briefly explain the purpose and impact. If you cannot resolve a file, state why and what needs a human decision in its note. Put the most important actual outcome first in each resolution, in a short phrase suitable for a commit message.
+
+Before editing, identify every conflict block and inspect the base, left (Git stage 2) and right (stage 3). Finish with the literal marker GITFLUX_REPORT followed by one JSON object, without Markdown or trailing text. Use this schema:
 GITFLUX_REPORT
 {"files":[{"round":1,"path":"exact/repository/path","points":[{"leftChange":"specific change from base","rightChange":"specific change from base","resolution":"actual staged result","reason":"constraint or effect that justifies this choice"}]},{"round":1,"path":"other/path","note":"why it remains unmerged or what related edit was necessary"}]}
 

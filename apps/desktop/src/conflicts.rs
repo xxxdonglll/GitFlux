@@ -297,6 +297,12 @@ impl Desktop {
                     continue;
                 }
                 let enabled = id != "continue" || unresolved == 0;
+                let label = if id == "continue" && op == "merge" && self.ai.pending.is_some() {
+                    let name = refs::operation_name(op);
+                    i18n::fmt!(continue_title, name)
+                } else {
+                    label.to_owned()
+                };
                 strip = strip.child(
                     button(id, label, id == "continue")
                         .when(!enabled, |b| b.opacity(0.4))

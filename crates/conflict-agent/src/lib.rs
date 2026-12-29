@@ -498,6 +498,16 @@ impl Agent {
     }
     #[cfg(windows)]
     pub fn solve_workspace(&self, dir: &Path, ui: Interaction, stop: &Stop<'_>) -> Result<String> {
+        self.solve_with_authorization(dir, ui, false, stop)
+    }
+    #[cfg(windows)]
+    pub fn solve_with_authorization(
+        &self,
+        dir: &Path,
+        ui: Interaction,
+        authorized: bool,
+        stop: &Stop<'_>,
+    ) -> Result<String> {
         check(stop)?;
         (self.recheck)()?;
         if let Some(report) = self.recovery.prepared(dir)? {
@@ -525,6 +535,7 @@ impl Agent {
                     None,
                 )?;
                 session.rpc.interact = Some(ui.clone());
+                session.rpc.authorized_copy = authorized.then(|| dir.to_owned());
                 (self.report)(Event::Status(i18n::ui().agent_processing));
                 let response = session.rpc.generate(dir, &goal, stop, &|| {}, &|m| {
                     self.recovery.model(&m)?;

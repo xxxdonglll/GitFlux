@@ -49,12 +49,17 @@ fn field(raw: &str) -> Option<String> {
 }
 
 impl Decision {
+    /// The commit needs only the result. The full decision is validated and
+    /// retained separately for the file review.
+    pub fn outcome(&self) -> Option<String> {
+        field(&self.resolution)
+    }
     /// One logical line so Git trailers, hand-written drafts and regeneration
     /// preserve each point as a unit.
     pub fn render(&self) -> Option<String> {
         let left = field(&self.left_change)?;
         let right = field(&self.right_change)?;
-        let resolution = field(&self.resolution)?;
+        let resolution = self.outcome()?;
         let reason = field(&self.reason)?;
         let clean = |s: &str| {
             s.trim_end_matches(['。', '.', '!', '！'])

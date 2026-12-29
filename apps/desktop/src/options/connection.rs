@@ -28,7 +28,7 @@ pub(super) struct Selectors {
     effort: Entity<Picker>,
     triggers: [FocusHandle; 3],
     current: String,
-    draft: native::AiPreferences,
+    pub(super) draft: native::AiPreferences,
     account: Entity<Picker>,
     accounts: Vec<ai_chatgpt::Account>,
     initialized: bool,

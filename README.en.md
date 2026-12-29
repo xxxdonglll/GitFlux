@@ -8,18 +8,18 @@
 
 [简体中文](README.md)　·　**English**
 
-Stage individual lines and let **ChatGPT or DeepSeek** draft your commit message. Preview AI conflict resolutions before applying them to your repository.
+Stage individual lines and let **ChatGPT or DeepSeek** draft your commit message. Let AI resolve merge conflicts and make the final commit yourself.
 
 [![Download the Windows installer](docs/showcase/en/download-setup.svg)][setup] [![Download the portable ZIP](docs/showcase/en/download-portable.svg)][portable]
 
-Windows x64 · [v0.23.1][release] · [SHA-256][sums] · [MIT](LICENSE)
+Windows x64 · [v0.23.2][release] · [SHA-256][sums] · [MIT](LICENSE)
 
 </div>
 
 | In GitFlux | What you can do |
 | --- | --- |
 | **AI commit messages** | Review a draft based on the proposed changes and see which files the model examined. |
-| **AI conflict resolution** | Review changes in a separate Git copy. Apply resolved items and finish the remaining conflicts manually. |
+| **AI conflict resolution** | Enable one-click resolution in trusted repositories. Apply verified merge fixes automatically and finish outstanding conflicts manually. |
 | **Pull conflict recovery** | Pulls temporarily protect tracked changes. In Settings → Repo & sync, turn on recovery points before applying AI results for all repositories (off by default). [History backups](docs/guide.md#恢复拉取前或应用-ai-结果前的状态) retains older pre-pull records. Restoring a point first saves your current work separately. |
 | **Submodules** | Check status, open, initialize and update submodules from the sidebar. |
 | **Large repositories** | Read history while the working tree is scanned. Refreshing 20,000 loaded entries in a million-commit repository took **377 ms** at the median in [earlier benchmarks](#performance-on-large-repositories). |
@@ -35,7 +35,7 @@ Two edits share `search.rs`. The pagination change is staged and the debounce ch
 - **Progress and coverage** show the current stage, elapsed time, files covered and token usage when available. GitFlux retries a transient failure once. You can resume in the same session if it fails again.
 - **Choose a provider for each task.** Set the AI output language independently of the interface. For supported Excel workbooks, GitFlux compares sheets locally and sends summaries only.
 
-## Review AI conflict resolutions before applying them
+## Let AI resolve conflicts, then commit when ready
 
 Configure **Codex (ChatGPT)** or **DSH (DeepSeek)** in Settings → AI. Supported versions can reuse your existing local sign-in. [Setup and billing details (Chinese)](docs/guide.md#在-windows-x64-上配置冲突-agent).
 
@@ -45,7 +45,7 @@ One branch sets the page size to 32. The other sets it to 16. The model can chec
 
 Unrelated submodules and symbolic links no longer block previews for ordinary files. If a submodule or link itself conflicts, resolve it manually after applying the other results. Recovery points preserve the link itself. You can review the destination before restoring it.
 
-**Review each conflict before applying changes.** The preview shows what each side changed, the result and the reason for it. GitFlux adds these notes to the corresponding commit, even across multiple rebase steps. If required details are missing, the file stays unresolved. You can apply the other resolved files and finish the rest manually.
+**Reduce approval prompts.** Trust the project in repository settings, then enable **One-click resolution in all trusted repositories** in Settings → AI and save. For merges, GitFlux stages verified resolutions, leaves unresolved paths for you and adds a short summary to the message. Choose **Continue Merge** to review and commit. A rebase still asks once before replaying the verified rounds. The setting defaults to off and never applies to untrusted repositories.
 
 Local Codex or DSH agents can use project tools to inspect Excel and other binary files. These tools run with the agent's own permissions and can send complete worksheets to the model. The built-in fallback handles text only.
 
@@ -147,7 +147,7 @@ Repository operations require [Git for Windows](https://git-scm.com/download/win
 
 [Release notes][release] · [Installation notes](packaging/windows/START.md#language-and-installation) · [User guide (Chinese)](docs/guide.md) · [Build from source](docs/README.md#build-from-source) · [Report an issue](https://github.com/xxxdonglll/GitFlux/issues)
 
-[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/GitFlux-0.23.1-win-x64-Setup.exe
-[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/GitFlux-0.23.1-win-x64-Portable.zip
-[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.1
-[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/SHA256SUMS.txt
+[setup]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.2/GitFlux-0.23.2-win-x64-Setup.exe
+[portable]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.2/GitFlux-0.23.2-win-x64-Portable.zip
+[release]: https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.2
+[sums]: https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.2/SHA256SUMS.txt

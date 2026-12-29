@@ -186,8 +186,40 @@ impl Desktop {
                         }),
                     ));
                 }
+                let enabled = o.selectors.as_ref().is_some_and(|p| p.draft.auto_resolve);
                 body = body
                     .child(self.language_picker(true))
+                    .child(divider())
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t.ai_auto_title),
+                            )
+                            .child(
+                                button(
+                                    "ai-auto-resolve",
+                                    if enabled {
+                                        t.ai_recovery_on
+                                    } else {
+                                        t.ai_recovery_off
+                                    },
+                                    enabled,
+                                )
+                                .on_click(cx.listener(
+                                    |s, _, _, cx| {
+                                        if let Some(p) = &mut s.options.selectors {
+                                            p.draft.auto_resolve = !p.draft.auto_resolve;
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    )
+                    .child(hint(t.ai_auto_hint))
                     .child(divider())
                     .child(
                         div()

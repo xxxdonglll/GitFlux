@@ -89,6 +89,7 @@ pub struct ResolutionPlan {
     pub resolved: Vec<Option<String>>,
     /// One sanitized explanation per completely resolved file, in input order.
     pub explanations: Vec<String>,
+    pub outcomes: Vec<Vec<String>>,
     pub edits: Vec<Edit>,
     pub notes: Vec<String>,
     pub verify: bool,
@@ -299,6 +300,7 @@ impl Solver<'_> {
         let mut plan = ResolutionPlan {
             resolved: vec![None; files.len()],
             explanations: vec![String::new(); files.len()],
+            outcomes: vec![vec![]; files.len()],
             edits: vec![],
             notes: vec![],
             verify: false,
@@ -501,6 +503,11 @@ impl Solver<'_> {
                     ));
                 };
                 activity(FileProgress::Solved(file.path.into(), explanation.clone()));
+                plan.outcomes[*i] = ans
+                    .iter()
+                    .filter(|a| a.text.is_string())
+                    .filter_map(|a| a.decision.outcome())
+                    .collect();
                 plan.explanations[*i] = explanation;
             }
             ensure!(by_file.is_empty(), i18n::ui().invalid_ai_response);

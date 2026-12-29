@@ -61,7 +61,7 @@ impl File {
             .then(|| text.chars().take(800).collect())
     }
 
-    pub(super) fn decisions(&self, old: &[u8]) -> Option<String> {
+    pub(super) fn decisions(&self, old: &[u8]) -> Option<(String, Vec<String>)> {
         let blocks = std::str::from_utf8(old)
             .ok()
             .filter(|s| !s.contains('\0'))
@@ -75,14 +75,17 @@ impl File {
             return None;
         }
         let mut lines = vec![];
+        let mut outcomes = vec![];
         let mut seen = BTreeSet::new();
         for (i, point) in self.points.iter().enumerate() {
-            let text = ai::Decision::deserialize(point).ok()?.render()?;
+            let decision = ai::Decision::deserialize(point).ok()?;
+            let text = decision.render()?;
+            outcomes.push(decision.outcome()?);
             if !seen.insert(text.clone()) {
                 return None;
             }
             lines.push(format!("#{} {text}", i + 1));
         }
-        Some(lines.join("\n"))
+        Some((lines.join("\n"), outcomes))
     }
 }

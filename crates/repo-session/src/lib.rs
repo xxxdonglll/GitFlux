@@ -15,8 +15,8 @@ pub use git_cli::{
 pub use tools::ToolInputs;
 mod assistant;
 pub use assistant::{
-    ConflictActivity, ConflictPreview, ConflictReport, NativePreviewOptions, PendingMessage,
-    PreviewOptions, Verification, append_resolutions, preserve_resolutions,
+    CommitPolicy, ConflictActivity, ConflictPreview, ConflictReport, NativePreviewOptions,
+    PendingMessage, PreviewOptions, Verification, append_resolutions, preserve_resolutions,
 };
 mod links;
 mod preview;

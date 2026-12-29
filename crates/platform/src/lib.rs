@@ -53,6 +53,9 @@ impl AiService {
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiPreferences {
+    /// One switch, scoped to repositories the user has explicitly trusted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_resolve: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub codex_direct: bool,
     /// Explicit selection only. Losing the desktop login must never change billing.
@@ -325,6 +328,21 @@ impl Preferences {
     pub fn saved_ai_recovery() -> Result<bool> {
         Ok(Self::read_at(&Self::path()?)?.ai_recovery)
     }
+    /// An unsaved draft, changed checker, or unreadable preference file cannot grant access.
+    pub fn conflict_authorized(&self, root: &Path) -> bool {
+        self.ai.auto_resolve
+            && self.trusted(root)
+            && Self::path()
+                .and_then(|p| Self::read_at(&p))
+                .is_ok_and(|saved| self.same_authorization(&saved, root))
+    }
+    fn same_authorization(&self, saved: &Self, root: &Path) -> bool {
+        saved.ai.auto_resolve
+            && saved.trusted(root)
+            && self.projects.get(root) == saved.projects.get(root)
+            && self.ai == saved.ai
+            && self.ai_access == saved.ai_access
+    }
     pub fn save_ai_recovery(enabled: bool) -> Result<()> {
         Self::save_ai_recovery_at(&Self::path()?, enabled)
     }
@@ -361,7 +379,17 @@ impl Preferences {
         self.save_session_at(&Self::path()?)
     }
     fn save_session_at(&mut self, path: &Path) -> Result<()> {
-        self.ai_recovery = Self::read_at(path)?.ai_recovery;
+        let saved = Self::read_at(path)?;
+        self.ai_recovery = saved.ai_recovery;
+        // Service selection can change in the main window. Keep the saved
+        // agent, credentials source, scope and consent together.
+        self.ai = AiPreferences {
+            conflict_service: self.ai.conflict_service,
+            description_service: self.ai.description_service,
+            ..saved.ai
+        };
+        self.ai_access = saved.ai_access;
+        self.projects = saved.projects;
         Self::write_at(path, self)
     }
     fn write_at(p: &Path, value: &impl Serialize) -> Result<()> {
@@ -505,6 +533,34 @@ pub fn edit_file(root: &Path, relative: &str) -> Result<()> {
         .arg(path)
         .spawn()
         .context(i18n::ui().cannot_open_external_editor)?;
+    Ok(())
+}
+
+#[test]
+fn one_click_requires_saved_consent_and_current_repository_trust() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.json");
+    fs::write(
+        &path,
+        br#"{"projects":{"A":{"trusted":true},"B":{},"C":{"trusted":true}}}"#,
+    )?;
+    let a = Path::new("A");
+    let mut prefs = Preferences::read_at(&path)?;
+    assert!(!prefs.same_authorization(&prefs, a));
+    prefs.ai.auto_resolve = true;
+    assert!(!prefs.same_authorization(&Preferences::read_at(&path)?, a));
+    Preferences::write_at(&path, &prefs)?;
+    let mut saved = Preferences::read_at(&path)?;
+    assert!(prefs.same_authorization(&saved, a));
+    assert!(prefs.same_authorization(&saved, Path::new("C")));
+    assert!(!prefs.same_authorization(&saved, Path::new("B")));
+    saved.projects.get_mut(a).unwrap().ai_check = "changed.exe".into();
+    assert!(!prefs.same_authorization(&saved, a));
+    saved.projects.get_mut(a).unwrap().trusted = false;
+    saved.ai.auto_resolve = false;
+    Preferences::write_at(&path, &saved)?;
+    prefs.save_session_at(&path)?;
+    assert!(!prefs.ai.auto_resolve && !prefs.trusted(a));
     Ok(())
 }
 

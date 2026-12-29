@@ -10,7 +10,9 @@ mod limits;
 mod planning;
 mod rehearsal;
 use ai_core::RepoAccess;
-pub use rehearsal::{ConflictActivity, ConflictPreview, NativePreviewOptions, PreviewOptions};
+pub use rehearsal::{
+    CommitPolicy, ConflictActivity, ConflictPreview, NativePreviewOptions, PreviewOptions,
+};
 use rehearsal::{PlannedRound, Trial};
 mod lookup;
 mod message;
@@ -33,6 +35,7 @@ pub struct WriteFile {
     conflict: bool,
     worktree_only: bool,
     explanation: String,
+    outcomes: Vec<String>,
 }
 
 struct Input {
@@ -113,6 +116,33 @@ fn entries(writes: &[WriteFile]) -> Vec<String> {
                 .map(move |s| format!("- {}{space}{s}", w.name))
         })
         .collect()
+}
+
+// Keep one short line per affected commit. Never infer a result from the
+// rejected proposals, detailed reasoning, filenames or an Agent's final prose.
+fn brief(writes: &[WriteFile]) -> String {
+    let sep = i18n::output_language().catalog().ai_output_list;
+    let mut chosen = vec![];
+    for outcome in writes
+        .iter()
+        .filter(|w| w.conflict)
+        .flat_map(|w| &w.outcomes)
+    {
+        let text = outcome.trim_end_matches(['。', '.']);
+        if text.is_empty() || chosen.contains(&text) {
+            continue;
+        }
+        if let Some(first) = chosen.first()
+            && first.chars().count() + text.chars().count() > 90
+        {
+            continue;
+        }
+        chosen.push(text);
+        if chosen.len() == 2 {
+            break;
+        }
+    }
+    chosen.join(sep)
 }
 impl Repository {
     pub fn generate_message(
@@ -416,6 +446,7 @@ impl Repository {
     fn apply_round(
         &self,
         round: &Round,
+        policy: CommitPolicy,
         writes: &[WriteFile],
         library: &lookup::Library<'_>,
         notes: &[String],
@@ -469,7 +500,11 @@ impl Repository {
         rehearsal::protected::check_writes(self, writes, c)?;
         before_write()?;
         let current = transaction::apply(self, round, writes, library, c)?;
-        let entries = entries(writes);
+        let entries = if policy == CommitPolicy::ManualMerge {
+            vec![format!("- {}", brief(writes))]
+        } else {
+            entries(writes)
+        };
         if let Some(message) = &round.message {
             if let Err(e) = message.append(self, &current, &entries) {
                 draft.extend(entries);
@@ -477,6 +512,11 @@ impl Repository {
             }
         } else {
             draft.extend(entries);
+        }
+        if policy == CommitPolicy::ManualMerge && current.operation.as_deref() == Some("merge") {
+            // transaction::apply already persisted the updated staged keys. The
+            // user's Continue action owns the commit and any subsequent unstash.
+            return Ok((false, i18n::ui().ai_ready_merge.into()));
         }
         let Some(mut state) = round.pull.clone() else {
             let next = if current.conflicts > 0 {
@@ -523,6 +563,9 @@ impl Repository {
                 Err(e) => return Err(e),
             }
         };
+        if policy == CommitPolicy::ManualMerge {
+            return Ok((false, msg));
+        }
         Ok((false, format!("{summary} · {msg}")))
     }
     pub fn solve_pull(
@@ -655,6 +698,10 @@ impl Repository {
             } else {
                 let result = self.apply_round(
                     &round,
+                    session
+                        .trial
+                        .as_ref()
+                        .map_or(CommitPolicy::ContinuePull, |t| t.policy),
                     &writes,
                     &library,
                     &notes,

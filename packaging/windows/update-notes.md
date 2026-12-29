@@ -1,3 +1,3 @@
-修复无关子模块或符号链接导致 AI 预演中断的问题。可先应用已解决的普通文件，再手动处理子模块或链接冲突。恢复点保留链接指向，恢复前可核对目标。
+已信任的仓库可在「设置 → AI」开启一键解决冲突。普通合并自动暂存已解决项，由你提交。变基只确认一次，提交说明更简短。
 
-Unrelated submodules and symlinks no longer interrupt AI previews. Apply resolved files first, then handle submodule or symlink conflicts manually. Review saved symlink destinations before restoring.
+Enable one-click resolution for trusted repositories in Settings → AI. Verified merge fixes are staged for you to commit. Rebase asks once, and commit notes are shorter.

@@ -1,4 +1,4 @@
-# GitFlux 0.23.1 · Windows x64
+# GitFlux 0.23.2 · Windows x64
 
 ## Language and installation
 
@@ -12,9 +12,11 @@ For HTTP or HTTPS remotes, click the key icon to the left of the cloud on the re
 
 AI is optional. Choose repository access in Settings → AI. Review Settings → Exclusion rules before generating a message. The list starts empty. Commit diffs and related context can include credentials. Full analysis uses more time and tokens. Check progress and review the draft before committing.
 
-For conflicts, choose an installed copy of Codex (ChatGPT) or DSH (DeepSeek) under Settings → AI. Install the agent separately if needed. GitFlux no longer bundles Python. DSH uses your local sign-in by default and only uses DEEPSEEK_API_KEY if you select it. Switching to the built-in provider requires confirmation and may use a different account. Review the preview and the notes added to your commit message.
+For conflicts, choose a locally installed Codex (ChatGPT) or DSH (DeepSeek) under Settings → AI. DSH uses your local sign-in by default and only uses DEEPSEEK_API_KEY if you select it. Switching to the built-in provider requires confirmation and may use a different account.
 
-AI conflict resolution uses separate checks and may send complete files, both sides, the base and related code, including uncommitted work. Local Codex and DSH agents may use their own permissions to run project tools or scripts and send results, including complete tables, to the model. The built-in fallback handles text only. Review the preview before applying verified results and resolve remaining files manually. Discarding the preview keeps your original conflicts intact. Only use these features where your project allows it.
+Conflict resolution can send complete files, both sides, the base and related code to the model, including uncommitted work. Local agents may use their own permissions to run tools or scripts and send results, including complete tables. The built-in fallback handles text only. Use these features only where your project allows it.
+
+Enable **One-click resolution in all trusted repositories** in Settings → AI to allow routine work and configured checks in the rehearsal. This defaults to off. In a trusted repository, verified merge fixes are staged automatically. Resolve outstanding paths manually and choose **Continue Merge** to edit the brief message and commit. Rebase asks once for the batch. When restoring local changes, GitFlux adds a short note to your draft. Requests beyond the authorized scope pause for your decision.
 
 Pulls temporarily protect tracked changes and skip full backups. Press Esc while the cancel button is visible. Settings → Repo & sync lets you enable recovery points before applying AI results to GitFlux pull conflicts. This setting is off by default and applies to all repositories for the current user. If a backup fails, the preview stays open for retry. In History backups → Pull conflict recovery, you can compare saved states, including older pre-pull records. GitFlux checks push status and saves current work separately before restoring. Published or unverifiable changes are view-only.
 
@@ -57,13 +59,13 @@ Open Submodules in the sidebar to inspect, initialize or update them.
 - 在「冲突 Agent」中检测已安装的 Codex（ChatGPT）或 DSH（DeepSeek）。如未安装，请自行安装后重新检测。本版不再内置 Python。DSH 默认复用本机登录，只有选择「环境变量 API Key」时才使用 DEEPSEEK_API_KEY。切换至内置方案前需要确认，可能使用其他账号和额度。
 - 暂存文件后点击「AI 生成说明」，展开「分析详情」查看进度和文件覆盖。智能平衡优先生成简短说明。完整分析会增加耗时和 Token 消耗。请求失败自动重试一次，仍失败可在当前会话中继续分析。核对说明后自行提交。
 - 在「设置 → AI」选择全局仓库读取权限。在「设置 → 排除规则」配置提交说明的分析模式、路径和敏感内容规则。默认没有排除项，生成说明时不会自动过滤凭据。发送前可在本地预览范围。冲突处理有独立检查。
-- 本机 Agent 在 Git 副本中预演冲突。预演中可回答问题和授权请求。核对差异和处理说明后，可选择「确认应用全部」或「应用已解决项」。确认前可停止或放弃，原仓库保留原有冲突和手动修改。若确认后 Git 操作中断，请先检查历史及文件状态。
-- 每个冲突点分别列出双方改动、最终处理和理由。应用后，GitFlux 将说明追加到对应轮次的提交说明。缺少必要说明的文件会保留冲突，可以先应用其他已解决项。
-- 拉取发生冲突时，点击「AI 自动解决」可连续处理分支整合与恢复本地修改两个阶段的冲突。无法还原部分暂存时，该文件会回到未暂存列表。推送前请复核结果并测试。
-- 本机 Codex 或 DSH 可按自身权限运行脚本或项目工具处理非文本冲突。内置备用方案仅处理文本。脚本输出（可能含完整表格）会按需发送给模型。确认应用后，剩余冲突请在原仓库手动处理。
+- 在「设置 → 仓库与同步」信任当前仓库，再到「设置 → AI」开启「在所有已信任的仓库中一键解决冲突」并保存。开关默认关闭。开启后点击「AI 自动解决」，常规操作无需逐项同意。额外权限或范围不明的操作会暂停询问，点「查看详情」可核对原始请求。
+- 普通合并自动写回并暂存通过校验的部分，剩余冲突由你处理。点「继续合并」核对简短说明并提交。变基在副本内逐轮预演，最后一次确认，按轮次记录解决摘要。未信任的仓库和关闭一键模式时仍需手动确认应用。
+- 拉取合并提交后才恢复原有本地修改。若恢复时再次发生冲突，可再点「AI 自动解决」。解决摘要会追加到当前草稿。无法还原部分暂存时，该文件会回到未暂存列表。推送前请复核结果并测试。
+- 本机 Codex 或 DSH 可按自身权限运行脚本或项目工具处理非文本冲突。内置备用方案仅处理文本。脚本输出可能包含完整表格，会按需发送给模型。停止预演无法撤销工具已在副本外执行的操作。
 - 生成说明时发送筛选后的拟提交差异和按权限查阅的背景。解决冲突时会向所选服务商发送冲突文件全文、共同基线、双方版本和按需检索的关联代码，可能包含未提交修改。大文件会分段读取，可能增加费用或套餐用量。只在允许发送代码的项目中使用。ChatGPT 额度不足时仅提示并停止请求。
 - AI 可修复直接相关的调用方。整合提交时，关联修复随本次整合提交。恢复本地修改时，新增的关联修复留在未暂存列表。
-- 在「设置 → 仓库与同步」信任仓库后，可单独指定仓库外的验证程序和 UnityYAMLMerge.exe。本机 Agent 在预演时另行询问是否运行，内置方案沿用保存的授权，留空关闭。缺少必要验证时保留冲突。
+- 在「设置 → 仓库与同步」信任仓库后，可指定仓库外的验证程序和 UnityYAMLMerge.exe，留空关闭。一键模式会运行已配置的检查。未开启时，本机 Agent 会询问是否运行验证程序。缺少必要验证时保留冲突。
 
 ## 查看冲突
 

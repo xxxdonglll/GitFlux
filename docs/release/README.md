@@ -1,5 +1,13 @@
 # Windows 发布检查
 
+## 0.23.2 正式版
+
+[正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.2) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.2/SHA256SUMS.txt) · [AI 使用指南](../guide.md#使用-ai-助手)
+
+1. 在独立配置下检查一键模式默认关闭，仅对已信任仓库生效。验证常规请求单次授权，权限扩大、范围不明或授权变化时暂停，详情默认折叠。
+2. 用临时仓库验证完整和部分合并只写回已核对的结果，用户提交前 HEAD 不变。核对多轮变基一次确认、恢复本地修改时保留暂存状态和原草稿、恢复点失败后仍可重试。
+3. 核对主分支通过检查的提交与 v0.23.2 标签一致。演练安装、便携版升级和回滚，验证五项发布附件、摘要和公开更新通道签名。
+
 ## 0.23.1 正式版
 
 [正式发布页](https://github.com/xxxdonglll/GitFlux/releases/tag/v0.23.1) · [SHA256SUMS.txt](https://github.com/xxxdonglll/GitFlux/releases/download/v0.23.1/SHA256SUMS.txt) · [恢复点使用指南](../guide.md#恢复拉取前或应用-ai-结果前的状态)

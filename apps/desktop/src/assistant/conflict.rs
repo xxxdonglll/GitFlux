@@ -2,11 +2,38 @@
 use super::*;
 use ai::FileProgress;
 use conflict_agent::{Agent, Answer, Interaction, Kind, Notice, Program, Question};
-use repo_session::{ConflictActivity, ConflictPreview, PreviewOptions};
+use repo_session::{CommitPolicy, ConflictActivity, ConflictPreview, PreviewOptions};
 use std::{collections::HashSet, sync::Mutex, time::Instant};
 
 mod checkpoint;
 use checkpoint::Checkpoint;
+
+fn concise_feedback(message: &str) -> Option<String> {
+    let line = message.trim().lines().next()?.trim();
+    if line.contains("GITFLUX_REPORT")
+        || line.contains(['{', '}', '`'])
+        || [
+            "git ",
+            "PS ",
+            "$ ",
+            ">",
+            "[",
+            "▶",
+            "diff ",
+            "powershell ",
+            "cmd ",
+        ]
+        .iter()
+        .any(|s| line.starts_with(s))
+    {
+        return None;
+    }
+    let mut text = line.chars().take(120).collect::<String>();
+    if text.len() < line.len() {
+        text.push('…');
+    }
+    Some(text)
+}
 
 struct Activity {
     model: Option<String>,
@@ -57,12 +84,21 @@ impl Activity {
                 self.file = path.clone();
                 self.skipped.remove(&path);
                 self.resolved.insert(path.clone());
-                self.feedback = note;
+                self.feedback = concise_feedback(&note)
+                    .filter(|s| !s.starts_with('#'))
+                    .unwrap_or_default();
                 i18n::fmt!(ai_solved_file, path)
             }
             File(FileProgress::Feedback(note)) => {
-                self.feedback = note.clone();
-                note
+                let Some(text) = concise_feedback(&note) else {
+                    return;
+                };
+                if text == i18n::ui().ai_tool_exec || text == i18n::ui().ai_tool_edit {
+                    text
+                } else {
+                    self.feedback = text.clone();
+                    text
+                }
             }
             Skipped(path, why) => {
                 self.resolved.remove(&path);
@@ -82,13 +118,21 @@ impl Activity {
             self.log
                 .push((self.started.elapsed().as_secs(), msg.clone()));
         }
-        self.status = msg;
+        self.status = if msg == self.feedback {
+            i18n::ui().agent_processing.to_owned()
+        } else {
+            msg
+        };
     }
 }
 
 pub(super) struct Live {
     activity: Arc<Mutex<Activity>>,
     expanded: bool,
+    details: bool,
+    technical: Option<usize>,
+    automatic: bool,
+    review_notice: bool,
     preview: Option<ConflictPreview>,
     failure: Option<String>,
     applying: bool,
@@ -219,6 +263,8 @@ impl Desktop {
         let epoch = self.epoch.repo;
         let access = self.prefs.ai_access;
         let selection = self.prefs.ai.clone();
+        let automatic = !resume && self.prefs.conflict_authorized(repo.path());
+        let auto_apply = automatic && matches!(target.operation.as_deref(), None | Some("merge"));
         let language = self.prefs.ai_language;
         let mut checks = self
             .prefs
@@ -247,6 +293,10 @@ impl Desktop {
             confirm_fallback: false,
             activity: activity.clone(),
             expanded: false,
+            details: false,
+            technical: None,
+            automatic: auto_apply,
+            review_notice: false,
             preview: None,
             failure: None,
             applying: false,
@@ -292,7 +342,7 @@ impl Desktop {
                         recovery.clear()?;
                         anyhow::ensure!(!c.cancelled(), i18n::ui().ai_task_stopped);
                         let fallback = provider(service, &selection, &c)?;
-                        return repo.preview_conflicts(
+                        return repo.preview_conflicts_with_policy(
                             &target,
                             id.as_deref(),
                             PreviewOptions {
@@ -302,6 +352,7 @@ impl Desktop {
                                 cancel: &c,
                                 observer: &observer,
                             },
+                            CommitPolicy::ManualMerge,
                         );
                     }
                     let program =
@@ -324,38 +375,48 @@ impl Desktop {
                     })?;
                     let ui = interaction(permission, activity.clone(), c.clone());
                     let (workspace, restoring) = recovery.workspace()?;
-                    let mut detail = format!(
-                        "{}\n\n{} · {}\n{} · {}",
-                        t.agent_risk,
-                        t.agent_exec_path,
-                        program.executable().display(),
-                        t.agent_source,
-                        program.login_label()
-                    );
-                    if let Some(entry) = program.cli_entry() {
-                        detail.push_str(&format!("\n{} · {}", t.agent_cli_path, entry.display()));
-                    }
-                    anyhow::ensure!(
-                        ui(Notice::Ask(Question {
-                            title: t.agent_ask_launch.into(),
-                            detail,
-                            choices: vec![t.agent_launch.into(), t.cancel.into()],
-                            secret: false,
-                            text: false
-                        }))? == Answer::Choice(0),
-                        t.ai_task_stopped
-                    );
-                    if let Some(path) = &checks.checker
-                        && ui(Notice::Ask(Question {
-                            title: t.agent_check.into(),
-                            detail: format!("{}\n{}", t.agent_check_note, path.display()),
-                            choices: vec![t.agent_check.into(), t.agent_reject.into()],
-                            secret: false,
-                            text: false,
-                        }))? != Answer::Choice(0)
-                    {
-                        checks.checker = None;
-                        observer(ConflictActivity::Status(t.agent_check_declined.into()));
+                    if !automatic {
+                        let mut detail = format!(
+                            "{}\n\n{} · {}\n{} · {}",
+                            t.agent_risk,
+                            t.agent_exec_path,
+                            program.executable().display(),
+                            t.agent_source,
+                            program.login_label()
+                        );
+                        if let Some(entry) = program.cli_entry() {
+                            detail.push_str(&format!(
+                                "\n{} · {}",
+                                t.agent_cli_path,
+                                entry.display()
+                            ));
+                        }
+                        anyhow::ensure!(
+                            ui(Notice::Ask(Question {
+                                title: t.agent_ask_launch.into(),
+                                detail,
+                                technical: false,
+                                purpose: None,
+                                choices: vec![t.agent_launch.into(), t.cancel.into()],
+                                secret: false,
+                                text: false
+                            }))? == Answer::Choice(0),
+                            t.ai_task_stopped
+                        );
+                        if let Some(path) = &checks.checker
+                            && ui(Notice::Ask(Question {
+                                title: t.agent_check.into(),
+                                technical: false,
+                                purpose: None,
+                                detail: format!("{}\n{}", t.agent_check_note, path.display()),
+                                choices: vec![t.agent_check.into(), t.agent_reject.into()],
+                                secret: false,
+                                text: false,
+                            }))? != Answer::Choice(0)
+                        {
+                            checks.checker = None;
+                            observer(ConflictActivity::Status(t.agent_check_declined.into()));
+                        }
                     }
                     let source = repo.clone();
                     let token = c.clone();
@@ -377,7 +438,7 @@ impl Desktop {
                             }
                         },
                     );
-                    repo.preview_native(
+                    repo.preview_native_with_policy(
                         &target,
                         id.as_deref(),
                         repo_session::NativePreviewOptions {
@@ -388,7 +449,8 @@ impl Desktop {
                             checks: &checks,
                             resume: restoring,
                         },
-                        |dir| agent.solve_workspace(dir, ui, &|| c.cancelled()),
+                        CommitPolicy::ManualMerge,
+                        |dir| agent.solve_with_authorization(dir, ui, automatic, &|| c.cancelled()),
                     )
                 })
             },
@@ -413,16 +475,35 @@ impl Desktop {
                     s.clean_preview(abandoned, false, cx);
                     return;
                 }
-                token.cancel();
-                s.ai.job = None;
                 let Some(live) = s.ai.conflict.as_mut() else {
                     return;
                 };
+                if !Arc::ptr_eq(&live.activity, &owner) || live.stopping {
+                    return;
+                }
+                token.cancel();
+                s.ai.job = None;
                 if let Ok(mut a) = live.activity.lock() {
                     a.elapsed = Some(a.started.elapsed())
                 }
                 match result {
-                    Ok(plan) => live.preview = Some(plan),
+                    Ok(plan) => {
+                        // A single edge on completion owns the automatic attempt.
+                        // Rendering, settings changes and backup failures never retry it.
+                        let attempt = live.automatic && plan.can_auto_apply();
+                        live.automatic = false;
+                        live.preview = Some(plan);
+                        if attempt {
+                            if s.repo
+                                .as_ref()
+                                .is_some_and(|r| s.prefs.conflict_authorized(r.path()))
+                            {
+                                s.approve_conflict(false, cx);
+                            } else {
+                                live.review_notice = true;
+                            }
+                        }
+                    }
                     Err(e) => {
                         live.failure = Some(format!("{e:#}"));
                         s.refresh_bindings(cx)
@@ -770,10 +851,43 @@ impl Desktop {
                         })),
                 );
             }
-            body = body
-                .child(div().text_color(rgb(p.warning)).child(request.title))
-                .child(div().min_w_0().text_size(px(13.)).child(request.detail))
-                .child(buttons);
+            body = body.child(div().text_color(rgb(p.warning)).child(request.title));
+            if let Some(reason) = request.purpose.as_deref()
+                && !ai::sensitive(reason)
+                && let Some(short) = concise_feedback(reason)
+            {
+                body = body.child(
+                    div()
+                        .text_color(rgb(p.muted))
+                        .child(format!("{} · {short}", t.ai_feedback)),
+                );
+            }
+            let show = live.technical == Some(id);
+            if request.technical {
+                body = body.child(
+                    row().child(
+                        button(
+                            "permission-details",
+                            if show {
+                                t.ai_detail_close
+                            } else {
+                                t.ai_detail_open
+                            },
+                            false,
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(live) = &mut s.ai.conflict {
+                                live.technical = (!show).then_some(id);
+                            }
+                            cx.notify();
+                        })),
+                    ),
+                );
+            }
+            if show || !request.technical {
+                body = body.child(div().min_w_0().text_size(px(13.)).child(request.detail));
+            }
+            body = body.child(buttons);
             if request.text
                 && let Some((_, input)) = live.reply.as_ref()
             {
@@ -800,6 +914,12 @@ impl Desktop {
             }
         }
         if let Some(plan) = &live.preview {
+            if live.review_notice {
+                body = body.child(div().text_color(rgb(p.warning)).child(t.ai_auto_review));
+            }
+            if plan.is_rebase() && review {
+                body = body.child(div().text_color(rgb(p.link)).child(t.ai_rebase_note));
+            }
             body = body.child(self.checkpoint_controls(
                 &live.checkpoint,
                 plan.uses_recovery_setting(),
@@ -920,36 +1040,31 @@ impl Desktop {
         }
         if !live.applying && !a.log.is_empty() {
             body = body.child(
-                row()
-                    .child(t.ai_events)
-                    .child(flex())
-                    .when(a.log.len() > 3, |r| {
-                        r.child(
-                            button(
-                                "ai-log",
-                                if live.expanded {
-                                    t.ai_recent.to_string()
-                                } else {
-                                    i18n::fmt!(ai_show_all, a.log.len())
-                                },
-                                false,
-                            )
-                            .h(px(25.))
-                            .text_color(rgb(p.link))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some(v) = &mut s.ai.conflict {
-                                    v.expanded = !v.expanded
-                                }
-                                cx.notify();
-                            })),
-                        )
-                    }),
+                row().child(t.ai_events).child(flex()).child(
+                    button(
+                        "ai-log",
+                        if live.expanded {
+                            t.ai_detail_close.to_string()
+                        } else {
+                            i18n::fmt!(ai_show_all, a.log.len())
+                        },
+                        false,
+                    )
+                    .h(px(25.))
+                    .text_color(rgb(p.link))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(v) = &mut s.ai.conflict {
+                            v.expanded = !v.expanded
+                        }
+                        cx.notify();
+                    })),
+                ),
             );
             for (sec, msg) in a
                 .log
                 .iter()
                 .rev()
-                .take(if live.expanded { a.log.len() } else { 3 })
+                .take(if live.expanded { a.log.len() } else { 0 })
             {
                 body = body.child(
                     row()
@@ -977,6 +1092,8 @@ impl Desktop {
                     .text_color(rgb(p.muted))
                     .child(if live.applying {
                         stage
+                    } else if live.automatic && live.failure.is_none() {
+                        t.ai_auto_running
                     } else if !live.builtin {
                         t.agent_copy_status
                     } else {
@@ -1007,7 +1124,12 @@ impl Desktop {
                         } else {
                             "ai-approve"
                         },
-                        live.checkpoint.label(partial),
+                        live.checkpoint.label(
+                            partial,
+                            live.preview
+                                .as_ref()
+                                .is_some_and(ConflictPreview::is_rebase),
+                        ),
                         true,
                     )
                     .on_click(cx.listener(
@@ -1102,6 +1224,37 @@ impl Desktop {
                     );
             }
             list = list.child(skipped);
+        }
+        if plan.can_apply() {
+            for (round, summary) in plan.outcomes() {
+                list = list.child(div().child(if plan.is_rebase() {
+                    i18n::fmt!(ai_round_type, round, summary)
+                } else {
+                    summary
+                }));
+            }
+            list = list.child(
+                row().child(
+                    button(
+                        "preview-details",
+                        if live.details {
+                            t.ai_detail_close
+                        } else {
+                            t.ai_detail_open
+                        },
+                        false,
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(live) = &mut s.ai.conflict {
+                            live.details = !live.details;
+                        }
+                        cx.notify();
+                    })),
+                ),
+            );
+        }
+        if !live.details {
+            return list;
         }
         let mut group = None;
         for (n, (i, j, path, is_conflict, reason)) in plan.files().enumerate() {
@@ -1199,6 +1352,27 @@ mod acceptance;
 mod tests {
     use super::{Activity, ConflictActivity, FileProgress, clock};
     #[test]
+    fn feedback_is_one_short_line_without_reports_or_commands() {
+        use super::concise_feedback;
+        for s in [
+            "GITFLUX_REPORT",
+            "{\"files\":[]}",
+            "git diff",
+            "```rust",
+            "PS D:\\repo>",
+        ] {
+            assert_eq!(concise_feedback(s), None);
+        }
+        assert_eq!(
+            concise_feedback("正在检查分页逻辑\n详细内容").as_deref(),
+            Some("正在检查分页逻辑")
+        );
+        assert_eq!(
+            concise_feedback(&"字".repeat(200)).unwrap().chars().count(),
+            121
+        );
+    }
+    #[test]
     fn replies_are_one_shot_and_waiting_stops_on_cancel() {
         use super::*;
         let slot = Pending::default();
@@ -1212,6 +1386,8 @@ mod tests {
             ui(Notice::Ask(Question {
                 title: "approval".into(),
                 detail: String::new(),
+                technical: false,
+                purpose: None,
                 choices: vec!["once".into()],
                 secret: false,
                 text: false,

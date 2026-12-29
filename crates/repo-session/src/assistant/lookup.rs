@@ -530,6 +530,7 @@ impl<'a> Library<'a> {
                 preview: None,
                 conflict: false,
                 worktree_only: doc.worktree_only,
+                outcomes: vec![],
                 explanation: format!(
                     "{} {}",
                     i18n::output_language().catalog().ai_output_related,

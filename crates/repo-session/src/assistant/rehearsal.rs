@@ -8,6 +8,14 @@ mod native;
 pub(super) mod protected;
 type Signature = (Vec<u8>, Vec<u8>);
 pub use native::NativePreviewOptions;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CommitPolicy {
+    /// Compatibility with programmatic callers that request pull continuation.
+    ContinuePull,
+    /// Leave a merge staged for an explicit user commit. Rebase is a batch
+    /// operation and requires a separate confirmation before replay.
+    ManualMerge,
+}
 pub enum ConflictActivity {
     Round(usize, usize, &'static str),
     File(ai::FileProgress),
@@ -24,6 +32,7 @@ pub struct PreviewOptions<'a> {
     pub observer: &'a dyn Fn(ConflictActivity),
 }
 pub(super) struct Trial<'a> {
+    pub policy: CommitPolicy,
     pub source: &'a Repository,
     pub access: RepoAccess,
     pub observer: &'a dyn Fn(ConflictActivity),
@@ -58,6 +67,7 @@ impl PlannedRound {
     }
 }
 pub struct ConflictPreview {
+    policy: CommitPolicy,
     root: PathBuf,
     initial: Round,
     access: RepoAccess,
@@ -67,6 +77,52 @@ pub struct ConflictPreview {
     summary: String,
 }
 impl ConflictPreview {
+    pub fn is_rebase(&self) -> bool {
+        self.initial.status.operation.as_deref() == Some("rebase")
+    }
+    pub fn can_auto_apply(&self) -> bool {
+        self.policy == CommitPolicy::ManualMerge
+            && self.can_apply()
+            && matches!(
+                self.initial.status.operation.as_deref(),
+                None | Some("merge")
+            )
+    }
+    pub fn outcomes(&self) -> impl Iterator<Item = (usize, String)> + '_ {
+        self.rounds
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.writes.is_empty())
+            .map(|(i, r)| (i + 1, brief(&r.writes)))
+    }
+    fn applied_summary(&self, last: &str) -> String {
+        let solved = self.files().filter(|f| f.3).count();
+        let mut lines = vec![i18n::fmt!(ai_written_count, solved)];
+        lines.extend(self.outcomes().map(|(_, summary)| summary));
+        if !self.skipped().is_empty() {
+            lines.push(i18n::fmt!(remaining_conflicts, self.skipped().len()));
+            for (path, why) in self.skipped().iter().take(3) {
+                lines.push(format!(
+                    "{path} · {}",
+                    why.lines()
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(150)
+                        .collect::<String>()
+                ));
+            }
+        } else if self.is_rebase() {
+            lines.push(i18n::ui().ai_rebase_done.into());
+        } else if self.initial.status.operation.as_deref() == Some("merge") {
+            lines.push(i18n::ui().ai_ready_merge.into());
+        } else if self.initial.pull.is_some() {
+            lines.push(last.to_owned());
+        } else if self.initial.status.operation.is_some() {
+            lines.push(i18n::ui().continue_after_resolution.into());
+        }
+        lines.join("\n")
+    }
     /// Only new GitFlux pulls consult the user's preference.
     pub fn uses_recovery_setting(&self) -> bool {
         self.initial
@@ -322,6 +378,15 @@ impl Repository {
         pull: Option<&str>,
         opts: PreviewOptions<'_>,
     ) -> Result<ConflictPreview> {
+        self.preview_conflicts_with_policy(expected, pull, opts, CommitPolicy::ContinuePull)
+    }
+    pub fn preview_conflicts_with_policy(
+        &self,
+        expected: &Status,
+        pull: Option<&str>,
+        opts: PreviewOptions<'_>,
+        policy: CommitPolicy,
+    ) -> Result<ConflictPreview> {
         let PreviewOptions {
             access,
             checks,
@@ -335,6 +400,7 @@ impl Repository {
             pull,
             draft: vec![],
             trial: Some(Trial {
+                policy,
                 source: self,
                 access,
                 observer,
@@ -343,10 +409,10 @@ impl Repository {
         };
         let initial = self.round(&session, c, Some(access))?;
         let multiple = manual_rebase(&initial)
-            || initial
-                .pull
-                .as_ref()
-                .is_some_and(|p| !p.restoring() && (p.rebase || p.stash.is_some()));
+            || initial.pull.as_ref().is_some_and(|p| {
+                !p.restoring()
+                    && (p.rebase || (p.stash.is_some() && policy == CommitPolicy::ContinuePull))
+            });
         let sandbox;
         let dir;
         let repo = if multiple {
@@ -371,6 +437,7 @@ impl Repository {
             checks,
         )?;
         let preview = ConflictPreview {
+            policy,
             root: self.path().to_owned(),
             initial,
             access,
@@ -491,6 +558,7 @@ impl Repository {
                 }
                 let (mut more, summary) = self.apply_round(
                     &round,
+                    preview.policy,
                     &step.writes,
                     &library,
                     &step.notes,
@@ -505,7 +573,8 @@ impl Repository {
                         check_dependencies()
                     },
                 )?;
-                if step.message.is_some()
+                if preview.policy == CommitPolicy::ContinuePull
+                    && step.message.is_some()
                     && (!step.skipped.is_empty()
                         || (!more && !manual_rebase(&round) && round.pull.is_none()))
                 {
@@ -523,6 +592,9 @@ impl Repository {
             };
             history.push(run().with_context(|| i18n::fmt!(ai_step_applied, i))?);
             session.expected = None;
+        }
+        if preview.policy == CommitPolicy::ManualMerge {
+            return Ok(preview.applied_summary(history.last().map_or("", String::as_str)));
         }
         Ok(history.join("\n"))
     }
